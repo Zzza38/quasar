@@ -1,0 +1,248 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, errorMessage, type RouterOutput } from '@/client/api';
+import { AI_BETA, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
+import type { Task } from '@/domain/task';
+import { classColor } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
+import { useBeta, useBetaAccount } from './betas';
+import { Icon } from './icon';
+import { Button, Callout, ColorDot, Field, Hint, Input, Modal, Select, Spacer } from './primitives';
+import { Checkbox } from './ui/checkbox';
+
+/**
+ * AI task helpers behind the `ai-tasks` beta (src/server/ai.ts): "Sort with AI" on Tasks, "Break it down" in the
+ * task sheet, and the AI block in Account. The server only suggests; every change here goes through state.saveTask
+ * or the task draft, so it syncs and merges like an edit the student made.
+ */
+
+type AiStatus = RouterOutput['ai']['status'];
+type Suggestion = RouterOutput['ai']['sort']['suggestions'][number];
+const PRIORITY_LABEL = { low: 'Low', normal: 'Normal', high: 'High' } as const;
+
+function useAiStatus(enabled: boolean) {
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const reload = useCallback(() => api.ai.status.query().then(setStatus, () => setStatus(null)), []);
+  useEffect(() => { if (enabled) void reload(); }, [enabled, reload]);
+  return { status, setStatus, reload };
+}
+
+/** Open tasks nobody has prioritized yet: calendar imports, and quick adds the student never opened. */
+export function sortCandidates(items: TaskItem[]): TaskItem[] {
+  return sortByDue(items.filter((item) => !item.task.completed && item.task.priority === undefined));
+}
+
+/** What a suggestion would change on a task: the class only when the task has none, the priority only when unset. */
+export function applySuggestion(task: Task, suggestion: Pick<Suggestion, 'classId' | 'priority'>): Task {
+  return { ...task, classId: task.classId ?? suggestion.classId, priority: task.priority ?? suggestion.priority };
+}
+
+/** The Tasks banner: how many tasks have no priority, the Sort with AI sheet, and the return from Connect OpenRouter. */
+export function AiTasksBanner({ state, items }: { state: AppState; items: TaskItem[] }) {
+  const beta = useBeta(AI_BETA);
+  const candidates = useMemo(() => sortCandidates(items), [items]);
+  const [sorting, setSorting] = useState(false);
+  const [done, setDone] = useState('');
+  const connected = useOpenRouterReturn(state, beta);
+  if (!beta) return null;
+  return <>
+    {connected}
+    {done && <Callout tone="success" icon="check" role="status" actions={<Button size="sm" variant="ghost" onClick={() => setDone('')}>Dismiss</Button>}>{done}</Callout>}
+    {candidates.length > 0 && !sorting && <Callout tone="neutral" icon="sparkle" title={`${candidates.length} ${candidates.length === 1 ? 'task has' : 'tasks have'} no priority yet`}
+      actions={<Button size="sm" variant="primary" icon="sparkle" disabled={!state.online} onClick={() => { setDone(''); setSorting(true); }}>Sort with AI</Button>}>
+      AI suggests a class and a priority for each one. You check them before anything changes.{!state.online && ' Connect to the internet to use it.'}
+    </Callout>}
+    {sorting && <AiSortSheet state={state} candidates={candidates.slice(0, AI_SORT_MAX)} onClose={(count) => { setSorting(false); if (count) setDone(`Sorted ${count} ${count === 1 ? 'task' : 'tasks'}.`); }} />}
+  </>;
+}
+
+function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidates: TaskItem[]; onClose: (applied: number) => void }) {
+  const accountId = state.context.user.id;
+  const { status } = useAiStatus(true);
+  const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [error, setError] = useState('');
+  const [applying, setApplying] = useState(false);
+  const started = useRef(false);
+  const run = useCallback(async () => {
+    setError(''); setSuggestions(null);
+    try {
+      const result = await api.ai.sort.mutate({ accountId, tasks: candidates.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime, classId: task.classId, priority: task.priority ?? null })) });
+      setSuggestions(result.suggestions);
+      // Rows the AI is sure of start ticked; a guessed class waits for the student.
+      setChecked(new Set(result.suggestions.filter((entry) => entry.sure || !entry.classId || candidates.find((item) => item.id === entry.id)?.task.classId).map((entry) => entry.id)));
+    } catch (err) { setError(errorMessage(err)); }
+  }, [accountId, candidates]);
+  useEffect(() => { if (!started.current) { started.current = true; void run(); } }, [run]);
+  const byId = new Map(candidates.map((item) => [item.id, item]));
+  const rows = (suggestions ?? []).filter((entry) => byId.has(entry.id));
+  const classes = new Map(state.personal.classes.map((entry) => [entry.id, entry]));
+  const apply = async () => {
+    setApplying(true); setError('');
+    let applied = 0;
+    try {
+      // Read each task again: it may have changed (or synced) while the sheet was open.
+      const latest = new Map(taskItems(state.snapshot.entities).map((item) => [item.id, item.task]));
+      for (const entry of rows) {
+        const task = latest.get(entry.id);
+        if (!checked.has(entry.id) || !task) continue;
+        await state.saveTask(entry.id, applySuggestion(task, entry));
+        applied += 1;
+      }
+      onClose(applied);
+    } catch (err) { setError(errorMessage(err)); setApplying(false); }
+  };
+  const source = status?.beta ? status.own ? `Runs on your ${status.own.providerName} ${status.own.via === 'openrouter' ? 'account' : 'key'}.` : status.server ? `${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} free sorts left today.` : '' : '';
+  return <Modal open onClose={() => onClose(0)} busy={applying} wide title="Sort with AI"
+    description={`${candidates.length} ${candidates.length === 1 ? 'task' : 'tasks'} with no priority, soonest due first. ${source}`}
+    footer={<><Button variant="ghost" disabled={applying} onClick={() => onClose(0)}>Cancel</Button><Spacer />{error && !suggestions ? <Button variant="primary" icon="refresh" onClick={() => void run()}>Try again</Button>
+      : <Button variant="primary" busy={applying} disabled={!suggestions || checked.size === 0} onClick={() => void apply()}>Apply {checked.size || ''}</Button>}</>}>
+    {!suggestions && !error && <div className="flex items-center gap-2.5 py-6 text-sm text-muted-foreground" role="status"><Icon name="spinner" className="animate-spin" />Reading your assignments…</div>}
+    {suggestions && rows.length === 0 && <Callout tone="neutral" icon="info">The AI didn’t return anything for these tasks. Try again in a minute.</Callout>}
+    {rows.length > 0 && <ul className="grid gap-1.5" aria-label="Suggestions">{rows.map((entry) => {
+      const item = byId.get(entry.id)!;
+      const keptClass = item.task.classId ? classes.get(item.task.classId) : undefined;
+      const cls = keptClass ?? (entry.classId ? classes.get(entry.classId) : undefined);
+      const guessed = !keptClass && !!cls && !entry.sure;
+      const id = `ai-row-${entry.id}`;
+      return <li key={entry.id} className="flex items-start gap-3 rounded-2xl bg-muted/60 px-3.5 py-3 ring-1 ring-inset ring-foreground/[0.04]">
+        <Checkbox id={id} className="mt-0.5 size-5 rounded-full [&_svg]:size-3.5" checked={checked.has(entry.id)} disabled={applying}
+          onCheckedChange={(value) => setChecked((current) => { const next = new Set(current); if (value === true) next.add(entry.id); else next.delete(entry.id); return next; })} />
+        <label htmlFor={id} className="grid min-w-0 flex-1 cursor-pointer gap-1">
+          <span className="line-clamp-2 text-[14px] font-semibold leading-snug">{item.task.title}</span>
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px]">
+            <span className={cn('inline-flex items-center gap-1.5 font-semibold', !cls && 'text-muted-foreground')}>
+              {cls && <ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />}{cls ? `${guessed ? 'Maybe ' : ''}${cls.name}${guessed ? '?' : ''}` : 'No class found'}
+            </span>
+            <span className={cn('font-semibold', entry.priority === 'high' ? 'text-destructive' : 'text-muted-foreground')}>{PRIORITY_LABEL[entry.priority]} priority</span>
+          </span>
+          {entry.reason && <span className="text-[12.5px] text-muted-foreground">{entry.reason}</span>}
+        </label>
+      </li>;
+    })}</ul>}
+    {suggestions && rows.length > 0 && <Hint>Ticked rows get the class (only if they have none) and the priority. Guessed classes start unticked. You can change anything later.</Hint>}
+    {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
+  </Modal>;
+}
+
+/** "Break it down" in the task sheet's checklist: adds the AI's steps to the draft, which the student saves or edits. */
+export function AiBreakdownButton({ draft, onSteps }: { draft: Task; onSteps: (steps: string[]) => void }) {
+  const beta = useBeta(AI_BETA);
+  const account = useBetaAccount();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  if (!beta || !account) return null;
+  const run = async () => {
+    setPending(true); setError('');
+    try {
+      const { steps } = await api.ai.breakdown.mutate({ accountId: account.accountId, title: draft.title.trim(), notes: draft.notes, dueDate: draft.dueDate, classId: draft.classId });
+      onSteps(steps);
+    } catch (err) { setError(errorMessage(err)); }
+    finally { setPending(false); }
+  };
+  return <>
+    <Button size="sm" variant="ghost" icon="sparkle" className="shrink-0" busy={pending} disabled={!account.online || !draft.title.trim() || (draft.subtasks?.length ?? 0) >= 100}
+      title={!draft.title.trim() ? 'Name the task first' : undefined} onClick={() => void run()}>Break it down</Button>
+    {error && <Hint tone="danger" role="alert" className="basis-full">{error}</Hint>}
+  </>;
+}
+
+/**
+ * Returning from Connect OpenRouter lands on /tasks?code=…&state=…: the server swaps the code for a key (the PKCE
+ * verifier never left it), and the address is cleaned so a reload doesn't try again.
+ */
+function useOpenRouterReturn(state: AppState, beta: boolean) {
+  const code = state.params.get('code');
+  const returned = state.params.get('state');
+  const [result, setResult] = useState<{ tone: 'neutral' | 'success' | 'danger'; text: string } | null>(null);
+  const handled = useRef(false);
+  useEffect(() => {
+    if (!beta || !code || !returned || handled.current) return;
+    handled.current = true;
+    setResult({ tone: 'neutral', text: 'Connecting OpenRouter…' });
+    state.navigate('tasks', undefined, { replace: true });
+    api.ai.openRouterFinish.mutate({ accountId: state.context.user.id, code, state: returned })
+      .then(() => setResult({ tone: 'success', text: 'OpenRouter is connected. AI now runs on your OpenRouter credits.' }), (err) => setResult({ tone: 'danger', text: errorMessage(err) }));
+  }, [beta, code, returned, state]);
+  if (!result) return null;
+  return <Callout tone={result.tone} icon={result.tone === 'success' ? 'check' : result.tone === 'danger' ? 'alert' : 'sparkle'} role={result.tone === 'danger' ? 'alert' : 'status'}
+    actions={result.tone !== 'neutral' ? <Button size="sm" variant="ghost" onClick={() => setResult(null)}>Dismiss</Button> : undefined}>{result.text}</Callout>;
+}
+
+/** The AI block in Account: what AI runs on, today's free quota, and the member's own key. */
+export function AiSettings() {
+  const beta = useBeta(AI_BETA);
+  const account = useBetaAccount();
+  const { status, setStatus } = useAiStatus(beta);
+  const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<'remove' | 'connect' | null>(null);
+  const [error, setError] = useState('');
+  if (!beta || !account) return null;
+  const online = account.online;
+  const remove = async () => {
+    setPending('remove'); setError('');
+    try { setStatus(await api.ai.removeKey.mutate({ accountId: account.accountId })); }
+    catch (err) { setError(errorMessage(err)); }
+    finally { setPending(null); }
+  };
+  const connect = async () => {
+    setPending('connect'); setError('');
+    try { const { url } = await api.ai.openRouterStart.mutate({ accountId: account.accountId }); window.location.assign(url); }
+    catch (err) { setError(errorMessage(err)); setPending(null); }
+  };
+  const own = status?.beta ? status.own : null;
+  return <div className="grid gap-3">
+    <div className="grid gap-2 rounded-2xl bg-muted/80 p-3.5 ring-1 ring-inset ring-foreground/[0.04]">
+      {!status ? <Hint>Loading…</Hint> : !status.beta ? null : own ? <div className="grid gap-0.5">
+        <strong className="text-sm font-bold">{own.via === 'openrouter' ? 'Connected to OpenRouter' : `Your ${own.providerName} key`}</strong>
+        <Hint>Key {own.hint} · model {own.model}. AI runs on your account, with no daily limit from Quasar.</Hint>
+      </div> : <div className="grid gap-0.5">
+        <strong className="text-sm font-bold">{status.server ? 'Quasar’s AI' : 'Not set up yet'}</strong>
+        <Hint>{status.server
+          ? `Free each day: ${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} sorts and ${Math.max(0, status.quota.breakdown.limit - status.quota.breakdown.used)} of ${status.quota.breakdown.limit} breakdowns left. Use your own key for no limit.`
+          : 'This server has no AI of its own. Add an API key or connect OpenRouter to use AI.'}</Hint>
+      </div>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" icon="externalLink" busy={pending === 'connect'} disabled={!online || pending !== null} onClick={() => void connect()}>{own?.via === 'openrouter' ? 'Reconnect OpenRouter' : 'Connect OpenRouter'}</Button>
+        <Button size="sm" icon="lock" disabled={!online || pending !== null} onClick={() => setAdding(true)}>{own?.via === 'key' ? 'Change key' : 'Use an API key'}</Button>
+        {own && <Button size="sm" variant="ghost" busy={pending === 'remove'} disabled={!online || pending !== null} onClick={() => void remove()}>Remove</Button>}
+      </div>
+    </div>
+    <Hint>Sorting and Break it down send task titles, notes, due dates and your class names to the AI provider. Saved keys are encrypted and never shown again.</Hint>
+    {error && <Hint tone="danger" role="alert">{error}</Hint>}
+    {!online && <Hint>Connect to the internet to change AI settings.</Hint>}
+    {adding && <AiKeyModal accountId={account.accountId} onClose={() => setAdding(false)} onSaved={(next) => { setStatus(next); setAdding(false); }} />}
+  </div>;
+}
+
+function AiKeyModal({ accountId, onClose, onSaved }: { accountId: string; onClose: () => void; onSaved: (status: AiStatus) => void }) {
+  const [provider, setProvider] = useState<AiProvider>('openai');
+  const [key, setKey] = useState('');
+  const [model, setModel] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const entry = AI_PROVIDERS[provider];
+  const save = async () => {
+    setPending(true); setError('');
+    try { onSaved(await api.ai.setKey.mutate({ accountId, provider, key: key.trim(), ...(model.trim() ? { model: model.trim() } : {}) })); }
+    catch (err) { setError(errorMessage(err)); setPending(false); }
+  };
+  return <Modal open onClose={onClose} busy={pending} dirty={key.length > 0} title="Use your own API key"
+    description="AI requests run on your key and bill your account, with no daily limit from Quasar. Quasar checks the key with one tiny request before saving it."
+    footer={<><Button variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button><Spacer /><Button variant="primary" form="ai-key-form" type="submit" busy={pending} disabled={key.trim().length < 8}>{pending ? 'Checking key…' : 'Save key'}</Button></>}>
+    <form id="ai-key-form" className="grid gap-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <Field label="Provider" htmlFor="ai-provider"><Select id="ai-provider" value={provider} disabled={pending} onChange={(event) => { setProvider(event.target.value as AiProvider); setError(''); }}>
+        {AI_PROVIDER_IDS.map((id) => <option key={id} value={id}>{AI_PROVIDERS[id].name}</option>)}
+      </Select></Field>
+      <Field label="API key" htmlFor="ai-key" hint={<a href={entry.keysPage} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">Get a key from {entry.name}<Icon name="externalLink" size={12} /></a>}>
+        <Input id="ai-key" type="password" autoComplete="off" spellCheck={false} maxLength={500} value={key} disabled={pending} onChange={(event) => { setKey(event.target.value); setError(''); }} />
+      </Field>
+      <Field label="Model (optional)" htmlFor="ai-model" hint={`Leave empty for ${entry.model}.`}>
+        <Input id="ai-model" autoComplete="off" spellCheck={false} maxLength={120} placeholder={entry.model} value={model} disabled={pending} onChange={(event) => { setModel(event.target.value); setError(''); }} />
+      </Field>
+      {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
+    </form>
+  </Modal>;
+}

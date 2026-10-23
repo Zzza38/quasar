@@ -18,6 +18,7 @@ import { Checkbox } from '../ui/checkbox';
 import { Label } from '../ui/label';
 import { Toggle } from '../ui/toggle';
 import { QuickAdd, TaskRow, useCompletionUndo } from './today';
+import { AiBreakdownButton, AiTasksBanner } from '../ai-tasks';
 
 const emptyTask: Task = { title: '', dueDate: null, dueTime: null, classId: null, notes: '', completed: false };
 
@@ -81,6 +82,7 @@ export function TasksView({ state }: { state: AppState }) {
       actions={<Button variant="primary" icon="plus" onClick={() => setEditing('new')}>New task</Button>} />
     <QuickAdd today={state.today} classes={state.personal.classes} onAdd={(title, extra) => state.saveTask(crypto.randomUUID(), { ...emptyTask, title, dueDate: extra.dueDate ?? null, classId: extra.classId ?? null })} />
     {undoBar}
+    <AiTasksBanner state={state} items={items} />
     {(open.length > 0 || classFilter || priorityFilter) && <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2.5 max-sm:-mx-4 max-sm:-my-1 max-sm:flex-nowrap max-sm:gap-x-3 max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none]">
       {/* On phones the class chips and the two selects share one sideways-scrolling row, however many classes there are.
           `relative` keeps each Select's hidden native <select> inside the scroller; otherwise it widens the page on phones. */}
@@ -195,9 +197,12 @@ export function TaskSheet({ open, onClose, initial, current, classes, today, tim
       </div>
       {draft.imported && <Callout tone="neutral" icon="calendar" actions={draft.imported.url ? <a href={draft.imported.url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}><Icon name="externalLink" />Open link</a> : undefined}>Imported calendar event{draft.imported.sourceRemoved ? ' · Removed from its source; your task is kept.' : '. Calendar updates keep your completion and checklist.'}</Callout>}
       <fieldset className="grid gap-2 rounded-2xl bg-muted/60 p-4 ring-1 ring-inset ring-foreground/[0.04]"><legend className="sr-only">Checklist</legend>
-        <div className="flex items-center justify-between gap-3"><div className="grid min-w-0 gap-1"><Eyebrow>Checklist{draft.subtasks?.length ? ` · ${draft.subtasks.filter((entry) => entry.completed).length}/${draft.subtasks.length}` : ''}</Eyebrow>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2"><div className="grid min-w-0 gap-1"><Eyebrow>Checklist{draft.subtasks?.length ? ` · ${draft.subtasks.filter((entry) => entry.completed).length}/${draft.subtasks.length}` : ''}</Eyebrow>
           {!draft.subtasks?.length && <Hint>Break the task into steps you can tick off.</Hint>}</div>
-          <Button size="sm" variant="ghost" icon="plus" className="shrink-0" disabled={(draft.subtasks?.length ?? 0) >= 100} onClick={() => setDraft({ ...draft, subtasks: [...(draft.subtasks ?? []), { id: crypto.randomUUID(), title: '', completed: false }] })}>Add checklist item</Button></div>
+          <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
+            <AiBreakdownButton draft={draft} onSteps={(steps) => setDraft((current) => ({ ...current, subtasks: [...(current.subtasks ?? []).filter((entry) => entry.title.trim()), ...steps.map((title) => ({ id: crypto.randomUUID(), title: title.slice(0, 300), completed: false }))].slice(0, 100) }))} />
+            <Button size="sm" variant="ghost" icon="plus" className="shrink-0" disabled={(draft.subtasks?.length ?? 0) >= 100} onClick={() => setDraft({ ...draft, subtasks: [...(draft.subtasks ?? []), { id: crypto.randomUUID(), title: '', completed: false }] })}>Add checklist item</Button>
+          </div></div>
         {(draft.subtasks ?? []).map((item, index) => <div key={item.id} className="flex items-center gap-2">
           <Checkbox className="size-5 rounded-full [&_svg]:size-3.5" checked={item.completed} aria-label={`Complete checklist item ${index + 1}`} onCheckedChange={(checked) => setDraft({ ...draft, subtasks: draft.subtasks!.map(entry => entry.id === item.id ? { ...entry, completed: checked === true } : entry) })} />
           <Input small aria-label={`Checklist item ${index + 1}`} maxLength={300} value={item.title} placeholder="Step" className={cn('h-9', item.completed && 'line-through text-muted-foreground')} onChange={(event) => setDraft({ ...draft, subtasks: draft.subtasks!.map(entry => entry.id === item.id ? { ...entry, title: event.target.value } : entry) })} />

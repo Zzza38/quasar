@@ -646,6 +646,21 @@ function migrate(db: Db): void {
     `);
   }
   db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(25, datetime('now'))");
+
+  // Migration 26: AI task helpers (src/server/ai.ts). A member's own API key, encrypted like calendar feed URLs
+  // (with its own derived key), and the PKCE state of a "Connect OpenRouter" that has started but not come back.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_credentials (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL, model TEXT NOT NULL, key_encrypted TEXT NOT NULL, key_hint TEXT NOT NULL,
+      via TEXT NOT NULL CHECK(via IN ('key','openrouter')), created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_oauth_states (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      state TEXT NOT NULL, verifier TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

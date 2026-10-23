@@ -39,7 +39,8 @@ export const api = createTRPCClient<AppRouter>({
     condition: (op) => op.path === 'chat.send',
     true: httpLink({ url: '/api/trpc', fetch: timedFetch(REQUEST_TIMEOUT_MS) }),
     false: splitLink({
-      condition: (op) => op.path === 'scan.schedule',
+      // AI requests (src/server/ai.ts) also wait on a model, for up to 60 s.
+      condition: (op) => op.path === 'scan.schedule' || (op.path.startsWith('ai.') && op.path !== 'ai.status'),
       true: httpLink({ url: '/api/trpc', fetch: timedFetch(SCAN_TIMEOUT_MS) }),
       false: httpBatchLink({ url: '/api/trpc', fetch: timedFetch(REQUEST_TIMEOUT_MS) }),
     }),

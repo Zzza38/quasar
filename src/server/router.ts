@@ -6,6 +6,7 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
+import { AiService, aiBreakdownSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -188,6 +189,16 @@ export const appRouter = t.router({
     create: accountScoped.input(proposalCreateSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).create(ctx.userId, input)),
     vote: accountScoped.input(voteSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).vote(ctx.userId, input)),
     withdraw: accountScoped.input(z.object({ proposalId: z.uuid() })).mutation(({ ctx, input }) => new ProposalService(ctx.service).withdraw(ctx.userId, input.proposalId)),
+  }),
+  // AI task helpers behind the ai-tasks beta (src/server/ai.ts): suggestions only, plus the member's own key.
+  ai: t.router({
+    status: authenticated.query(({ ctx }) => new AiService(ctx.service).status(ctx.userId)),
+    sort: accountScoped.input(aiSortSchema).mutation(({ ctx, input }) => new AiService(ctx.service).sort(ctx.userId, input)),
+    breakdown: accountScoped.input(aiBreakdownSchema).mutation(({ ctx, input }) => new AiService(ctx.service).breakdown(ctx.userId, input)),
+    setKey: accountScoped.input(aiKeySchema).mutation(({ ctx, input }) => new AiService(ctx.service).setKey(ctx.userId, input)),
+    removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
+    openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
+    openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),

@@ -1,0 +1,149 @@
+import { test, expect, hydrating } from './fixtures';
+import type { Browser, BrowserContext, Page } from '@playwright/test';
+import { encode } from 'next-auth/jwt';
+import { randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import { dirname, join } from 'node:path';
+import { openDatabase } from '../../src/server/db';
+import { createBeta, readBetaRegistry, writeBetaRegistry } from '../../src/server/beta-registry';
+import { Service } from '../../src/server/service';
+import { exampleSchedule } from '../../src/domain/example';
+import { AI_BETA } from '../../src/domain/ai';
+
+/** Stands in for the server's text model; the config points AI_API_URL here. */
+const MOCK_PORT = Number(new URL(process.env.AI_API_URL ?? 'http://127.0.0.1:3198/v1').port);
+let mock: Server;
+const requests: Array<{ model: string; system: string; prompt: string }> = [];
+const spanish = randomUUID(), biology = randomUUID();
+
+test.beforeAll(async () => {
+  mock = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk: Buffer) => { raw += chunk; });
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { model: string; messages: Array<{ content: string }> };
+      const [system, prompt] = [body.messages[0].content, body.messages[1].content];
+      requests.push({ model: body.model, system, prompt });
+      const ids = [...prompt.matchAll(/^- id "([^"]+)": "(.*)"$/gm)].map(([, id, title]) => ({ id, title }));
+      const answer = system.includes('"steps"')
+        ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
+        : { tasks: ids.map(({ id, title }) => title.startsWith('Quiz')
+          ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz, due soon', sure: true }
+          : { id, classId: biology, priority: 'normal', reason: 'Lab, maybe Biology', sure: false }) };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
+    });
+  });
+  await new Promise<void>(resolve => mock.listen(MOCK_PORT, '127.0.0.1', resolve));
+});
+test.afterAll(async () => { await new Promise<void>(resolve => mock.close(() => resolve())); });
+
+/** A member in the ai-tasks beta with two classes and two imported-looking tasks that have no class or priority. */
+function seed() {
+  const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
+  const registry = readBetaRegistry(listPath);
+  if (!registry.betas.some(beta => beta.key === AI_BETA)) writeBetaRegistry(createBeta(registry, { key: AI_BETA, name: 'AI tasks', code: 'AI-TASKS-E2E' }), listPath);
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try {
+    const id = randomUUID();
+    db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'Ada', 'Ada Tester', new Date().toISOString());
+    const service = new Service(db, 'browser-owner@example.com');
+    const school = service.createSchool(id, { name: `AI High ${id.slice(0, 6)}`, location: 'Boston, MA', schedule: exampleSchedule });
+    service.join(id, { schoolId: school.id, choice: 'community', grade: '9' });
+    const base = service.entity(id, 'personal')!;
+    service.sync(id, { mutationId: randomUUID(), id: 'personal', kind: 'personal', base,
+      data: { ...base.data, classes: [{ id: spanish, name: 'Spanish 2' }, { id: biology, name: 'Biology' }], assignments: { [exampleSchedule.periods[0].id]: biology } } });
+    const task = (title: string, extra: Record<string, unknown> = {}) => {
+      const taskId = randomUUID();
+      service.sync(id, { mutationId: randomUUID(), id: taskId, kind: 'task', base: null, data: { title, dueDate: '2026-11-02', dueTime: '08:00', classId: null, notes: ' - Link: http://fa.schoology.com/assignment/1', completed: false, ...extra } });
+      return taskId;
+    };
+    const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2');
+    task('Already sorted', { priority: 'normal' });
+    db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(AI_BETA, id, new Date().toISOString());
+    return { id, quiz, lab };
+  } finally { db.close(); }
+}
+
+const contexts: BrowserContext[] = [];
+test.afterEach(async () => { await Promise.all(contexts.splice(0).map((context) => context.close())); });
+async function signedIn(browser: Browser, id: string): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  contexts.push(context);
+  const token = await encode({ secret: process.env.E2E_AUTH_SECRET!, token: { userId: id, authAt: Date.now() }, maxAge: 3600 });
+  await context.addCookies([{ name: 'next-auth.session-token', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax', expires: Date.now() / 1000 + 3600 }]);
+  return hydrating(await context.newPage());
+}
+
+test('ai-tasks beta: Sort with AI suggests a class and priority, applies only what is ticked, and Break it down fills the checklist', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const f = seed();
+  const page = await signedIn(browser, f.id);
+  await page.goto('/tasks');
+
+  await expect(page.getByText('2 tasks have no priority yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Sort with AI' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Sort with AI' });
+  await expect(sheet.getByText(/free sorts left today/)).toBeVisible();
+  const suggestions = sheet.getByRole('list', { name: 'Suggestions' });
+  await expect(suggestions.getByText('Spanish quiz, due soon')).toBeVisible();
+  await expect(suggestions.getByText('Maybe Biology?')).toBeVisible();
+  // The sure row starts ticked; the guessed class waits for the student.
+  await expect(sheet.getByRole('button', { name: 'Apply 1' })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('sort-sheet.png') });
+  await suggestions.getByRole('listitem').filter({ hasText: 'Lab 2' }).getByRole('checkbox').click();
+  await sheet.getByRole('button', { name: 'Apply 2' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Sorted 2 tasks.' })).toBeVisible();
+  await expect(page.getByText('tasks have no priority yet')).toHaveCount(0);
+  // Applied through the normal task queue: once synced, the server has the class only where it was ticked or sure.
+  await expect(page.getByRole('status').filter({ hasText: /^Saved$/ }).first()).toBeVisible();
+  const stored = (taskId: string) => {
+    const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+    try { return JSON.parse((db.prepare('SELECT data FROM entities WHERE owner_id=? AND id=?').get(f.id, taskId) as { data: string }).data) as { classId: string | null; priority?: string }; }
+    finally { db.close(); }
+  };
+  await expect.poll(() => stored(f.quiz)).toMatchObject({ classId: spanish, priority: 'high' });
+  expect(stored(f.lab)).toMatchObject({ classId: biology, priority: 'normal' });
+
+  // What reached the model: the classes, the due day's timetable hint, and no Schoology link boilerplate.
+  const sort = requests.find(request => request.prompt.includes('Tasks to sort'))!;
+  expect(sort.model).toBe('mock-text');
+  expect(sort.prompt).toContain(`id "${spanish}": Spanish 2`);
+  expect(sort.prompt).not.toContain('schoology.com');
+  expect(sort.prompt).not.toContain('Already sorted');
+
+  // The applied task carries the class and priority; Break it down adds steps to its checklist.
+  await page.goto(`/tasks?edit=${f.quiz}`);
+  const edit = page.getByRole('dialog', { name: 'Edit task' });
+  await expect(edit.getByRole('combobox', { name: 'Class' })).toHaveText(/Spanish 2/);
+  await expect(edit.getByRole('combobox', { name: 'Priority' })).toHaveText(/High/);
+  await edit.getByRole('button', { name: 'Break it down' }).click();
+  await expect(edit.getByRole('textbox', { name: 'Checklist item 3' })).toHaveValue('Take the practice quiz');
+  await page.screenshot({ path: test.info().outputPath('breakdown.png') });
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toHaveCount(0);
+
+  // Account shows what AI runs on and offers an own key, without ever showing one.
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  const account = page.getByRole('dialog', { name: 'Account', exact: true });
+  await expect(account.getByText('Quasar’s AI')).toBeVisible();
+  await expect(account.getByText('19 of 20 sorts and 29 of 30 breakdowns left')).toBeVisible();
+  await account.getByRole('button', { name: 'Use an API key' }).click();
+  const keyDialog = page.getByRole('dialog', { name: 'Use your own API key' });
+  await expect(keyDialog.getByRole('link', { name: /Get a key from OpenAI/ })).toHaveAttribute('href', 'https://platform.openai.com/api-keys');
+  await page.screenshot({ path: test.info().outputPath('account-key.png') });
+  await keyDialog.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('ai-tasks beta: members outside it see none of it', async ({ browser }) => {
+  const f = seed();
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try { db.prepare('DELETE FROM beta_members WHERE user_id=?').run(f.id); } finally { db.close(); }
+  const page = await signedIn(browser, f.id);
+  await page.goto('/tasks');
+  await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible();
+  await expect(page.getByText('no priority yet')).toHaveCount(0);
+  await page.goto(`/tasks?edit=${f.quiz}`);
+  await expect(page.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Break it down' })).toHaveCount(0);
+});
