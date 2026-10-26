@@ -1,4 +1,8 @@
+import { spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { AI_BETA, AI_BREAKDOWN_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_MAX_STEPS, AI_PROVIDERS, AI_SORT_DAILY_LIMIT, AI_SORT_MAX, aiProviderSchema, type AiProvider } from '@/domain/ai';
@@ -20,6 +24,10 @@ import type { Service } from './service';
  * daily quotas in src/domain/ai.ts. Own keys go only to the fixed provider URLs in AI_PROVIDERS. They are stored
  * encrypted with a key derived from NEXTAUTH_SECRET and never returned to the client; changing that secret makes
  * them unreadable, and the member is asked to add the key again.
+ *
+ * For testing, the owner's own requests can run on the owner's ChatGPT plan through the Codex CLI
+ * (AI_OWNER_CODEX_HOME, a Codex home signed in with `codex login --device-auth`). Only the owner's account ever
+ * uses it: other members' requests never run on that plan.
  */
 
 export type AiConfig = { url: string; key: string; model: string; reasoning?: ScanReasoning; temperature?: number; json: boolean; openRouter: boolean };
@@ -41,6 +49,53 @@ export function aiConfig(env: Record<string, string | undefined> = process.env):
     ...(scan.temperature !== undefined ? { temperature: scan.temperature } : {}), json: true, openRouter: isOpenRouter(scan.url) };
 }
 const isOpenRouter = (url: string) => { try { return new URL(url).hostname.endsWith('openrouter.ai'); } catch { return false; } };
+
+/** The owner's ChatGPT plan through the Codex CLI, for testing. Null unless AI_OWNER_CODEX_HOME is set. */
+export type CodexConfig = { home: string; bin: string; model: string; reasoning: string };
+export function ownerCodexConfig(env: Record<string, string | undefined> = process.env): CodexConfig | null {
+  const home = env.AI_OWNER_CODEX_HOME?.trim();
+  if (!home) return null;
+  return { home, bin: env.AI_OWNER_CODEX_BIN?.trim() || join(homedir(), '.local', 'bin', 'codex'), model: env.AI_OWNER_CODEX_MODEL?.trim() || 'gpt-6-luna', reasoning: env.AI_OWNER_CODEX_REASONING?.trim() || 'low' };
+}
+export class CodexError extends Error { constructor(readonly kind: 'auth' | 'limit' | 'timeout' | 'failed', message: string) { super(message); } }
+export type CodexRun = (config: CodexConfig, prompt: string, schema: object, deadline: number) => Promise<string>;
+
+/**
+ * Task titles and notes come from teachers, so Codex runs as a plain model: no shell, apps, browser or plugins, a
+ * read-only sandbox in an empty folder, no user config or rules, nothing saved, and an environment holding only
+ * HOME, PATH and CODEX_HOME, so none of the server's secrets reach it.
+ */
+const CODEX_DISABLED = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'browser_use_external', 'in_app_browser', 'computer_use', 'image_generation', 'multi_agent', 'hooks', 'tool_suggest', 'memories'];
+export const runCodex: CodexRun = async (config, prompt, schema, deadline) => {
+  const dir = await mkdtemp(join(tmpdir(), 'quasar-codex-'));
+  try {
+    const work = join(dir, 'work');
+    await mkdir(work);
+    await writeFile(join(dir, 'schema.json'), JSON.stringify(schema));
+    const args = ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', work,
+      '-m', config.model, '-c', `model_reasoning_effort="${config.reasoning}"`, ...CODEX_DISABLED.flatMap(feature => ['--disable', feature]),
+      '--output-schema', join(dir, 'schema.json'), '-o', join(dir, 'out.txt'), '--color', 'never', '-'];
+    const { code, stderr, timedOut } = await new Promise<{ code: number | null; stderr: string; timedOut: boolean }>((resolve, reject) => {
+      const child = spawn(config.bin, args, { cwd: work, env: { HOME: homedir(), PATH: '/usr/local/bin:/usr/bin:/bin', CODEX_HOME: config.home } as unknown as NodeJS.ProcessEnv, stdio: ['pipe', 'ignore', 'pipe'] });
+      let stderr = '', timedOut = false;
+      child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 8000) stderr += chunk.toString(); });
+      const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, deadline);
+      child.on('error', error => { clearTimeout(timer); reject(error); });
+      child.on('close', code => { clearTimeout(timer); resolve({ code, stderr, timedOut }); });
+      child.stdin.end(prompt);
+    });
+    if (timedOut) throw new CodexError('timeout', 'Codex took too long.');
+    const out = await readFile(join(dir, 'out.txt'), 'utf8').catch(() => '');
+    if (code === 0 && out.trim()) return out;
+    if (/refresh|sign in again|401|unauthorized|not logged in/i.test(stderr)) throw new CodexError('auth', stderr.slice(-300));
+    if (/usage limit|rate limit|429|quota/i.test(stderr)) throw new CodexError('limit', stderr.slice(-300));
+    throw new CodexError('failed', `exit ${code}: ${stderr.slice(-300)}`);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+};
+
+const SORT_SCHEMA = { type: 'object', additionalProperties: false, required: ['tasks'], properties: { tasks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'classId', 'priority', 'reason', 'sure'],
+  properties: { id: { type: 'string' }, classId: { type: ['string', 'null'] }, priority: { type: 'string', enum: ['low', 'normal', 'high'] }, reason: { type: 'string' }, sure: { type: 'boolean' } } } } } };
+const STEPS_SCHEMA = { type: 'object', additionalProperties: false, required: ['steps'], properties: { steps: { type: 'array', items: { type: 'string' } } } };
 
 const modelSchema = z.string().trim().max(120).regex(/^[\w.~:/@-]*$/, 'Model names are letters, numbers and . _ - : / ~ @ only.');
 export const aiKeySchema = z.object({
@@ -76,18 +131,23 @@ const OPENROUTER_KEYS = 'https://openrouter.ai/api/v1/auth/keys';
 const TROUBLE = 'The AI service is having trouble right now. Try again in a few minutes.';
 
 type CredentialRow = { provider: string; model: string; key_encrypted: string; key_hint: string; via: string };
-type Resolved = { config: AiConfig; source: AiSource };
+type Resolved = { config: AiConfig; source: AiSource; codex?: CodexConfig };
 
 const fail = (code: TRPCError['code'], message: string): never => { throw new TRPCError({ code, message }); };
 
 export class AiService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string } = {},
+    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; codex?: CodexConfig | null; runCodex?: CodexRun } = {},
   ) {}
   private get db() { return this.service.db; }
   private get fetcher(): AiFetch { return this.options.fetcher ?? fetch; }
   private serverConfig(): AiConfig | null { return this.options.config !== undefined ? this.options.config : aiConfig(); }
+  /** The owner's ChatGPT plan (Codex), for the owner's account only. */
+  private codexFor(userId: string): CodexConfig | null {
+    const codex = this.options.codex !== undefined ? this.options.codex : ownerCodexConfig();
+    return codex && this.service.isAdmin(userId) ? codex : null;
+  }
   private secret(): string {
     const secret = this.options.secret ?? process.env.NEXTAUTH_SECRET ?? '';
     if (secret.length < 32) fail('PRECONDITION_FAILED', 'Saving API keys is not set up on this server.');
@@ -108,10 +168,12 @@ export class AiService {
     const row = this.credentialRow(userId);
     const own = row ? { provider: row.provider as AiProvider, providerName: AI_PROVIDERS[row.provider as AiProvider]?.name ?? row.provider, model: row.model, hint: row.key_hint, via: row.via as 'key' | 'openrouter' } : null;
     const server = this.serverConfig() !== null;
+    const chatgpt = !own && this.codexFor(userId) !== null;
     return {
       beta: true as const,
-      available: !!own || server,
+      available: !!own || chatgpt || server,
       own,
+      chatgpt,
       server,
       quota: { sort: { used: this.used(userId, 'ai.sort', 86_400_000, false), limit: AI_SORT_DAILY_LIMIT }, breakdown: { used: this.used(userId, 'ai.breakdown', 86_400_000, false), limit: AI_BREAKDOWN_DAILY_LIMIT } },
     };
@@ -128,7 +190,7 @@ export class AiService {
     const school = user.schoolId ? this.service.school(user.schoolId).schedule : null;
     const resolved = this.resolve(userId);
     this.reserve(userId, 'ai.sort', resolved, { tasks: input.tasks.length });
-    const body = await this.complete(resolved, SORT_SYSTEM, sortPrompt(input.tasks, personal, school, this.examples(userId, personal), school ? instantParts(new Date().toISOString(), school.timeZone).date : null), SORT_DEADLINE_MS);
+    const body = await this.complete(resolved, SORT_SCHEMA, SORT_SYSTEM, sortPrompt(input.tasks, personal, school, this.examples(userId, personal), school ? instantParts(new Date().toISOString(), school.timeZone).date : null), SORT_DEADLINE_MS);
     return { suggestions: interpretSort(body, input.tasks, personal) };
   }
 
@@ -140,7 +202,7 @@ export class AiService {
     const resolved = this.resolve(userId);
     this.reserve(userId, 'ai.breakdown', resolved, {});
     const className = personal.classes.find(entry => entry.id === input.classId)?.name;
-    const body = await this.complete(resolved, BREAKDOWN_SYSTEM, breakdownPrompt(input, className), BREAKDOWN_DEADLINE_MS);
+    const body = await this.complete(resolved, STEPS_SCHEMA, BREAKDOWN_SYSTEM, breakdownPrompt(input, className), BREAKDOWN_DEADLINE_MS);
     const parsed = z.object({ steps: z.array(z.unknown()).max(50) }).safeParse(parseJson(body));
     if (!parsed.success) fail('SERVICE_UNAVAILABLE', 'The AI answered in an unexpected format. Try again.');
     const steps = parsed.data!.steps.filter((step): step is string => typeof step === 'string').map(step => step.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean).slice(0, AI_MAX_STEPS);
@@ -159,7 +221,7 @@ export class AiService {
     const config = ownConfig(input.provider, input.key, model);
     this.rateLimit(userId);
     this.service.audit(userId, 'ai.keyCheck', null, { provider: input.provider });
-    const body = await this.complete({ config, source: { own: true, provider: input.provider, model, hint: keyHint(input.key), via: 'key' } }, 'Reply with JSON only.', 'Reply with {"ok": true}.', KEY_CHECK_DEADLINE_MS);
+    const body = await this.complete({ config, source: { own: true, provider: input.provider, model, hint: keyHint(input.key), via: 'key' } }, { type: 'object' }, 'Reply with JSON only.', 'Reply with {"ok": true}.', KEY_CHECK_DEADLINE_MS);
     if (!body.trim()) fail('BAD_REQUEST', `${provider.name} answered, but with nothing. Check the model name.`);
     this.store(userId, input.provider, model, input.key, 'key');
     return this.status(userId);
@@ -236,6 +298,8 @@ export class AiService {
       const provider = row.provider as AiProvider;
       return { config: ownConfig(provider, key, row.model), source: { own: true, provider, model: row.model, hint: row.key_hint, via: row.via as 'key' | 'openrouter' } };
     }
+    const codex = this.codexFor(userId);
+    if (codex) return { config: { url: '', key: '', model: codex.model, json: true, openRouter: false }, source: { own: false }, codex };
     const config = this.serverConfig();
     if (!config) return fail('PRECONDITION_FAILED', 'AI isn’t set up on this server. Add your own API key in Account to use it.');
     return { config, source: { own: false } };
@@ -257,13 +321,13 @@ export class AiService {
   private reserve(userId: string, action: 'ai.sort' | 'ai.breakdown', resolved: Resolved, detail: Record<string, unknown>): void {
     this.db.transaction(() => {
       this.rateLimit(userId);
-      if (!resolved.source.own) {
+      if (!resolved.source.own && !resolved.codex) {
         const limit = action === 'ai.sort' ? AI_SORT_DAILY_LIMIT : AI_BREAKDOWN_DAILY_LIMIT;
         if (this.used(userId, action, 86_400_000, false) >= limit) {
           fail('TOO_MANY_REQUESTS', `You’ve used today’s ${limit} free ${action === 'ai.sort' ? 'sorts' : 'breakdowns'}. Try again tomorrow, or add your own API key in Account.`);
         }
       }
-      this.service.audit(userId, action, null, { ...detail, own: resolved.source.own ? 1 : 0, model: resolved.config.model });
+      this.service.audit(userId, action, null, { ...detail, own: resolved.source.own || resolved.codex ? 1 : 0, model: resolved.config.model, ...(resolved.codex ? { via: 'chatgpt' } : {}) });
     }).immediate();
   }
 
@@ -290,8 +354,22 @@ export class AiService {
     return examples;
   }
 
+  /** The owner's request on their ChatGPT plan. Codex is slower to start than an API call, so it gets more time. */
+  private async completeCodex(codex: CodexConfig, schema: object, system: string, user: string, deadline: number): Promise<string> {
+    try { return await (this.options.runCodex ?? runCodex)(codex, `${system}\n\n${user}`, schema, Math.min(deadline * 1.6, 100_000)); }
+    catch (error) {
+      const kind = error instanceof CodexError ? error.kind : 'failed';
+      console.error(`[ai] codex (owner ChatGPT plan) failed: ${kind}${error instanceof Error ? `: ${error.message.slice(0, 300)}` : ''}`);
+      if (kind === 'auth') fail('PRECONDITION_FAILED', 'Quasar’s ChatGPT sign-in expired. Run `CODEX_HOME=$AI_OWNER_CODEX_HOME codex login --device-auth` on the server.');
+      if (kind === 'limit') fail('TOO_MANY_REQUESTS', 'Your ChatGPT plan’s Codex limit is used up for now. Try again later.');
+      if (kind === 'timeout') fail('TIMEOUT', 'ChatGPT took too long. Try again with fewer tasks.');
+      return fail('SERVICE_UNAVAILABLE', 'Couldn’t run ChatGPT through Codex. Try again in a minute.');
+    }
+  }
+
   /** One chat completion, returning the message text. Upstream failures are 503s: Cloudflare replaces a 502 with its own page. */
-  private async complete({ config, source }: Resolved, system: string, user: string, deadline: number): Promise<string> {
+  private async complete({ config, source, codex }: Resolved, schema: object, system: string, user: string, deadline: number): Promise<string> {
+    if (codex) return this.completeCodex(codex, schema, system, user, deadline);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), deadline);
     const providerName = source.own ? AI_PROVIDERS[source.provider].name : null;

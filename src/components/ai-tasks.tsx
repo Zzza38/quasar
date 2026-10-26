@@ -94,7 +94,7 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
       onClose(applied);
     } catch (err) { setError(errorMessage(err)); setApplying(false); }
   };
-  const source = status?.beta ? status.own ? `Runs on your ${status.own.providerName} ${status.own.via === 'openrouter' ? 'account' : 'key'}.` : status.server ? `${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} free sorts left today.` : '' : '';
+  const source = status?.beta ? status.own ? `Runs on your ${status.own.providerName} ${status.own.via === 'openrouter' ? 'account' : 'key'}.` : status.chatgpt ? 'Runs on your ChatGPT plan.' : status.server ? `${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} free sorts left today.` : '' : '';
   return <Modal open onClose={() => onClose(0)} busy={applying} wide title="Sort with AI"
     description={`${candidates.length} ${candidates.length === 1 ? 'task' : 'tasks'} with no priority, soonest due first. ${source}`}
     footer={<><Button variant="ghost" disabled={applying} onClick={() => onClose(0)}>Cancel</Button><Spacer />{error && !suggestions ? <Button variant="primary" icon="refresh" onClick={() => void run()}>Try again</Button>
@@ -198,6 +198,9 @@ export function AiSettings() {
       {!status ? <Hint>Loading…</Hint> : !status.beta ? null : own ? <div className="grid gap-0.5">
         <strong className="text-sm font-bold">{own.via === 'openrouter' ? 'Connected to OpenRouter' : `Your ${own.providerName} key`}</strong>
         <Hint>Key {own.hint} · model {own.model}. AI runs on your account, with no daily limit from Quasar.</Hint>
+      </div> : status.chatgpt ? <div className="grid gap-0.5">
+        <strong className="text-sm font-bold">Your ChatGPT plan</strong>
+        <Hint>Owner testing: AI runs through Codex on the ChatGPT plan signed in on the server, with no daily limit from Quasar. Only your account uses it.</Hint>
       </div> : <div className="grid gap-0.5">
         <strong className="text-sm font-bold">{status.server ? 'Quasar’s AI' : 'Not set up yet'}</strong>
         <Hint>{status.server

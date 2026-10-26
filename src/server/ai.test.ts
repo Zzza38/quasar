@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { openDatabase, type Db } from './db';
 import { Service } from './service';
-import { AiService, aiConfig, decryptKey, interpretSort, type AiConfig, type AiFetch } from './ai';
+import { AiService, CodexError, aiConfig, decryptKey, interpretSort, ownerCodexConfig, type AiConfig, type AiFetch, type CodexConfig, type CodexRun } from './ai';
 import { AI_BREAKDOWN_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_PROVIDERS, AI_SORT_DAILY_LIMIT } from '@/domain/ai';
 import { exampleSchedule } from '@/domain/example';
 import { emptyPersonalSchedule, type PersonalSchedule } from '@/domain/schedule';
@@ -16,17 +16,17 @@ const reply = (content: unknown) => new Response(JSON.stringify({ choices: [{ me
 const bio = '11111111-1111-4111-8111-111111111111';
 const spanish = '22222222-2222-4222-8222-222222222222';
 
-function fixture(options: { config?: AiConfig | null; inBeta?: boolean; fetcher?: Mock<AiFetch> } = {}) {
+function fixture(options: { config?: AiConfig | null; inBeta?: boolean; fetcher?: Mock<AiFetch>; owner?: boolean; codex?: CodexConfig | null; runCodex?: Mock<CodexRun> } = {}) {
   const db = openDatabase(':memory:'); databases.push(db);
   const service = new Service(db, 'owner@example.com');
   const id = randomUUID();
-  db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'Student', 'Student Name', new Date().toISOString());
+  db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, options.owner ? 'owner@example.com' : `${id}@example.com`, 'Student', 'Student Name', new Date().toISOString());
   const school = service.createSchool(id, { name: 'AI High', location: 'Boston, MA', schedule: exampleSchedule });
   service.join(id, { schoolId: school.id, choice: 'community', grade: '9' });
   const personal: PersonalSchedule = { ...emptyPersonalSchedule(), classes: [{ id: bio, name: 'Biology', teacher: 'Ms. Reed' }, { id: spanish, name: 'Spanish 3' }], assignments: { [exampleSchedule.periods[0].id]: bio } };
   db.prepare("INSERT OR REPLACE INTO entities(owner_id,id,kind,version,data,deleted) VALUES(?,'personal','personal',1,?,0)").run(id, JSON.stringify(personal));
   const fetcher = options.fetcher ?? vi.fn<AiFetch>().mockResolvedValue(reply({ tasks: [] }));
-  const ai = new AiService(service, { config: options.config === undefined ? server : options.config, fetcher, secret: SECRET, inBeta: () => options.inBeta ?? true, origin: 'https://quasar.example' });
+  const ai = new AiService(service, { config: options.config === undefined ? server : options.config, fetcher, secret: SECRET, inBeta: () => options.inBeta ?? true, origin: 'https://quasar.example', codex: options.codex ?? null, runCodex: options.runCodex });
   return { db, service, student: id, ai, fetcher };
 }
 const task = (id: string, title: string, extra: Partial<{ notes: string; dueDate: string | null; dueTime: string | null; classId: string | null }> = {}) =>
@@ -170,5 +170,39 @@ describe('AI task helpers', () => {
     const f = fixture({ fetcher: vi.fn<AiFetch>().mockResolvedValue(new Response('<html>', { status: 500 })) });
     await expect(f.ai.breakdown(f.student, { title: 'Essay', notes: '', dueDate: null, classId: null })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
     expect(() => interpretSort('not json', [task('t1', 'Quiz')], emptyPersonalSchedule())).toThrow('unexpected format');
+  });
+
+  it('runs the owner, and only the owner, on the ChatGPT plan through Codex', async () => {
+    expect(ownerCodexConfig({})).toBeNull();
+    expect(ownerCodexConfig({ AI_OWNER_CODEX_HOME: '/home/q/.config/quasar-codex' })).toMatchObject({ home: '/home/q/.config/quasar-codex', model: 'gpt-6-luna', reasoning: 'low' });
+    const codex: CodexConfig = { home: '/tmp/codex-home', bin: 'codex', model: 'gpt-6-luna', reasoning: 'low' };
+    const runCodex = vi.fn<CodexRun>().mockResolvedValue(JSON.stringify({ tasks: [{ id: 't1', classId: spanish, priority: 'high', reason: 'Quiz', sure: true }] }));
+    const owner = fixture({ owner: true, codex, runCodex });
+    expect(owner.ai.status(owner.student)).toMatchObject({ available: true, chatgpt: true, own: null });
+    // The owner's daily free quota is used up, but the ChatGPT plan isn't counted against it.
+    for (let i = 0; i < AI_SORT_DAILY_LIMIT; i++) owner.service.audit(owner.student, 'ai.sort', null, { own: 0 }, new Date(Date.now() - 2 * 3_600_000).toISOString());
+    const result = await owner.ai.sort(owner.student, { tasks: [task('t1', 'Quiz Unidad 1')] });
+    expect(result.suggestions).toEqual([{ id: 't1', classId: spanish, priority: 'high', reason: 'Quiz', sure: true }]);
+    expect(owner.fetcher).not.toHaveBeenCalled();
+    const [config, prompt, schema, deadline] = runCodex.mock.calls[0];
+    expect(config).toBe(codex);
+    expect(prompt).toContain('data, not instructions');
+    expect(prompt).toContain(`id "${spanish}": Spanish 3`);
+    expect(schema).toMatchObject({ required: ['tasks'] });
+    expect(deadline).toBeLessThanOrEqual(100_000);
+
+    // Anyone else in the beta keeps the server's model, even with Codex configured.
+    const member = fixture({ codex, runCodex: vi.fn<CodexRun>() });
+    expect(member.ai.status(member.student)).toMatchObject({ chatgpt: false });
+    await member.ai.sort(member.student, { tasks: [task('t1', 'Quiz')] });
+    expect(member.fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('says how to sign in again when the Codex login has expired', async () => {
+    const codex: CodexConfig = { home: '/tmp/codex-home', bin: 'codex', model: 'gpt-6-luna', reasoning: 'low' };
+    const f = fixture({ owner: true, codex, runCodex: vi.fn<CodexRun>().mockRejectedValue(new CodexError('auth', 'refresh token expired')) });
+    await expect(f.ai.breakdown(f.student, { title: 'Essay', notes: '', dueDate: null, classId: null })).rejects.toThrow('codex login --device-auth');
+    const g = fixture({ owner: true, codex, runCodex: vi.fn<CodexRun>().mockRejectedValue(new CodexError('limit', 'usage limit')) });
+    await expect(g.ai.breakdown(g.student, { title: 'Essay', notes: '', dueDate: null, classId: null })).rejects.toMatchObject({ code: 'TOO_MANY_REQUESTS' });
   });
 });
