@@ -6,6 +6,7 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
+import { BillingService, checkoutSchema } from './billing';
 import { AiService, aiBreakdownSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
@@ -199,6 +200,12 @@ export const appRouter = t.router({
     removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
     openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
     openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
+  }),
+  // Quasar AI Plus (src/server/billing.ts): Stripe Checkout and the billing portal; state arrives by webhook.
+  billing: t.router({
+    status: authenticated.query(({ ctx }) => new BillingService(ctx.service).status(ctx.userId)),
+    checkout: accountScoped.input(checkoutSchema).mutation(({ ctx, input }) => new BillingService(ctx.service).checkout(ctx.userId, input)),
+    portal: accountScoped.mutation(({ ctx }) => new BillingService(ctx.service).portal(ctx.userId)),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),

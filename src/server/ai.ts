@@ -5,11 +5,12 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { AI_BETA, AI_BREAKDOWN_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_MAX_STEPS, AI_PROVIDERS, AI_SORT_DAILY_LIMIT, AI_SORT_MAX, aiProviderSchema, type AiProvider } from '@/domain/ai';
+import { AI_BETA, AI_BREAKDOWN_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_MAX_STEPS, AI_PLUS_BREAKDOWN_DAILY_LIMIT, AI_PLUS_SORT_DAILY_LIMIT, AI_PROVIDERS, AI_SORT_DAILY_LIMIT, AI_SORT_MAX, aiProviderSchema, type AiProvider } from '@/domain/ai';
 import { emptyPersonalSchedule, personalScheduleSchema, resolveDayInRange, type PersonalSchedule, type Schedule } from '@/domain/schedule';
 import { dateSchema, timeSchema } from '@/domain/task';
 import { instantParts } from '@/lib/format';
 import { BetaService } from './betas';
+import { BillingService, stripeConfig } from './billing';
 import { SCAN_REASONING, scanConfig, type ScanReasoning } from './scan';
 import type { Service } from './service';
 
@@ -138,12 +139,18 @@ const fail = (code: TRPCError['code'], message: string): never => { throw new TR
 export class AiService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; codex?: CodexConfig | null; runCodex?: CodexRun } = {},
+    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; codex?: CodexConfig | null; runCodex?: CodexRun; plus?: (userId: string) => boolean; billing?: boolean } = {},
   ) {}
   private get db() { return this.service.db; }
   private get fetcher(): AiFetch { return this.options.fetcher ?? fetch; }
   private serverConfig(): AiConfig | null { return this.options.config !== undefined ? this.options.config : aiConfig(); }
   /** The owner's ChatGPT plan (Codex), for the owner's account only. */
+  /** Quasar AI Plus (src/server/billing.ts) raises the daily quota on the server's model. */
+  private plus(userId: string): boolean { return this.options.plus ? this.options.plus(userId) : new BillingService(this.service).isPlus(userId); }
+  private limits(userId: string) {
+    return this.plus(userId) ? { sort: AI_PLUS_SORT_DAILY_LIMIT, breakdown: AI_PLUS_BREAKDOWN_DAILY_LIMIT } : { sort: AI_SORT_DAILY_LIMIT, breakdown: AI_BREAKDOWN_DAILY_LIMIT };
+  }
+  private billing(): boolean { return this.options.billing ?? stripeConfig() !== null; }
   private codexFor(userId: string): CodexConfig | null {
     const codex = this.options.codex !== undefined ? this.options.codex : ownerCodexConfig();
     return codex && this.service.isAdmin(userId) ? codex : null;
@@ -175,7 +182,8 @@ export class AiService {
       own,
       chatgpt,
       server,
-      quota: { sort: { used: this.used(userId, 'ai.sort', 86_400_000, false), limit: AI_SORT_DAILY_LIMIT }, breakdown: { used: this.used(userId, 'ai.breakdown', 86_400_000, false), limit: AI_BREAKDOWN_DAILY_LIMIT } },
+      plan: this.plus(userId) ? 'plus' as const : 'free' as const,
+      quota: { sort: { used: this.used(userId, 'ai.sort', 86_400_000, false), limit: this.limits(userId).sort }, breakdown: { used: this.used(userId, 'ai.breakdown', 86_400_000, false), limit: this.limits(userId).breakdown } },
     };
   }
 
@@ -322,9 +330,12 @@ export class AiService {
     this.db.transaction(() => {
       this.rateLimit(userId);
       if (!resolved.source.own && !resolved.codex) {
-        const limit = action === 'ai.sort' ? AI_SORT_DAILY_LIMIT : AI_BREAKDOWN_DAILY_LIMIT;
+        const limit = action === 'ai.sort' ? this.limits(userId).sort : this.limits(userId).breakdown;
         if (this.used(userId, action, 86_400_000, false) >= limit) {
-          fail('TOO_MANY_REQUESTS', `You’ve used today’s ${limit} free ${action === 'ai.sort' ? 'sorts' : 'breakdowns'}. Try again tomorrow, or add your own API key in Account.`);
+          const kind = action === 'ai.sort' ? 'sorts' : 'breakdowns';
+          const plus = this.plus(userId);
+          fail('TOO_MANY_REQUESTS', plus ? `You’ve used today’s ${limit} Plus ${kind}. Try again tomorrow, or add your own API key in Account.`
+            : `You’ve used today’s ${limit} free ${kind}. Try again tomorrow, ${this.billing() ? 'get Plus, ' : ''}or add your own API key in Account.`);
         }
       }
       this.service.audit(userId, action, null, { ...detail, own: resolved.source.own || resolved.codex ? 1 : 0, model: resolved.config.model, ...(resolved.codex ? { via: 'chatgpt' } : {}) });

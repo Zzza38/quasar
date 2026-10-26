@@ -661,6 +661,25 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'));
   `);
+
+  // Migration 27: Quasar AI Plus billing (src/server/billing.ts). The Stripe customer of each account, the
+  // subscriptions Stripe's webhooks reported (`event_created` keeps an older event from undoing a newer one), and the
+  // webhook event IDs already handled, since Stripe may send an event more than once.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_customers (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS billing_subscriptions (
+      subscription_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL, price_id TEXT, status TEXT NOT NULL, current_period_end TEXT,
+      cancel_at_period_end INTEGER NOT NULL DEFAULT 0, event_created INTEGER NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS billing_subscriptions_user ON billing_subscriptions(user_id);
+    CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL);
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(27, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

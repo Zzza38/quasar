@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { AI_BETA, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
 import type { Task } from '@/domain/task';
-import { classColor } from '@/lib/format';
+import { browserTimeZone, classColor, formatDate, instantParts } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
 import { useBeta, useBetaAccount } from './betas';
@@ -19,6 +19,7 @@ import { Checkbox } from './ui/checkbox';
  */
 
 type AiStatus = RouterOutput['ai']['status'];
+type BillingStatus = RouterOutput['billing']['status'];
 type Suggestion = RouterOutput['ai']['sort']['suggestions'][number];
 const PRIORITY_LABEL = { low: 'Low', normal: 'Normal', high: 'High' } as const;
 const PRIORITY_TONE = { high: 'font-bold text-destructive', normal: '', low: 'text-blue-600 dark:text-blue-400' } as const;
@@ -105,9 +106,17 @@ export function AiTasksBanner({ state, items }: { state: AppState; items: TaskIt
   const [sorting, setSorting] = useState(false);
   const [done, setDone] = useState('');
   const connected = useOpenRouterReturn(state, beta);
+  const billing = state.params.get('billing');
+  const [billingNote] = useState(billing);
+  useEffect(() => { if (billing) state.navigate('tasks', undefined, { replace: true }); }, [billing, state]);
+  const [billingShown, setBillingShown] = useState(true);
   if (!beta) return null;
   return <>
     {connected}
+    {billingNote && billingShown && <Callout tone={billingNote === 'success' ? 'success' : 'neutral'} icon={billingNote === 'success' ? 'check' : 'info'} role="status"
+      actions={<Button size="sm" variant="ghost" onClick={() => setBillingShown(false)}>Dismiss</Button>}>
+      {billingNote === 'success' ? 'Thanks for getting Plus. Your higher AI limit turns on as soon as Stripe confirms the payment, usually within a few seconds.' : 'Checkout was cancelled. Nothing was charged.'}
+    </Callout>}
     {running > 0 && <Callout tone="neutral" icon="sparkle" role="status">Sorting {running} new {running === 1 ? 'task' : 'tasks'} with AI…</Callout>}
     {error && !running && <Callout tone="warning" icon="alert" role="alert" actions={<Button size="sm" variant="ghost" onClick={() => setAutoSort({ error: '' })}>Dismiss</Button>}>Couldn’t sort new tasks automatically. {error}</Callout>}
     {done && <Callout tone="success" icon="check" role="status" actions={<Button size="sm" variant="ghost" onClick={() => setDone('')}>Dismiss</Button>}>{done}</Callout>}
@@ -236,7 +245,7 @@ function useOpenRouterReturn(state: AppState, beta: boolean) {
 export function AiSettings() {
   const beta = useBeta(AI_BETA);
   const account = useBetaAccount();
-  const { status, setStatus } = useAiStatus(beta);
+  const { status, setStatus, reload } = useAiStatus(beta);
   const [adding, setAdding] = useState(false);
   const [pending, setPending] = useState<'remove' | 'connect' | null>(null);
   const [error, setError] = useState('');
@@ -263,9 +272,9 @@ export function AiSettings() {
         <strong className="text-sm font-bold">Your ChatGPT plan</strong>
         <Hint>Owner testing: AI runs through Codex on the ChatGPT plan signed in on the server, with no daily limit from Quasar. Only your account uses it.</Hint>
       </div> : <div className="grid gap-0.5">
-        <strong className="text-sm font-bold">{status.server ? 'Quasar’s AI' : 'Not set up yet'}</strong>
+        <strong className="text-sm font-bold">{status.server ? status.plan === 'plus' ? 'Quasar AI Plus' : 'Quasar’s AI' : 'Not set up yet'}</strong>
         <Hint>{status.server
-          ? `Free each day: ${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} sorts and ${Math.max(0, status.quota.breakdown.limit - status.quota.breakdown.used)} of ${status.quota.breakdown.limit} breakdowns left. Use your own key for no limit.`
+          ? `${status.plan === 'plus' ? 'Plus' : 'Free'} each day: ${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} sorts and ${Math.max(0, status.quota.breakdown.limit - status.quota.breakdown.used)} of ${status.quota.breakdown.limit} breakdowns left. Use your own key for no limit.`
           : 'This server has no AI of its own. Add an API key or connect OpenRouter to use AI.'}</Hint>
       </div>}
       <div className="flex flex-wrap gap-2">
@@ -274,10 +283,46 @@ export function AiSettings() {
         {own && <Button size="sm" variant="ghost" busy={pending === 'remove'} disabled={!online || pending !== null} onClick={() => void remove()}>Remove</Button>}
       </div>
     </div>
+    <PlusBlock online={online} accountId={account.accountId} onChanged={reload} />
     <Hint>Sorting and Break it down send task titles, notes, due dates and your class names to the AI provider. Saved keys are encrypted and never shown again.</Hint>
     {error && <Hint tone="danger" role="alert">{error}</Hint>}
     {!online && <Hint>Connect to the internet to change AI settings.</Hint>}
     {adding && <AiKeyModal accountId={account.accountId} onClose={() => setAdding(false)} onSaved={(next) => { setStatus(next); setAdding(false); }} />}
+  </div>;
+}
+
+const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100);
+const shortDate = (iso: string) => formatDate(instantParts(iso, browserTimeZone()).date, { year: true });
+
+/** Quasar AI Plus (src/server/billing.ts) in Account → AI: get it through Stripe Checkout, or manage it in Stripe's portal. */
+function PlusBlock({ accountId, online, onChanged }: { accountId: string; online: boolean; onChanged: () => unknown }) {
+  const [billing, setBilling] = useState<BillingStatus | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  // The AI quota depends on the plan, so it is reloaded with it (`onChanged` is useAiStatus's stable reload).
+  useEffect(() => { api.billing.status.query().then((next) => { setBilling(next); void onChanged(); }, () => setBilling(null)); }, [onChanged]);
+  if (!billing?.enabled) return null;
+  const go = async (key: string, open: () => Promise<{ url: string }>) => {
+    setPending(key); setError('');
+    try { window.location.assign((await open()).url); } catch (err) { setError(errorMessage(err)); setPending(null); }
+  };
+  const plus = billing.plan === 'plus';
+  return <div className="grid gap-2 rounded-2xl bg-muted/80 p-3.5 ring-1 ring-inset ring-foreground/[0.04]">
+    <div className="grid gap-0.5">
+      <strong className="text-sm font-bold">{plus ? 'You have Plus' : 'Quasar AI Plus'}</strong>
+      <Hint>{plus
+        ? billing.status === 'past_due' ? 'Your last payment didn’t go through. Update your card to keep Plus.'
+          : billing.renewsAt ? `${billing.cancelAtPeriodEnd ? 'Ends' : 'Renews'} ${shortDate(billing.renewsAt)}. 200 sorts and 300 breakdowns a day.` : '200 sorts and 300 breakdowns a day.'
+        : 'Ten times the free AI each day: 200 sorts and 300 breakdowns. The rest of Quasar stays free, and your own key always works.'}</Hint>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {plus || billing.hasCustomer ? <Button size="sm" icon="settings" busy={pending === 'portal'} disabled={!online || pending !== null} onClick={() => void go('portal', () => api.billing.portal.mutate({ accountId }))}>{plus ? 'Manage billing' : 'Billing history'}</Button> : null}
+      {!plus && billing.prices.map((price) => <Button key={price.interval} size="sm" variant={price.interval === 'month' ? 'primary' : 'secondary'} icon="sparkle" busy={pending === price.interval} disabled={!online || pending !== null}
+        onClick={() => void go(price.interval, () => api.billing.checkout.mutate({ accountId, interval: price.interval }))}>
+        {price.amount !== null ? `${money(price.amount, price.currency)} a ${price.interval}` : price.interval === 'month' ? 'Monthly' : 'Yearly'}</Button>)}
+    </div>
+    {!plus && <Hint>Payment is handled by Stripe. Cancel any time from Manage billing.</Hint>}
+    {error && <Hint tone="danger" role="alert">{error}</Hint>}
   </div>;
 }
 
