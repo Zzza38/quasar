@@ -21,6 +21,17 @@ import { Checkbox } from './ui/checkbox';
 type AiStatus = RouterOutput['ai']['status'];
 type Suggestion = RouterOutput['ai']['sort']['suggestions'][number];
 const PRIORITY_LABEL = { low: 'Low', normal: 'Normal', high: 'High' } as const;
+const PRIORITY_TONE = { high: 'font-bold text-destructive', normal: '', low: 'text-blue-600 dark:text-blue-400' } as const;
+const PRIORITY_BARS = { high: 3, normal: 2, low: 1 } as const;
+
+/** Priority as a three-bar meter (ai-tasks beta): filled bars in the label's color, the rest faint, so low still reads as a meter. */
+export function PriorityLabel({ priority, className }: { priority: 'low' | 'normal' | 'high'; className?: string }) {
+  return <span className={cn('inline-flex items-center gap-1', PRIORITY_TONE[priority], className)}>
+    <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">{[0, 1, 2].map((bar) =>
+      <rect key={bar} x={bar * 4.5} y={8 - bar * 3.5} width="3" height={4 + bar * 3.5} rx="1" fill="currentColor" opacity={bar < PRIORITY_BARS[priority] ? 1 : 0.28} />)}</svg>
+    {PRIORITY_LABEL[priority]} priority
+  </span>;
+}
 
 function useAiStatus(enabled: boolean) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -166,7 +177,7 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
             <span className={cn('inline-flex items-center gap-1.5 font-semibold', !cls && 'text-muted-foreground')}>
               {cls && <ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />}{cls ? `${guessed ? 'Maybe ' : ''}${cls.name}${guessed ? '?' : ''}` : 'No class found'}
             </span>
-            <span className={cn('font-semibold', entry.priority === 'high' ? 'text-destructive' : 'text-muted-foreground')}>{PRIORITY_LABEL[entry.priority]} priority</span>
+            <PriorityLabel priority={entry.priority} className="font-semibold" />
           </span>
           {entry.reason && <span className="text-[12.5px] text-muted-foreground">{entry.reason}</span>}
         </label>

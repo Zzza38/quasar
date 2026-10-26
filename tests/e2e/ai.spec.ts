@@ -62,6 +62,7 @@ function seed() {
     };
     const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2'), mystery = task('Mystery worksheet');
     task('Already sorted', { priority: 'normal' });
+    task('Extra credit puzzle', { priority: 'low' });
     db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(AI_BETA, id, new Date().toISOString());
     return { id, quiz, lab, mystery };
   } finally { db.close(); }
@@ -114,6 +115,9 @@ test('ai-tasks beta: new tasks are sorted automatically, leftovers go through So
   await expect(added.getByText('High priority')).toBeVisible({ timeout: 20_000 });
   await expect(added.getByText('Spanish 2')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('auto-sorted.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.screenshot({ path: test.info().outputPath('auto-sorted-dark.png') });
+  await page.emulateMedia({ colorScheme: 'light' });
 
   // What reached the model: the classes, the due day's timetable hint, and no Schoology link boilerplate.
   const sort = requests.find(request => request.prompt.includes('Tasks to sort'))!;
