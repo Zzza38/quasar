@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { AI_BETA, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
 import type { Task } from '@/domain/task';
@@ -39,18 +39,68 @@ export function applySuggestion(task: Task, suggestion: Pick<Suggestion, 'classI
   return { ...task, classId: task.classId ?? suggestion.classId, priority: task.priority ?? suggestion.priority };
 }
 
-/** The Tasks banner: how many tasks have no priority, the Sort with AI sheet, and the return from Connect OpenRouter. */
+/**
+ * Auto-sort (one per signed-in app, in tracker.tsx): a moment after tasks with no priority appear (added here, on
+ * another device or by a calendar refresh), they go to the AI once each. Every priority is applied, a class only when
+ * the AI is sure and the task has none. Tasks it skipped stay for the manual Sort with AI sheet.
+ */
+type AutoSortState = { attempted: ReadonlySet<string>; running: number; error: string };
+let autoSort: AutoSortState = { attempted: new Set(), running: 0, error: '' };
+const autoSortListeners = new Set<() => void>();
+const setAutoSort = (next: Partial<AutoSortState>) => { autoSort = { ...autoSort, ...next }; autoSortListeners.forEach((listener) => listener()); };
+const useAutoSortState = () => useSyncExternalStore((listener) => { autoSortListeners.add(listener); return () => { autoSortListeners.delete(listener); }; }, () => autoSort, () => autoSort);
+/** How long new tasks settle before a sort, so a few quick adds go as one request. */
+const AUTO_SORT_DELAY_MS = 1500;
+
+export function AiAutoSort({ state }: { state: AppState }) {
+  const beta = useBeta(AI_BETA);
+  const { status } = useAiStatus(beta);
+  const { attempted, running } = useAutoSortState();
+  const latest = useRef(state);
+  latest.current = state;
+  const pending = useMemo(() => sortCandidates(taskItems(state.snapshot.entities)).filter((item) => !attempted.has(item.id)), [state.snapshot.entities, attempted]);
+  const key = pending.map((item) => item.id).join(',');
+  const enabled = beta && !!status?.beta && status.available && state.online;
+  useEffect(() => {
+    if (!enabled || !key || running) return;
+    const timer = setTimeout(() => void (async () => {
+      const batch = pending.slice(0, AI_SORT_MAX);
+      setAutoSort({ attempted: new Set([...autoSort.attempted, ...batch.map((item) => item.id)]), running: batch.length, error: '' });
+      try {
+        const { suggestions } = await api.ai.sort.mutate({ accountId: latest.current.context.user.id, tasks: batch.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime, classId: task.classId, priority: task.priority ?? null })) });
+        // Read each task again: the student may have edited it while the AI was thinking.
+        const current = new Map(taskItems(latest.current.snapshot.entities).map((item) => [item.id, item.task]));
+        for (const entry of suggestions) {
+          const task = current.get(entry.id);
+          if (!task || task.priority !== undefined) continue;
+          await latest.current.saveTask(entry.id, applySuggestion(task, { classId: entry.sure ? entry.classId : null, priority: entry.priority }));
+        }
+        setAutoSort({ running: 0 });
+      } catch (err) { setAutoSort({ running: 0, error: errorMessage(err) }); }
+    })(), AUTO_SORT_DELAY_MS);
+    return () => clearTimeout(timer);
+    // `pending` is read when the timer fires; its ids (`key`) decide when to start over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, key, running]);
+  return null;
+}
+
+/** The Tasks banner: auto-sort progress, tasks it left (the Sort with AI sheet), and the return from Connect OpenRouter. */
 export function AiTasksBanner({ state, items }: { state: AppState; items: TaskItem[] }) {
   const beta = useBeta(AI_BETA);
-  const candidates = useMemo(() => sortCandidates(items), [items]);
+  const { attempted, running, error } = useAutoSortState();
+  // Only what auto-sort already tried and left; anything newer is about to be sorted automatically.
+  const candidates = useMemo(() => sortCandidates(items).filter((item) => attempted.has(item.id) || !state.online), [items, attempted, state.online]);
   const [sorting, setSorting] = useState(false);
   const [done, setDone] = useState('');
   const connected = useOpenRouterReturn(state, beta);
   if (!beta) return null;
   return <>
     {connected}
+    {running > 0 && <Callout tone="neutral" icon="sparkle" role="status">Sorting {running} new {running === 1 ? 'task' : 'tasks'} with AI…</Callout>}
+    {error && !running && <Callout tone="warning" icon="alert" role="alert" actions={<Button size="sm" variant="ghost" onClick={() => setAutoSort({ error: '' })}>Dismiss</Button>}>Couldn’t sort new tasks automatically. {error}</Callout>}
     {done && <Callout tone="success" icon="check" role="status" actions={<Button size="sm" variant="ghost" onClick={() => setDone('')}>Dismiss</Button>}>{done}</Callout>}
-    {candidates.length > 0 && !sorting && <Callout tone="neutral" icon="sparkle" title={`${candidates.length} ${candidates.length === 1 ? 'task has' : 'tasks have'} no priority yet`}
+    {candidates.length > 0 && !sorting && !running && <Callout tone="neutral" icon="sparkle" title={`${candidates.length} ${candidates.length === 1 ? 'task has' : 'tasks have'} no priority yet`}
       actions={<Button size="sm" variant="primary" icon="sparkle" disabled={!state.online} onClick={() => { setDone(''); setSorting(true); }}>Sort with AI</Button>}>
       AI suggests a class and a priority for each one. You check them before anything changes.{!state.online && ' Connect to the internet to use it.'}
     </Callout>}

@@ -12,6 +12,8 @@ import type { AppState, TaskItem } from '../app-state';
 import { clockTime, isOverdue, openBellTimes, sortByDue, taskItems } from '../app-state';
 import { nextSchoolDate } from '../task-groups';
 import { Icon } from '../icon';
+import { useBeta } from '../betas';
+import { AI_BETA } from '@/domain/ai';
 import { LunchDay } from '../lunch-menu';
 import { DateAdjustmentSheet } from '../overrides';
 import { PeriodSheet } from '../period-sheet';
@@ -425,6 +427,8 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
   const cls = state.personal.classes.find((entry) => entry.id === task.classId);
   const overdue = isOverdue(task, state.today, clockTime(state.now, state.timeZone));
   const dueToday = task.dueDate === state.today && !overdue;
+  // Normal priority is labelled in the ai-tasks beta, where the AI sets one on every task.
+  const showNormal = useBeta(AI_BETA);
   const hasMeta = task.dueDate || cls || task.notes || task.priority || task.subtasks?.length || task.recurrence || task.imported || task.reminder;
   return <li className={cn('group/task flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-muted/70', centered ? 'items-center' : 'items-start')}>
     <Checkbox className="size-[22px] rounded-full border-2 border-control-border shadow-none transition-colors hover:border-primary data-checked:border-primary [&_svg]:size-3.5" checked={task.completed} aria-label={`Mark ${task.title} ${task.completed ? 'incomplete' : 'complete'}`} data-task-check={item.id}
@@ -441,6 +445,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
           {showDate && task.dueDate && <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5', overdue ? 'bg-destructive/10 font-bold text-destructive' : dueToday ? 'bg-primary-soft font-bold text-primary-soft-foreground' : 'bg-secondary')}><Icon name="calendar" size={11} strokeWidth={2.4} />{overdue ? 'Overdue · ' : ''}{relativeDate(task.dueDate, state.today)}{task.dueTime ? ` · ${formatTime(task.dueTime)}` : ''}</span>}
           {!showDate && task.dueTime && <span className="inline-flex items-center gap-1"><Icon name="clock" size={11} strokeWidth={2.4} />{formatTime(task.dueTime)}</span>}
           {cls && <span className="inline-flex items-center gap-1.5"><ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />{cls.name}</span>}
+          {task.priority === 'normal' && showNormal && <span className="inline-flex items-center gap-1"><Icon name="minus" size={11} strokeWidth={2.6} />Normal priority</span>}
           {task.priority && task.priority !== 'normal' && <span className={cn('inline-flex items-center gap-1', task.priority === 'high' && 'font-bold text-destructive')}><Icon name={task.priority === 'high' ? 'arrowUp' : 'arrowDown'} size={11} strokeWidth={2.6} />{task.priority === 'high' ? 'High priority' : 'Low priority'}</span>}
           {!!task.subtasks?.length && <span className="inline-flex items-center gap-1"><Icon name="tasks" size={11} strokeWidth={2.4} />{task.subtasks.filter(entry => entry.completed).length}/{task.subtasks.length} checklist</span>}
           {task.recurrence && <span className="inline-flex items-center gap-1"><Icon name="refresh" size={11} strokeWidth={2.4} />Repeats {task.recurrence.frequency}</span>}

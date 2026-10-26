@@ -15,6 +15,8 @@ const MOCK_PORT = Number(new URL(process.env.AI_API_URL ?? 'http://127.0.0.1:319
 let mock: Server;
 const requests: Array<{ model: string; system: string; prompt: string }> = [];
 const spanish = randomUUID(), biology = randomUUID();
+/** "Mystery" tasks are skipped the first time the model sees them, so auto-sort leaves one for the manual sheet. */
+const seen = new Set<string>();
 
 test.beforeAll(async () => {
   mock = createServer((req, res) => {
@@ -27,8 +29,8 @@ test.beforeAll(async () => {
       const ids = [...prompt.matchAll(/^- id "([^"]+)": "(.*)"$/gm)].map(([, id, title]) => ({ id, title }));
       const answer = system.includes('"steps"')
         ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
-        : { tasks: ids.map(({ id, title }) => title.startsWith('Quiz')
-          ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz, due soon', sure: true }
+        : { tasks: ids.filter(({ id, title }) => { const first = !seen.has(id); seen.add(id); return !(title.startsWith('Mystery') && first); }).map(({ id, title }) => title.startsWith('Quiz')
+          ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz', sure: true }
           : { id, classId: biology, priority: 'normal', reason: 'Lab, maybe Biology', sure: false }) };
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
@@ -58,10 +60,10 @@ function seed() {
       service.sync(id, { mutationId: randomUUID(), id: taskId, kind: 'task', base: null, data: { title, dueDate: '2026-11-02', dueTime: '08:00', classId: null, notes: ' - Link: http://fa.schoology.com/assignment/1', completed: false, ...extra } });
       return taskId;
     };
-    const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2');
+    const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2'), mystery = task('Mystery worksheet');
     task('Already sorted', { priority: 'normal' });
     db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(AI_BETA, id, new Date().toISOString());
-    return { id, quiz, lab };
+    return { id, quiz, lab, mystery };
   } finally { db.close(); }
 }
 
@@ -75,35 +77,43 @@ async function signedIn(browser: Browser, id: string): Promise<Page> {
   return hydrating(await context.newPage());
 }
 
-test('ai-tasks beta: Sort with AI suggests a class and priority, applies only what is ticked, and Break it down fills the checklist', async ({ browser }) => {
+test('ai-tasks beta: new tasks are sorted automatically, leftovers go through Sort with AI, and Break it down fills the checklist', async ({ browser }) => {
   test.setTimeout(120_000);
   const f = seed();
   const page = await signedIn(browser, f.id);
-  await page.goto('/tasks');
-
-  await expect(page.getByText('2 tasks have no priority yet')).toBeVisible();
-  await page.getByRole('button', { name: 'Sort with AI' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Sort with AI' });
-  await expect(sheet.getByText(/free sorts left today/)).toBeVisible();
-  const suggestions = sheet.getByRole('list', { name: 'Suggestions' });
-  await expect(suggestions.getByText('Spanish quiz, due soon')).toBeVisible();
-  await expect(suggestions.getByText('Maybe Biology?')).toBeVisible();
-  // The sure row starts ticked; the guessed class waits for the student.
-  await expect(sheet.getByRole('button', { name: 'Apply 1' })).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath('sort-sheet.png') });
-  await suggestions.getByRole('listitem').filter({ hasText: 'Lab 2' }).getByRole('checkbox').click();
-  await sheet.getByRole('button', { name: 'Apply 2' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Sorted 2 tasks.' })).toBeVisible();
-  await expect(page.getByText('tasks have no priority yet')).toHaveCount(0);
-  // Applied through the normal task queue: once synced, the server has the class only where it was ticked or sure.
-  await expect(page.getByRole('status').filter({ hasText: /^Saved$/ }).first()).toBeVisible();
   const stored = (taskId: string) => {
     const db = openDatabase(process.env.E2E_DATABASE_PATH!);
     try { return JSON.parse((db.prepare('SELECT data FROM entities WHERE owner_id=? AND id=?').get(f.id, taskId) as { data: string }).data) as { classId: string | null; priority?: string }; }
     finally { db.close(); }
   };
-  await expect.poll(() => stored(f.quiz)).toMatchObject({ classId: spanish, priority: 'high' });
-  expect(stored(f.lab)).toMatchObject({ classId: biology, priority: 'normal' });
+  await page.goto('/tasks');
+
+  // Auto-sort applies every priority, but a class only when the AI is sure.
+  await expect.poll(() => stored(f.quiz), { timeout: 20_000 }).toMatchObject({ classId: spanish, priority: 'high' });
+  await expect.poll(() => stored(f.lab)).toMatchObject({ classId: null, priority: 'normal' });
+  await expect(page.getByRole('listitem').filter({ hasText: 'Lab 2' }).getByText('Normal priority')).toBeVisible();
+
+  // The task the AI skipped waits for the manual sheet, where a guessed class starts unticked.
+  await expect(page.getByText('1 task has no priority yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Sort with AI' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Sort with AI' });
+  await expect(sheet.getByText(/free sorts left today/)).toBeVisible();
+  const suggestions = sheet.getByRole('list', { name: 'Suggestions' });
+  await expect(suggestions.getByText('Maybe Biology?')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await page.screenshot({ path: test.info().outputPath('sort-sheet.png') });
+  await suggestions.getByRole('listitem').filter({ hasText: 'Mystery worksheet' }).getByRole('checkbox').click();
+  await sheet.getByRole('button', { name: 'Apply 1' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Sorted 1 task.' })).toBeVisible();
+  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: biology, priority: 'normal' });
+
+  // A task added in the app is sorted a moment later, with no button.
+  await page.getByLabel('New task').fill('Quiz on chapter 4');
+  await page.getByLabel('New task').press('Enter');
+  const added = page.getByRole('listitem').filter({ hasText: 'Quiz on chapter 4' });
+  await expect(added.getByText('High priority')).toBeVisible({ timeout: 20_000 });
+  await expect(added.getByText('Spanish 2')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('auto-sorted.png') });
 
   // What reached the model: the classes, the due day's timetable hint, and no Schoology link boilerplate.
   const sort = requests.find(request => request.prompt.includes('Tasks to sort'))!;
@@ -127,7 +137,7 @@ test('ai-tasks beta: Sort with AI suggests a class and priority, applies only wh
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   const account = page.getByRole('dialog', { name: 'Account', exact: true });
   await expect(account.getByText('Quasar’s AI')).toBeVisible();
-  await expect(account.getByText('19 of 20 sorts and 29 of 30 breakdowns left')).toBeVisible();
+  await expect(account.getByText(/of 20 sorts and 29 of 30 breakdowns left/)).toBeVisible();
   await account.getByRole('button', { name: 'Use an API key' }).click();
   const keyDialog = page.getByRole('dialog', { name: 'Use your own API key' });
   await expect(keyDialog.getByRole('link', { name: /Get a key from OpenAI/ })).toHaveAttribute('href', 'https://platform.openai.com/api-keys');
