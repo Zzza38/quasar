@@ -172,3 +172,19 @@ describe('openDatabase migrations', () => {
     } finally { db.close(); }
   });
 });
+
+it('adds image columns even when an older deployment already recorded migration 26', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'quasar-image-migration-'));
+  const path = join(folder, 'database.sqlite');
+  try {
+    const before = openDatabase(path);
+    for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) before.exec(`ALTER TABLE ${table} DROP COLUMN image`);
+    before.close();
+    const after = openDatabase(path);
+    try {
+      for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
+        expect((after.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === 'image')).toBe(true);
+      }
+    } finally { after.close(); }
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
