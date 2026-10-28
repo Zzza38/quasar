@@ -161,3 +161,41 @@ test('ai-tasks beta: members outside it see none of it', async ({ browser }) => 
   await expect(page.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Break it down' })).toHaveCount(0);
 });
+
+test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task groups', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const f = seed();
+  const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try {
+    const service = new Service(db, 'browser-owner@example.com');
+    const add = (title: string, dueDate: string, extra: Record<string, unknown> = {}) => service.sync(f.id, { mutationId: randomUUID(), id: randomUUID(), kind: 'task', base: null,
+      data: { title, dueDate, dueTime: null, classId: null, notes: '', completed: false, priority: 'normal', ...extra } });
+    // The seeded tasks are far off; these give each list something to show.
+    add('Finish lab write-up', day(-1), { classId: biology });
+    add('Vocabulario capítulo 3', day(0), { classId: spanish });
+    add('Gas Law Quiz', day(1), { classId: biology, priority: 'high' });
+    add('Unit 2 Test', day(6), { classId: biology, priority: 'high' });
+    add('Prueba de vocabulario', day(9), { classId: spanish, priority: 'high' });
+    add('Unit 1 Retest (optional)', day(2), { priority: 'low' });
+  } finally { db.close(); }
+  const page = await signedIn(browser, f.id);
+  await page.goto('/tasks');
+  const doNowSection = page.getByRole('region', { name: /Do now/ });
+  await expect(doNowSection.getByText('Finish lab write-up')).toBeVisible();
+  await expect(doNowSection.getByText('Overdue', { exact: true })).toBeVisible();
+  await expect(doNowSection.getByText('Gas Law Quiz')).toBeVisible();
+  await expect(doNowSection.getByText('Unit 2 Test')).toHaveCount(0);
+  const tests = page.getByRole('region', { name: /Upcoming tests and quizzes/ });
+  await expect(tests.getByText('Unit 2 Test')).toBeVisible();
+  await expect(tests.getByText('Prueba de vocabulario')).toBeVisible();
+  await expect(tests.getByText(/^Tomorrow · /)).toBeVisible();
+  await expect(tests.getByText('Unit 1 Retest (optional)')).toHaveCount(0);
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: test.info().outputPath('focus-phone.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: test.info().outputPath('focus-desktop.png') });
+  // A filter hides the summaries.
+  await page.getByRole('group', { name: 'Filter by class' }).getByRole('button', { name: 'Biology' }).click();
+  await expect(page.getByRole('region', { name: /Do now/ })).toHaveCount(0);
+});

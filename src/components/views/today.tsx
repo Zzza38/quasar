@@ -503,7 +503,8 @@ export function useCompletionUndo(state: AppState): { onComplete: (item: TaskIte
   return { onComplete, undoBar };
 }
 
-export function TaskRow({ item, state, showDate = true, centered = false, onComplete }: { item: TaskItem; state: AppState; showDate?: boolean;
+export function TaskRow({ item, state, showDate = true, centered = false, onComplete, badge }: { item: TaskItem; state: AppState; showDate?: boolean;
+  /** A short note first in the details line, such as why a task is in Do now. */ badge?: { label: string; tone?: 'danger' | 'accent' | 'neutral' };
   /** Centers the checkbox on the title and details instead of the title's first line. */ centered?: boolean; onComplete?: (item: TaskItem, options?: { focus?: boolean }) => void }) {
   const [error, setError] = useState('');
   // Checkbox change events carry no pointer type, so remember whether the last press was a key.
@@ -515,7 +516,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
   const dueToday = task.dueDate === state.today && !overdue;
   // The ai-tasks beta sets a priority on every task, so it shows all three as a meter (normal included).
   const showBars = useBeta(AI_BETA);
-  const hasMeta = task.dueDate || cls || task.notes || task.priority || task.subtasks?.length || task.recurrence || task.imported || task.reminder;
+  const hasMeta = badge || task.dueDate || cls || task.notes || task.priority || task.subtasks?.length || task.recurrence || task.imported || task.reminder;
   return <li className={cn('group/task flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-muted/70', centered ? 'items-center' : 'items-start')}>
     <Checkbox className="size-[22px] rounded-full border-2 border-control-border shadow-none transition-colors hover:border-primary data-checked:border-primary [&_svg]:size-3.5" checked={task.completed} aria-label={`Mark ${task.title} ${task.completed ? 'incomplete' : 'complete'}`} data-task-check={item.id}
       onKeyDown={() => { keyboardRef.current = true; }} onPointerDown={() => { keyboardRef.current = false; }} onCheckedChange={async (checked) => {
@@ -528,6 +529,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
       <button type="button" className="grid w-full min-w-0 gap-1 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => state.navigate('tasks', { edit: item.id })} aria-label={`Edit ${task.title}`} aria-describedby={hasMeta ? metaId : undefined}>
         <span className={cn('text-[15px] font-semibold leading-snug', task.completed && 'line-through text-muted-foreground')}>{task.title}</span>
         {hasMeta && <span id={metaId} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-muted-foreground">
+          {badge && <span className={cn('inline-flex items-center rounded-md px-1.5 py-0.5 font-bold', badge.tone === 'danger' ? 'bg-destructive/10 text-destructive' : badge.tone === 'accent' ? 'bg-primary-soft text-primary-soft-foreground' : 'bg-muted text-foreground/80')}>{badge.label}</span>}
           {showDate && task.dueDate && <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5', overdue ? 'bg-destructive/10 font-bold text-destructive' : dueToday ? 'bg-primary-soft font-bold text-primary-soft-foreground' : 'bg-secondary')}><Icon name="calendar" size={11} strokeWidth={2.4} />{overdue ? 'Overdue · ' : ''}{relativeDate(task.dueDate, state.today)}{task.dueTime ? ` · ${formatTime(task.dueTime)}` : ''}</span>}
           {!showDate && task.dueTime && <span className="inline-flex items-center gap-1"><Icon name="clock" size={11} strokeWidth={2.4} />{formatTime(task.dueTime)}</span>}
           {cls && <span className="inline-flex items-center gap-1.5"><ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />{cls.name}</span>}
