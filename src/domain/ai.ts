@@ -27,6 +27,12 @@ export const AI_BREAKDOWN_DAILY_LIMIT = 30;
 /** Daily requests on the server's model for Quasar AI Plus subscribers (src/server/billing.ts). */
 export const AI_PLUS_SORT_DAILY_LIMIT = 200;
 export const AI_PLUS_BREAKDOWN_DAILY_LIMIT = 300;
+/** Test-and-quiz checks per day on the server's model (each sends only tasks not checked before), free and Plus. */
+export const AI_CLASSIFY_DAILY_LIMIT = 40;
+export const AI_PLUS_CLASSIFY_DAILY_LIMIT = 400;
+/** How far ahead Upcoming tests and quizzes looks, and how many tasks one check sends. */
+export const ASSESSMENT_DAYS = 21;
+export const AI_CLASSIFY_MAX = 40;
 /** Requests of any kind per account per hour, own key included, so a loop in a client can't hammer a provider. */
 export const AI_HOURLY_LIMIT = 30;
 /** Checklist steps one "Break it down" adds at most. */

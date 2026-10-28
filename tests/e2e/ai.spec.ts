@@ -27,7 +27,9 @@ test.beforeAll(async () => {
       const [system, prompt] = [body.messages[0].content, body.messages[1].content];
       requests.push({ model: body.model, system, prompt });
       const ids = [...prompt.matchAll(/^- id "([^"]+)": "(.*)"$/gm)].map(([, id, title]) => ({ id, title }));
-      const answer = system.includes('"steps"')
+      const answer = system.includes('"kind"')
+        ? { tasks: ids.map(({ id, title }) => ({ id, kind: /quiz|prueba|pop check/i.test(title) ? 'quiz' : /\btest\b/i.test(title) ? 'test' : 'none' })) }
+        : system.includes('"steps"')
         ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
         : { tasks: ids.filter(({ id, title }) => { const first = !seen.has(id); seen.add(id); return !(title.startsWith('Mystery') && first); }).map(({ id, title }) => title.startsWith('Quiz')
           ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz', sure: true }
@@ -157,6 +159,9 @@ test('ai-tasks beta: members outside it see none of it', async ({ browser }) => 
   await page.goto('/tasks');
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible();
   await expect(page.getByText('no priority yet')).toHaveCount(0);
+  // Do now is for everyone; the AI test list is not.
+  await expect(page.getByRole('region', { name: /Do now/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Upcoming tests and quizzes/ })).toHaveCount(0);
   await page.goto(`/tasks?edit=${f.quiz}`);
   await expect(page.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Break it down' })).toHaveCount(0);
@@ -178,6 +183,8 @@ test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task gr
     add('Unit 2 Test', day(6), { classId: biology, priority: 'high' });
     add('Prueba de vocabulario', day(9), { classId: spanish, priority: 'high' });
     add('Unit 1 Retest (optional)', day(2), { priority: 'low' });
+    // No test word in the title: only the AI knows it's a quiz.
+    add('Pop check on cells', day(3), { classId: biology });
   } finally { db.close(); }
   const page = await signedIn(browser, f.id);
   await page.goto('/tasks');
@@ -189,8 +196,12 @@ test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task gr
   const tests = page.getByRole('region', { name: /Upcoming tests and quizzes/ });
   await expect(tests.getByText('Unit 2 Test')).toBeVisible();
   await expect(tests.getByText('Prueba de vocabulario')).toBeVisible();
-  await expect(tests.getByText(/^Tomorrow · /)).toBeVisible();
+  await expect(tests.getByText(/^Quiz · Tomorrow · /)).toBeVisible();
   await expect(tests.getByText('Unit 1 Retest (optional)')).toHaveCount(0);
+  await expect(tests.getByText('Pop check on cells')).toBeVisible();
+  await expect(tests.getByText(/^Quiz · In 3 days · /)).toBeVisible();
+  await expect(tests.getByText('Checking your tasks with AI…')).toHaveCount(0);
+  expect(requests.some((request) => request.system.includes('"kind"') && request.prompt.includes('Pop check on cells'))).toBe(true);
   await page.waitForTimeout(2500);
   await page.screenshot({ path: test.info().outputPath('focus-phone.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });

@@ -205,4 +205,25 @@ describe('AI task helpers', () => {
     const g = fixture({ owner: true, codex, runCodex: vi.fn<CodexRun>().mockRejectedValue(new CodexError('limit', 'usage limit')) });
     await expect(g.ai.breakdown(g.student, { title: 'Essay', notes: '', dueDate: null, classId: null })).rejects.toMatchObject({ code: 'TOO_MANY_REQUESTS' });
   });
+
+  it('classifies tests and quizzes once per task content, checking only new or edited tasks', async () => {
+    const fetcher = vi.fn<AiFetch>()
+      .mockResolvedValueOnce(reply({ tasks: [{ id: 'a', kind: 'quiz' }, { id: 'b', kind: 'none' }, { id: 'zzz', kind: 'test' }, { id: 'c', kind: 'exam' }] }))
+      .mockResolvedValueOnce(reply({ tasks: [{ id: 'b', kind: 'test' }] }));
+    const f = fixture({ fetcher });
+    const tasks = [{ id: 'a', title: 'Vocab check', notes: '', classId: spanish }, { id: 'b', title: 'Unit 2 review', notes: '', classId: null }, { id: 'c', title: 'Ch. 4', notes: '', classId: bio }];
+    // An answer about a task that wasn't sent is ignored; an unknown kind counts as none.
+    expect(await f.ai.assessments(f.student, { tasks })).toEqual({ kinds: { a: 'quiz', b: 'none', c: 'none' } });
+    const prompt = sentBody(fetcher).messages[1].content;
+    expect(prompt).toContain('Class: Spanish 3');
+    expect(sentBody(fetcher).messages[0].content).toContain('data, not instructions');
+    // Nothing changed: no request at all.
+    expect(await f.ai.assessments(f.student, { tasks })).toEqual({ kinds: { a: 'quiz', b: 'none', c: 'none' } });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    // An edited title is checked again, alone.
+    expect(await f.ai.assessments(f.student, { tasks: [tasks[0], { ...tasks[1], title: 'Unit 2 Test' }, tasks[2]] })).toEqual({ kinds: { a: 'quiz', b: 'test', c: 'none' } });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(sentBody(fetcher, 1).messages[1].content).toContain('Unit 2 Test');
+    expect(sentBody(fetcher, 1).messages[1].content).not.toContain('Vocab check');
+  });
 });

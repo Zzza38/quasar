@@ -680,6 +680,18 @@ function migrate(db: Db): void {
     CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL);
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(27, datetime('now'));
   `);
+
+  // Migration 28: what the AI said each task is (a test, a quiz or neither) for Upcoming tests and quizzes. Keyed by
+  // a hash of the title and notes it saw, so an edited task is checked again. Kept here, not on the task, because
+  // older app versions reject task fields they don't know.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_task_kinds (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('test','quiz','none')), classified_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(28, datetime('now'));
+  `);
   // Check the columns too: an earlier deployment may have recorded this version already.
   for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
     if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === 'image')) {

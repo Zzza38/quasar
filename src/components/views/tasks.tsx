@@ -18,10 +18,10 @@ import { Checkbox } from '../ui/checkbox';
 import { Label } from '../ui/label';
 import { Toggle } from '../ui/toggle';
 import { QuickAdd, TaskRow, useCompletionUndo } from './today';
-import { AiBreakdownButton, AiTasksBanner } from '../ai-tasks';
+import { AiBreakdownButton, AiTasksBanner, useAssessmentKinds } from '../ai-tasks';
 import { useBeta } from '../betas';
 import { AI_BETA } from '@/domain/ai';
-import { doNow, upcomingAssessments } from '../focus-lists';
+import { assessmentCandidates, doNow, keywordKind, upcomingAssessments } from '../focus-lists';
 
 const emptyTask: Task = { title: '', dueDate: null, dueTime: null, classId: null, notes: '', completed: false };
 
@@ -75,10 +75,15 @@ export function TasksView({ state }: { state: AppState }) {
   const nowTime = clockTime(state.now, state.timeZone);
   const late = (item: TaskItem) => isOverdue(item.task, state.today, nowTime);
   // Groups follow the school calendar: the next school day stands apart from the weekend or holiday before it.
-  // Do now and Upcoming tests and quizzes (ai-tasks beta) summarize every open task, so they step aside while a filter is on.
-  const focus = useBeta(AI_BETA) && !classFilter && !priorityFilter && open.length > 0;
+  // Do now (everyone) and Upcoming tests and quizzes (ai-tasks beta, sorted by the AI) summarize every open task, so they
+  // step aside while a filter is on.
+  const focus = !classFilter && !priorityFilter && open.length > 0;
+  const aiBeta = useBeta(AI_BETA);
+  const candidates = useMemo(() => aiBeta ? assessmentCandidates(open, state.today) : [], [aiBeta, open, state.today]);
+  const kinds = useAssessmentKinds(candidates, aiBeta && focus);
   const urgent = focus ? doNow(open, { today: state.today, nowTime, schedule: state.schedule, personal: state.personal }) : [];
-  const assessments = focus ? upcomingAssessments(open, { today: state.today }) : [];
+  // Until the AI answers (or if it can't), titles that name a test or quiz stand in.
+  const assessments = focus && aiBeta ? upcomingAssessments(open, { today: state.today }, kinds.error ? keywordKind : (item) => kinds.kindOf(item) ?? (kinds.pending ? keywordKind(item) : 'none')) : [];
   const groups = groupTasks(filtered, { today: state.today, nowTime, schedule: state.schedule, personal: state.personal });
   const current = editing && editing !== 'new' ? items.find((item) => item.id === editing) : undefined;
   const overdue = open.filter(late).length;
@@ -104,19 +109,19 @@ export function TasksView({ state }: { state: AppState }) {
         <Select id="task-sort" small className="w-auto shrink-0" value={sort} onChange={(event) => setSort(event.target.value)}><option value="due">Sort by due time</option><option value="priority">Sort by priority</option></Select>
       </div>
     </div>}
-    {focus && <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+    {focus && <div className={cn('grid gap-5 lg:items-start', aiBeta && 'lg:grid-cols-2')}>
       <Section title={<>Do now{urgent.length > 0 && <Chip tone={urgent.some((entry) => entry.reason === 'Overdue') ? 'danger' : 'neutral'} className="ml-2 align-middle">{urgent.length}</Chip>}</>} id="tasks-do-now"
         description={urgent.length ? 'Overdue, due by the next school day, or high priority and due soon.' : undefined} contentClassName="gap-1">
         {urgent.length === 0 ? <p className="px-1 text-sm text-muted-foreground">Nothing urgent right now. Nice.</p>
           : <ul className="grid gap-0.5">{urgent.map(({ item, reason }) => <TaskRow key={item.id} item={item} state={state} onComplete={onComplete} showDate={false}
             badge={{ label: reason, tone: reason === 'Overdue' ? 'danger' : reason === 'Due today' ? 'accent' : 'neutral' }} />)}</ul>}
       </Section>
-      <Section title={<>Upcoming tests and quizzes{assessments.length > 0 && <Chip className="ml-2 align-middle">{assessments.length}</Chip>}</>} id="tasks-assessments"
-        description={assessments.length ? 'The next three weeks.' : undefined} contentClassName="gap-1">
+      {aiBeta && <Section title={<>Upcoming tests and quizzes{assessments.length > 0 && <Chip className="ml-2 align-middle">{assessments.length}</Chip>}</>} id="tasks-assessments"
+        description={kinds.error ? `Matched by name: the AI couldn’t check them. ${kinds.error}` : kinds.pending ? 'Checking your tasks with AI…' : assessments.length ? 'The next three weeks.' : undefined} contentClassName="gap-1">
         {assessments.length === 0 ? <p className="px-1 text-sm text-muted-foreground">No tests or quizzes in the next three weeks.</p>
-          : <ul className="grid gap-0.5">{assessments.map(({ item, when }) => <TaskRow key={item.id} item={item} state={state} onComplete={onComplete} showDate={false}
-            badge={{ label: `${when} · ${formatDate(item.task.dueDate!, { weekday: 'short' })}`, tone: when === 'Today' || when === 'Tomorrow' ? 'accent' : 'neutral' }} />)}</ul>}
-      </Section>
+          : <ul className="grid gap-0.5">{assessments.map(({ item, when, kind }) => <TaskRow key={item.id} item={item} state={state} onComplete={onComplete} showDate={false}
+            badge={{ label: `${kind === 'quiz' ? 'Quiz' : 'Test'} · ${when} · ${formatDate(item.task.dueDate!, { weekday: 'short' })}`, tone: when === 'Today' || when === 'Tomorrow' ? 'accent' : 'neutral' }} />)}</ul>}
+      </Section>}
     </div>}
     {groups.length === 0 && <Card><EmptyState icon="checkCircle" title={classFilter || priorityFilter ? 'No matching open tasks' : 'All clear'} action={!(classFilter || priorityFilter) ? <Button variant="primary" icon="plus" onClick={() => setEditing('new')}>Add a task</Button> : <Button onClick={() => { setClassFilter(''); setPriorityFilter(''); }}>Clear filters</Button>}>{classFilter || priorityFilter ? 'Try another filter or add a task.' : 'Add homework, forms, practice, anything you need to remember.'}</EmptyState></Card>}
     {groups.map((group) => <Card key={group.key} className="gap-1 py-3" role="region" aria-labelledby={`group-${group.key}`}>

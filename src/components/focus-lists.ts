@@ -1,19 +1,19 @@
 import type { PersonalSchedule, Schedule } from '@/domain/schedule';
+import { ASSESSMENT_DAYS } from '@/domain/ai';
 import { daysBetween } from '@/lib/format';
 import { isOverdue, sortByDue, type TaskItem } from './app-state';
 import { nextSchoolDate } from './task-groups';
 
 /**
- * The two summary lists at the top of Tasks (ai-tasks beta). Both are rules over the student's own tasks, no AI call:
+ * The two summary lists at the top of Tasks. Do now (everyone) is rules only:
  * - Do now: overdue work, work due by the next school day, and high-priority work due within HIGH_SOON_DAYS.
- * - Upcoming tests and quizzes: open tasks whose title names an assessment, due within ASSESSMENT_DAYS.
+ * - Upcoming tests and quizzes (ai-tasks beta): open tasks due within ASSESSMENT_DAYS that the AI calls a test or quiz.
  */
 export const DO_NOW_MAX = 5;
 export const HIGH_SOON_DAYS = 3;
-export const ASSESSMENT_DAYS = 21;
 export const ASSESSMENTS_MAX = 6;
 
-/** Whole words only, so "Retest (optional)" and "contest" don't count. Spanish and French words are common in language classes. */
+/** The fallback when the AI can't be reached. Whole words only, so "Retest (optional)" and "contest" don't count. Spanish and French words are common in language classes. */
 const ASSESSMENT = /\b(tests?|quiz(?:zes)?|exams?|midterms?|finals?|assessments?|examen(?:es)?|pruebas?|examens?|contr[oô]le|interro)\b/i;
 export const isAssessment = (title: string) => ASSESSMENT.test(title) && !/\boptional\b/i.test(title);
 
@@ -42,11 +42,26 @@ export function doNow(items: TaskItem[], { today, nowTime, schedule, personal }:
   return picked.sort((left, right) => left.rank - right.rank).slice(0, DO_NOW_MAX).map(({ item, reason }) => ({ item, reason }));
 }
 
-export type AssessmentItem = { item: TaskItem; when: string };
+export type AssessmentKind = 'test' | 'quiz';
+export type AssessmentItem = { item: TaskItem; when: string; kind: AssessmentKind };
 
-export function upcomingAssessments(items: TaskItem[], { today }: Pick<FocusContext, 'today'>): AssessmentItem[] {
-  return sortByDue(items.filter((entry) => !entry.task.completed && entry.task.dueDate && isAssessment(entry.task.title)))
-    .filter((entry) => { const days = daysBetween(today, entry.task.dueDate!); return days >= 0 && days <= ASSESSMENT_DAYS; })
-    .slice(0, ASSESSMENTS_MAX)
-    .map((item) => { const days = daysBetween(today, item.task.dueDate!); return { item, when: days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days` }; });
+/** Open tasks due in the next ASSESSMENT_DAYS, soonest first: what the AI is asked to check. */
+export function assessmentCandidates(items: TaskItem[], today: string): TaskItem[] {
+  return sortByDue(items.filter((entry) => !entry.task.completed && entry.task.dueDate))
+    .filter((entry) => { const days = daysBetween(today, entry.task.dueDate!); return days >= 0 && days <= ASSESSMENT_DAYS; });
 }
+
+/**
+ * The candidates the AI called a test or quiz. `kindOf` returns undefined for a task it hasn't checked; when the AI
+ * can't be reached the view passes `keywordKind`, which matches assessment words in the title instead.
+ */
+export function upcomingAssessments(items: TaskItem[], { today }: Pick<FocusContext, 'today'>, kindOf: (item: TaskItem) => AssessmentKind | 'none' | undefined): AssessmentItem[] {
+  return assessmentCandidates(items, today).flatMap((item) => {
+    const kind = kindOf(item);
+    if (kind !== 'test' && kind !== 'quiz') return [];
+    const days = daysBetween(today, item.task.dueDate!);
+    return [{ item, kind, when: days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days` }];
+  }).slice(0, ASSESSMENTS_MAX);
+}
+
+export const keywordKind = (item: TaskItem): AssessmentKind | 'none' => !isAssessment(item.task.title) ? 'none' : /\b(quiz(?:zes)?|pruebas?|interro)\b/i.test(item.task.title) ? 'quiz' : 'test';

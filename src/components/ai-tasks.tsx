@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
-import { AI_BETA, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
+import { AI_BETA, AI_CLASSIFY_MAX, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
 import type { Task } from '@/domain/task';
 import { browserTimeZone, classColor, formatDate, instantParts } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -21,6 +21,38 @@ import { Checkbox } from './ui/checkbox';
 type AiStatus = RouterOutput['ai']['status'];
 type BillingStatus = RouterOutput['billing']['status'];
 type Suggestion = RouterOutput['ai']['sort']['suggestions'][number];
+/** What the AI called each task, keyed by id + title + notes so an edit asks again. Lives across visits to Tasks. */
+const assessmentCache = new Map<string, 'test' | 'quiz' | 'none'>();
+const assessmentKey = (item: TaskItem) => `${item.id}\0${item.task.title}\0${item.task.notes}`;
+
+/**
+ * The AI's test-or-quiz call for `candidates` (ai.assessments). Only tasks not in the cache are sent; the server keeps
+ * its own copy too, so a reload costs nothing for tasks it already checked.
+ */
+export function useAssessmentKinds(candidates: TaskItem[], enabled: boolean) {
+  const account = useBetaAccount();
+  const [, setVersion] = useState(0);
+  const [error, setError] = useState('');
+  const missing = candidates.filter((item) => !assessmentCache.has(assessmentKey(item)));
+  const key = missing.map(assessmentKey).join('\n');
+  useEffect(() => {
+    if (!enabled || !key || !account?.online) return;
+    let cancelled = false;
+    const timer = setTimeout(() => void (async () => {
+      try {
+        const batch = missing.slice(0, AI_CLASSIFY_MAX);
+        const { kinds } = await api.ai.assessments.mutate({ accountId: account.accountId, tasks: batch.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, classId: task.classId })) });
+        for (const item of batch) assessmentCache.set(assessmentKey(item), kinds[item.id] ?? 'none');
+        if (!cancelled) { setError(''); setVersion((version) => version + 1); }
+      } catch (err) { if (!cancelled) setError(errorMessage(err)); }
+    })(), 800);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // `missing` is read when the timer fires; its keys decide when to ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, key, account?.online, account?.accountId]);
+  return { kindOf: (item: TaskItem) => assessmentCache.get(assessmentKey(item)), pending: enabled && missing.length > 0 && !error, error };
+}
+
 const PRIORITY_LABEL = { low: 'Low', normal: 'Normal', high: 'High' } as const;
 const PRIORITY_TONE = { high: 'font-bold text-destructive', normal: '', low: 'text-blue-600 dark:text-blue-400' } as const;
 const PRIORITY_BARS = { high: 3, normal: 2, low: 1 } as const;

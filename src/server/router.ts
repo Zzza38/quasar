@@ -8,7 +8,7 @@ import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSche
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
 import { BillingService, checkoutSchema } from './billing';
-import { AiService, aiBreakdownSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
+import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -197,6 +197,7 @@ export const appRouter = t.router({
     status: authenticated.query(({ ctx }) => new AiService(ctx.service).status(ctx.userId)),
     sort: accountScoped.input(aiSortSchema).mutation(({ ctx, input }) => new AiService(ctx.service).sort(ctx.userId, input)),
     breakdown: accountScoped.input(aiBreakdownSchema).mutation(({ ctx, input }) => new AiService(ctx.service).breakdown(ctx.userId, input)),
+    assessments: accountScoped.input(aiAssessmentsSchema).mutation(({ ctx, input }) => new AiService(ctx.service).assessments(ctx.userId, input)),
     setKey: accountScoped.input(aiKeySchema).mutation(({ ctx, input }) => new AiService(ctx.service).setKey(ctx.userId, input)),
     removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
     openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),

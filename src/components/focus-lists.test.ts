@@ -3,7 +3,7 @@ import { examplePersonalSchedule, exampleSchedule } from '@/domain/example';
 import type { Task } from '@/domain/task';
 import { addDays } from '@/lib/format';
 import type { TaskItem } from './app-state';
-import { doNow, isAssessment, upcomingAssessments } from './focus-lists';
+import { doNow, isAssessment, keywordKind, upcomingAssessments } from './focus-lists';
 
 // 2026-09-24 is a Thursday; the next school day after Friday 09-25 is Monday 09-28.
 const item = (title: string, dueDate: string | null, extra: Partial<Task> = {}): TaskItem =>
@@ -44,16 +44,22 @@ describe('Upcoming tests and quizzes', () => {
     for (const title of ['Unit 1 Retest (optional)', 'Optional practice quiz', 'Contest entry', 'Lab 2', 'Testing kit sign-up']) expect(isAssessment(title)).toBe(false);
   });
 
-  it('lists the next three weeks in date order with a countdown', () => {
+  it('lists what the AI called a test or quiz in the next three weeks, in date order with a countdown', () => {
     const today = '2026-09-24';
-    const list = upcomingAssessments([
+    const items = [
       item('Unit 3 Test', addDays(today, 25)),
       item('Gas Law Quiz', addDays(today, 1)),
       item('Old quiz', addDays(today, -2)),
-      item('Unit 2 Test', addDays(today, 6)),
+      item('Chapter 7 assessment', addDays(today, 6)),
+      item('Unit 2 review sheet', addDays(today, 5)),
       item('Spanish quiz', today),
       item('Finished quiz', addDays(today, 2), { completed: true }),
-    ], { today });
-    expect(list.map((entry) => [entry.item.task.title, entry.when])).toEqual([['Spanish quiz', 'Today'], ['Gas Law Quiz', 'Tomorrow'], ['Unit 2 Test', 'In 6 days']]);
+    ];
+    // The AI decides: the review sheet is not a test, the oddly named assessment is, and an unchecked task waits.
+    const ai: Record<string, 'test' | 'quiz' | 'none'> = { 'Gas Law Quiz': 'quiz', 'Chapter 7 assessment': 'test', 'Unit 2 review sheet': 'none', 'Unit 3 Test': 'test', 'Old quiz': 'quiz' };
+    const list = upcomingAssessments(items, { today }, (entry) => ai[entry.task.title]);
+    expect(list.map((entry) => [entry.item.task.title, entry.kind, entry.when])).toEqual([['Gas Law Quiz', 'quiz', 'Tomorrow'], ['Chapter 7 assessment', 'test', 'In 6 days']]);
+    // Without the AI, the title fallback still finds the obvious ones.
+    expect(upcomingAssessments(items, { today }, keywordKind).map((entry) => [entry.item.task.title, entry.kind])).toEqual([['Spanish quiz', 'quiz'], ['Gas Law Quiz', 'quiz'], ['Chapter 7 assessment', 'test']]);
   });
 });
