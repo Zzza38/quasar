@@ -25,7 +25,8 @@ export type SchoologyFetch = (url: string, init: RequestInit) => Promise<Respons
 export type SchoologyConfig = { key: string; secret: string; host: string };
 type Token = { token: string; secret: string };
 
-export const schoologyFinishSchema = z.object({ oauthToken: z.string().trim().min(1).max(200) });
+/** Schoology may send the member back without the token; then the one this account started is used. */
+export const schoologyFinishSchema = z.object({ oauthToken: z.string().trim().min(1).max(200).optional() });
 
 export function schoologyConfig(env: Record<string, string | undefined> = process.env): SchoologyConfig | null {
   const key = env.SCHOOLOGY_CONSUMER_KEY?.trim(), secret = env.SCHOOLOGY_CONSUMER_SECRET?.trim();
@@ -141,7 +142,10 @@ export class SchoologyService {
       ON CONFLICT(user_id) DO UPDATE SET request_token=excluded.request_token,secret_encrypted=excluded.secret_encrypted,created_at=excluded.created_at`)
       .run(userId, request.token, encrypt(request.secret, this.secret()), new Date().toISOString());
     const url = new URL(`https://${config.host}/oauth/authorize`);
-    url.search = new URLSearchParams({ oauth_token: request.token, oauth_callback: `${origin}/classes?${SCHOOLOGY_RETURN_PARAM}=return` }).toString();
+    // Schoology now reads `return_url`, written without the scheme or port ("example.com/path"); a full URL there, or
+    // only the documented `oauth_callback`, ends on "no valid return URL found". oauth_callback stays for older setups.
+    const back = new URL(`${origin}/classes?${SCHOOLOGY_RETURN_PARAM}=return`);
+    url.search = new URLSearchParams({ oauth_token: request.token, return_url: `${back.hostname}${back.pathname}${back.search}`, oauth_callback: back.toString() }).toString();
     return { url: url.toString() };
   }
 
@@ -151,7 +155,7 @@ export class SchoologyService {
     const input = schoologyFinishSchema.parse(raw);
     const row = this.db.prepare('SELECT request_token, secret_encrypted, created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { request_token: string; secret_encrypted: string; created_at: string } | undefined;
     this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
-    if (!row || row.request_token !== input.oauthToken || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.');
+    if (!row || (input.oauthToken !== undefined && row.request_token !== input.oauthToken) || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.');
     let requestSecret: string;
     try { requestSecret = decrypt(row!.secret_encrypted, this.secret()); } catch { return fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.'); }
     const access = await this.tokenFrom(await this.call(`${API}/oauth/access_token`, { token: row!.request_token, secret: requestSecret }), 'access_token');

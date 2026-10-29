@@ -67,6 +67,7 @@ describe('Connect Schoology', () => {
     expect(approval.pathname).toBe('/oauth/authorize');
     expect(approval.searchParams.get('oauth_token')).toBe('req-token');
     expect(approval.searchParams.get('oauth_callback')).toBe('https://quasar.example/classes?schoology=return');
+    expect(approval.searchParams.get('return_url')).toBe('quasar.example/classes?schoology=return');
     expect(JSON.stringify(db.prepare('SELECT * FROM schoology_oauth_states').all())).not.toContain('req-secret');
 
     const result = await schoology.finish(student, { oauthToken: 'req-token' });
@@ -89,12 +90,21 @@ describe('Connect Schoology', () => {
     const { student, schoology } = fixture();
     await schoology.start(student);
     await expect(schoology.finish(student, { oauthToken: 'someone-else' })).rejects.toThrow('expired');
+    // Nothing started at all.
+    await expect(schoology.finish(student, {})).rejects.toThrow('expired');
     // The failed try used up the handshake, so the right token no longer works either.
     await expect(schoology.finish(student, { oauthToken: 'req-token' })).rejects.toThrow('expired');
     vi.useFakeTimers({ toFake: ['Date'] });
     await schoology.start(student);
     vi.setSystemTime(Date.now() + 16 * 60_000);
     await expect(schoology.finish(student, { oauthToken: 'req-token' })).rejects.toThrow('expired');
+  });
+
+  it('finishes from the started handshake when Schoology sends no token back', async () => {
+    const { student, schoology, fetcher } = fixture();
+    await schoology.start(student);
+    await expect(schoology.finish(student, {})).resolves.toMatchObject({ name: 'Sam Student' });
+    expect(header(fetcher, 'oauth/access_token')).toContain('oauth_token="req-token"');
   });
 
   it('drops the connection when Schoology revokes it', async () => {

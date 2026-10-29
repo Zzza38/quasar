@@ -24,7 +24,9 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
   const [grades, setGrades] = useState<Grades | null>(null);
   const [pending, setPending] = useState<'connect' | 'finish' | 'grades' | 'disconnect' | null>(null);
   const [error, setError] = useState('');
-  const returned = state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return' ? state.params.get('oauth_token') : null;
+  // Schoology may or may not add oauth_token to the return address; the server knows which handshake this account started.
+  const returned = state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return';
+  const returnedToken = state.params.get('oauth_token') ?? undefined;
   const handled = useRef(false);
 
   const loadGrades = useCallback(async () => {
@@ -45,11 +47,11 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     handled.current = true;
     state.navigate('classes', undefined, { replace: true });
     setPending('finish'); setError('');
-    api.schoology.finish.mutate({ accountId, oauthToken: returned })
+    api.schoology.finish.mutate({ accountId, oauthToken: returnedToken })
       .then((next) => setGrades(next), (err) => setError(errorMessage(err)))
       .then(() => api.schoology.status.query().then(setStatus, () => undefined))
       .finally(() => setPending(null));
-  }, [beta, returned, accountId, state]);
+  }, [beta, returned, returnedToken, accountId, state]);
 
   if (!beta) return null;
   const connect = async () => {
