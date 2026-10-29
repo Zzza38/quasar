@@ -662,7 +662,47 @@ function migrate(db: Db): void {
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'));
   `);
 
-  // Migration 27: Quasar AI Plus billing (src/server/billing.ts). The Stripe customer of each account, the
+  // Check the columns too: an earlier deployment may have recorded this version already.
+  for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
+    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === 'image')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN image TEXT`);
+    }
+  }
+  db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'))");
+
+  // Migration 27: calendar-link guides (src/server/setup-guides.ts). `feed_platforms` is the school's comma-separated
+  // platforms, '' when support has not picked any. A feed_guides row with school_id '' rewrites a platform's guide for
+  // every school; one with a school id rewrites it for that school only. Screenshots live in feed_guide_images.
+  if (!(db.pragma('table_info(schools)') as { name: string }[]).some(column => column.name === 'feed_platforms')) {
+    db.exec("ALTER TABLE schools ADD COLUMN feed_platforms TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS feed_guides (
+      school_id TEXT NOT NULL, platform TEXT NOT NULL, guide TEXT NOT NULL,
+      updated_at TEXT NOT NULL, updated_by TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY(school_id, platform)
+    );
+    CREATE TABLE IF NOT EXISTS feed_guide_images (
+      id TEXT PRIMARY KEY, image BLOB NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(27, datetime('now'));
+  `);
+
+  // Migration 28: class-schedule guides (src/server/setup-guides.ts), stored like migration 27's calendar guides and
+  // sharing its screenshots. Only adds, so a build from before it still runs on a database that has it.
+  if (!(db.pragma('table_info(schools)') as { name: string }[]).some(column => column.name === 'schedule_platforms')) {
+    db.exec("ALTER TABLE schools ADD COLUMN schedule_platforms TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schedule_guides (
+      school_id TEXT NOT NULL, platform TEXT NOT NULL, guide TEXT NOT NULL,
+      updated_at TEXT NOT NULL, updated_by TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY(school_id, platform)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(28, datetime('now'));
+  `);
+
+  // Migration 29: Quasar AI Plus billing (src/server/billing.ts). The Stripe customer of each account, the
   // subscriptions Stripe's webhooks reported (`event_created` keeps an older event from undoing a newer one), and the
   // webhook event IDs already handled, since Stripe may send an event more than once.
   db.exec(`
@@ -678,10 +718,10 @@ function migrate(db: Db): void {
     );
     CREATE INDEX IF NOT EXISTS billing_subscriptions_user ON billing_subscriptions(user_id);
     CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL);
-    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(27, datetime('now'));
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
   `);
 
-  // Migration 28: what the AI said each task is (a test, a quiz or neither) for Upcoming tests and quizzes. Keyed by
+  // Migration 30: what the AI said each task is (a test, a quiz or neither) for Upcoming tests and quizzes. Keyed by
   // a hash of the title and notes it saw, so an edited task is checked again. Kept here, not on the task, because
   // older app versions reject task fields they don't know.
   db.exec(`
@@ -690,15 +730,8 @@ function migrate(db: Db): void {
       content_hash TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('test','quiz','none')), classified_at TEXT NOT NULL,
       PRIMARY KEY(owner_id, task_id)
     );
-    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(28, datetime('now'));
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(30, datetime('now'));
   `);
-  // Check the columns too: an earlier deployment may have recorded this version already.
-  for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
-    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === 'image')) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN image TEXT`);
-    }
-  }
-  db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'))");
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

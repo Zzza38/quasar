@@ -20,6 +20,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { AuditLogSection, MemberRecord, OpenMemberModal, PeopleSection, type MemberTarget } from './admin-users';
 import { ADMIN_REAUTH_MESSAGE } from '@/lib/admin-session';
 import { BetaAdmin, BetaDiagnosticsDetails } from './admin-betas';
+import { GuideAdmin, SchoolGuideSheet } from './admin-guides';
+import { guideName } from '@/domain/setup-guides';
 import { BetaProvider, type JoinedBeta } from './betas';
 
 type Request = RouterOutput['admin']['requests'][number];
@@ -30,12 +32,14 @@ type ChatPauseRow = RouterOutput['admin']['chatPauses'][number];
 type BanRow = RouterOutput['admin']['bans'][number];
 /**
  * What a support request is: a correction request or feedback, an appeal against a pause or a removal (docs/CHAT.md
- * §14), or feedback about a beta (src/server/betas.ts).
+ * §14), feedback about a beta (src/server/betas.ts), or spellings students linked in the class directory
+ * (src/server/directory.ts).
  */
 function requestKind(kind: Request['kind']): { label: string; appeal?: 'pause' | 'ban' } | null {
   if (kind === 'appeal:pause') return { label: 'Appeal: messaging pause', appeal: 'pause' };
   if (kind === 'appeal:ban') return { label: 'Appeal: removal from school', appeal: 'ban' };
   if (kind.startsWith('beta:')) return { label: `Beta feedback: ${kind.slice('beta:'.length)}` };
+  if (kind === 'directory:merge') return { label: 'Class merge' };
   return null;
 }
 type EvidenceItem = RouterOutput['admin']['showEvidence']['items'][number];
@@ -103,12 +107,13 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [directorySchool, setDirectorySchool] = useState<string | null>(null);
+  const [guideSchool, setGuideSchool] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const refresh = useCallback(async () => {
     // Losing owner access drops everything support loaded, including student proofs and report snapshots.
     const revoke = () => {
       setAllowed(false); setSchools([]); setRequests([]); setVerifications([]); setReports([]); setProposals([]); setPauses([]); setBans([]); setEvidence({});
-      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); reasons.current.clear();
+      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); setGuideSchool(null); reasons.current.clear();
     };
     setLoading(true); setError(''); setFailed(false);
     try {
@@ -226,6 +231,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
         <TabsTrigger value="inbox" className={TAB_CLASS}>Inbox{openCount ? ` · ${openCount}` : ''}</TabsTrigger>
         <TabsTrigger value="people" className={TAB_CLASS}>People</TabsTrigger>
         <TabsTrigger value="schools" className={TAB_CLASS}>Schools</TabsTrigger>
+        <TabsTrigger value="guides" className={TAB_CLASS}>Setup guides</TabsTrigger>
         <TabsTrigger value="betas" className={TAB_CLASS}>Betas</TabsTrigger>
         <TabsTrigger value="audit" className={TAB_CLASS}>Audit log</TabsTrigger>
       </TabsList></div>
@@ -237,9 +243,9 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
           <TableBody>{visible.map((entry) => <TableRow key={entry.id}>
             <TableCell className="whitespace-normal"><strong className="text-sm font-bold">{entry.name}</strong><Hint>{entry.location}</Hint></TableCell>
             <TableCell className="tabular-nums">{entry.memberCount}</TableCell>
-            <TableCell><div className="flex flex-wrap gap-1">{entry.approved ? <Chip tone="success" icon="check">Approved</Chip> : <Chip tone="warning">Unreviewed</Chip>}{entry.supportLocked && <Chip icon="lock">Support locked</Chip>}{entry.memberLocked && <Chip icon="users">Member lock</Chip>}</div></TableCell>
+            <TableCell><div className="flex flex-wrap gap-1">{entry.approved ? <Chip tone="success" icon="check">Approved</Chip> : <Chip tone="warning">Unreviewed</Chip>}{entry.supportLocked && <Chip icon="lock">Support locked</Chip>}{entry.memberLocked && <Chip icon="users">Member lock</Chip>}{entry.feedPlatforms.map((platform) => <Chip key={`calendar-${platform}`} tone="outline" icon="calendar">{guideName('calendar', platform, undefined)}</Chip>)}{entry.schedulePlatforms.map((platform) => <Chip key={`schedule-${platform}`} tone="outline" icon="clock">{guideName('schedule', platform, undefined)}</Chip>)}</div></TableCell>
             <TableCell className="tabular-nums">{entry.version}</TableCell>
-            <TableCell className="text-right"><div className="inline-flex gap-1.5"><Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
+            <TableCell className="text-right"><div className="inline-flex gap-1.5"><Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" onClick={() => setGuideSchool(entry.id)} aria-label={`Setup guide for ${entry.name}`}>Setup</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
           </TableRow>)}</TableBody>
         </Table></div>}
       </Section>
@@ -255,8 +261,10 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
             <div className="flex flex-wrap items-start justify-between gap-3"><span><strong className="text-sm font-bold">{appeal ? request.displayName || request.email : request.schoolName ?? 'No school yet'}</strong> <Hint className="inline">({request.email}{appeal && request.schoolName ? ` · ${request.schoolName}` : ''})</Hint></span><Hint>{formatDate(instantParts(request.createdAt, browserTimeZone()).date, { weekday: 'short', year: true })}</Hint></div>
             <p className="whitespace-pre-wrap text-sm">{request.message}</p>
             {request.diagnostics && <BetaDiagnosticsDetails diagnostics={request.diagnostics} />}
+            {request.merge && <MergeReview merge={request.merge} disabled={!accountId}
+              onDecide={(decision, name) => { if (accountId) void act(() => api.admin.resolveMerge.mutate({ accountId, requestId: request.id, decision, name })); }} />}
             <div className="flex flex-wrap gap-2">
-              {!appeal && request.schoolId && <Button size="sm" icon="edit" onClick={() => setSelected(request.schoolId)}>Review school</Button>}
+              {(!appeal || request.merge) && request.schoolId && <Button size="sm" icon="edit" onClick={() => setSelected(request.schoolId)}>Review school</Button>}
               {appeal?.appeal === 'pause' && <Button size="sm" icon="unlock" disabled={!accountId} onClick={() => { if (accountId) void act(() => api.admin.liftChatPause.mutate({ accountId, userId: request.userId })); }}>Lift pause</Button>}
               {appeal?.appeal === 'ban' && request.schoolId && <Button size="sm" icon="unlock" disabled={!accountId} onClick={() => { if (accountId) void act(() => api.admin.liftBan.mutate({ accountId, userId: request.userId, schoolId: request.schoolId! })); }}>Lift removal</Button>}
               <Button size="sm" onClick={() => openMember({ userId: request.userId, name: request.displayName || request.email })}>Open member</Button>
@@ -339,11 +347,13 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       </Section>
       </TabsContent>
       <TabsContent value="people" className="grid gap-5"><PeopleSection schools={schools} onOpen={openMember} /></TabsContent>
+      <TabsContent value="guides" className="grid gap-5">{tab === 'guides' && <GuideAdmin accountId={accountId} onAccessLost={accessLost} />}</TabsContent>
       <TabsContent value="betas" className="grid gap-5">{tab === 'betas' && <BetaAdmin accountId={accountId} onAccessLost={accessLost} />}</TabsContent>
       <TabsContent value="audit" className="grid gap-5">{tab === 'audit' && <AuditLogSection onOpenMember={openMember} />}</TabsContent>
       </Tabs>
     </main>
     {directorySchool && <SchoolDirectory schoolId={directorySchool} online onClose={() => setDirectorySchool(null)} />}
+    {guideSchool && accountId && schools.some((entry) => entry.id === guideSchool) && <SchoolGuideSheet key={guideSchool} school={schools.find((entry) => entry.id === guideSchool)!} accountId={accountId} onClose={() => setGuideSchool(null)} onSaved={refresh} />}
     {school && <ReviewSheet key={school.id} school={school} onClose={() => setSelected(null)} onSaved={refresh} />}
     {openingMember && <OpenMemberModal key={openingMember.userId} target={openingMember} onClose={() => setOpeningMember(null)}
       onOpen={(reason) => { reasons.current.set(openingMember.userId, reason); setMember({ ...openingMember, reason }); setOpeningMember(null); }} />}
@@ -419,4 +429,29 @@ function PauseSheet({ target, accountId, onClose, onPaused }: { target: PauseTar
       {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
     </div>
   </Modal>;
+}
+
+type Merge = NonNullable<Request['merge']>;
+const describeClass = (form: { name: string; teacher?: string; room?: string }) => [form.teacher, form.room].filter(Boolean).join(' · ');
+
+/**
+ * A class merge: the entry, the spellings students linked to it, and any duplicate entries. Merge keeps them as one
+ * class under the chosen name and moves the duplicates' students over; Keep separate unlinks the spellings for good.
+ */
+function MergeReview({ merge, disabled, onDecide }: { merge: Merge; disabled: boolean; onDecide: (decision: 'merge' | 'separate', name?: string) => void }) {
+  const names = [...new Set([merge.entry?.name, ...merge.aliases.map(alias => alias.name), ...merge.duplicates.flatMap(entry => [entry.name, ...(entry.aliases ?? []).map(alias => alias.name)])].filter((name): name is string => !!name))];
+  const [name, setName] = useState(merge.entry?.name ?? '');
+  if (!merge.entry) return <Hint>The directory class was removed, so there is nothing left to merge. Mark this resolved.</Hint>;
+  return <Panel className="grid gap-3 bg-card">
+    <ul className="grid gap-1.5 text-sm">
+      <li><strong className="font-bold">{merge.entry.name}</strong> <Hint className="inline">{[describeClass(merge.entry), pluralize(merge.entry.linked, 'linked class', 'linked classes')].filter(Boolean).join(' · ')}</Hint></li>
+      {merge.aliases.map(alias => <li key={`${alias.name}|${alias.teacher ?? ''}|${alias.room ?? ''}`} className="flex items-baseline gap-1.5"><Icon name="users" size={13} className="shrink-0 text-muted-foreground" /><span>Linked as “{alias.name}”</span>{describeClass(alias) && <Hint className="inline">{describeClass(alias)}</Hint>}</li>)}
+      {merge.duplicates.map(entry => <li key={entry.id} className="flex items-baseline gap-1.5"><Icon name="copy" size={13} className="shrink-0 text-muted-foreground" /><span>Duplicate entry “{entry.name}”</span><Hint className="inline">{[describeClass(entry), pluralize(entry.linked, 'linked class', 'linked classes')].filter(Boolean).join(' · ')}</Hint></li>)}
+    </ul>
+    <div className="flex flex-wrap items-end gap-2">
+      {names.length > 1 && <Field label="Name to keep" htmlFor={`merge-name-${merge.entry.id}`} className="min-w-[220px] flex-1"><Select id={`merge-name-${merge.entry.id}`} small value={name} onChange={event => setName(event.target.value)}>{names.map(option => <option key={option} value={option}>{option}</option>)}</Select></Field>}
+      <Button size="sm" variant="primary" icon="check" disabled={disabled} onClick={() => onDecide('merge', name || undefined)}>Merge</Button>
+      <Button size="sm" disabled={disabled} onClick={() => onDecide('separate')}>Keep separate</Button>
+    </div>
+  </Panel>;
 }

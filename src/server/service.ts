@@ -10,9 +10,11 @@ import { mergeMutation, type Entity, type Mutation, type SyncResult } from '@/do
 import { CalendarService, listSubscriptions, listImportConflicts } from './calendar';
 import { scheduleFeedStatus } from './schedule-feed';
 import { CommunityService, emailDomainsSchema, parseEmailDomains } from './community';
+import { parsePlatforms, SetupGuideService } from './setup-guides';
 import { foldConfusables } from '@/domain/chat-filter';
 import { avatarUrl, usableGooglePicture } from './avatars';
 import { BetaService } from './betas';
+import { MERGE_KIND, mergeRequestView } from './directory';
 import type { StoredBetaDiagnostics } from '@/domain/betas';
 export { avatarUrl, usableGooglePicture, AVATAR_COLUMNS, type AvatarRow } from './avatars';
 
@@ -23,9 +25,9 @@ export type User = { id: string; email: string; displayName: string; fullName: s
 /** A support sanction the student can see and appeal (§14). */
 export type Ban = { schoolId: string; schoolName: string; reason: string; createdAt: string; appealed: boolean };
 export type Sanctions = { bans: Ban[]; pause: { until: string | null; reason: string; appealed: boolean } | null };
-export type School = { id: string; name: string; location: string; schedule: Schedule; version: number; approved: boolean; memberLocked: boolean; supportLocked: boolean; memberCount: number; emailDomains: string[] };
+export type School = { id: string; name: string; location: string; schedule: Schedule; version: number; approved: boolean; memberLocked: boolean; supportLocked: boolean; memberCount: number; emailDomains: string[]; feedPlatforms: string[]; schedulePlatforms: string[] };
 /** What a school search returns: enough to pick a school, without its schedule (fetch that with `school(id)`). */
-export type SchoolSummary = Omit<School, 'schedule' | 'emailDomains'>;
+export type SchoolSummary = Omit<School, 'schedule' | 'emailDomains' | 'feedPlatforms' | 'schedulePlatforms'>;
 type UserRow = { id: string; email: string; display_name: string; full_name: string; school_id: string | null; reviewed_version: number | null; google_name: string | null;
   google_picture: string | null; avatar_version: number | null; avatar_hidden: number | null; avatar_mime: string | null };
 /** Uploaded pictures are small: the client resizes to 256 px and encodes as JPEG or WebP before sending (§13). */
@@ -33,7 +35,7 @@ export const AVATAR_MAX_BYTES = 200_000;
 export const AVATAR_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const avatarUploadSchema = z.object({ mime: z.enum(AVATAR_MIMES), data: z.string().max(Math.ceil(AVATAR_MAX_BYTES * 4 / 3) + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Choose an image file.') });
 export const appealSchema = z.object({ kind: z.enum(['pause', 'ban']), schoolId: z.uuid().optional(), message: z.string().trim().min(10).max(2000) });
-type SchoolRow = { id: string; name: string; location: string; schedule: string; version: number; approved: number; member_locked: number; support_locked: number; member_count: number; email_domains: string };
+type SchoolRow = { id: string; name: string; location: string; schedule: string; version: number; approved: number; member_locked: number; support_locked: number; member_count: number; email_domains: string; feed_platforms: string; schedule_platforms: string };
 const fail = (code: 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'BAD_REQUEST' | 'TOO_MANY_REQUESTS', message: string): never => { throw new TRPCError({ code, message }); };
 const now = () => new Date().toISOString();
 /** A school schedule is shared with every member and every searcher, so its stored size is capped (sync caps personal data at 1 MB). */
@@ -230,7 +232,7 @@ export class Service {
       if (ban.appealed) fail('CONFLICT', 'You already sent an appeal. Support will review it.');
       schoolId = ban.schoolId;
     }
-    const open = this.db.prepare('SELECT count(*) n FROM support_requests WHERE user_id=? AND resolved_at IS NULL').get(id) as {n: number};
+    const open = this.db.prepare(`SELECT count(*) n FROM support_requests WHERE user_id=? AND resolved_at IS NULL AND kind<>'${MERGE_KIND}'`).get(id) as {n: number};
     if (open.n >= 5) fail('TOO_MANY_REQUESTS', 'You already have five open requests. Wait for support to review them.');
     this.db.prepare('INSERT INTO support_requests(id,school_id,user_id,message,created_at,kind) VALUES(?,?,?,?,?,?)').run(randomUUID(), schoolId, id, input.message, now(), `appeal:${input.kind}`);
   }
@@ -283,13 +285,13 @@ export class Service {
   schoolSummaries(query = '', limit = 100): SchoolSummary[] {
     const rows = this.db.prepare(`SELECT s.id, s.name, s.location, s.version, s.approved, s.member_locked, s.support_locked,
         (SELECT count(*) FROM users u WHERE u.school_id=s.id) member_count
-      FROM schools s WHERE instr(lower(s.name || ' ' || s.location), lower(?)) > 0 ORDER BY s.name LIMIT ?`).all(query, limit) as Omit<SchoolRow, 'schedule' | 'email_domains'>[];
+      FROM schools s WHERE instr(lower(s.name || ' ' || s.location), lower(?)) > 0 ORDER BY s.name LIMIT ?`).all(query, limit) as Omit<SchoolRow, 'schedule' | 'email_domains' | 'feed_platforms' | 'schedule_platforms'>[];
     return rows.map(row => ({ id: row.id, name: row.name, location: row.location, version: row.version,
       approved: !!row.approved, memberLocked: !!row.member_locked, supportLocked: !!row.support_locked, memberCount: row.member_count }));
   }
   private schoolFromRow(row: SchoolRow): School {
     return { id: row.id, name: row.name, location: row.location, schedule: JSON.parse(row.schedule), version: row.version,
-      approved: !!row.approved, memberLocked: !!row.member_locked, supportLocked: !!row.support_locked, memberCount: row.member_count, emailDomains: parseEmailDomains(row.email_domains ?? '') };
+      approved: !!row.approved, memberLocked: !!row.member_locked, supportLocked: !!row.support_locked, memberCount: row.member_count, emailDomains: parseEmailDomains(row.email_domains ?? ''), feedPlatforms: parsePlatforms('calendar', row.feed_platforms ?? ''), schedulePlatforms: parsePlatforms('schedule', row.schedule_platforms ?? '') };
   }
   school(id: string): School {
     const row = this.db.prepare(`SELECT s.*, (SELECT count(*) FROM users u WHERE u.school_id=s.id) member_count FROM schools s WHERE s.id=?`).get(id) as SchoolRow | undefined;
@@ -401,7 +403,7 @@ export class Service {
     const rows = this.db.prepare('SELECT * FROM entities WHERE owner_id=?').all(id) as EntityRow[];
     // Calendar rows saved before keyed hashes are rekeyed here, by the web bundle that also reads them (see rekeyOnLoad).
     new CalendarService(this.db).rekeyOnLoad(id);
-    return { user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), subscriptions: listSubscriptions(this.db, id), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id) };
+    return { user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), subscriptions: listSubscriptions(this.db, id), feedGuides: new SetupGuideService(this).resolved('calendar', school?.id ?? null), scheduleGuides: new SetupGuideService(this).resolved('schedule', school?.id ?? null), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id) };
   }
   entity(id: string, entityId: string): Entity | null {
     const row = this.db.prepare('SELECT * FROM entities WHERE owner_id=? AND id=?').get(id, entityId) as EntityRow | undefined;
@@ -568,16 +570,18 @@ export class Service {
   }
   private sendSupportRequest(id: string, schoolId: string | null, message: string) {
     const text = z.string().trim().min(10).max(5000).parse(message);
-    const count = this.db.prepare('SELECT count(*) n FROM support_requests WHERE user_id=? AND resolved_at IS NULL').get(id) as {n: number};
+    const count = this.db.prepare(`SELECT count(*) n FROM support_requests WHERE user_id=? AND resolved_at IS NULL AND kind<>'${MERGE_KIND}'`).get(id) as {n: number};
     if (count.n >= 5) fail('TOO_MANY_REQUESTS', 'You already have five open requests. Wait for support to review them.');
     this.db.prepare('INSERT INTO support_requests(id,school_id,user_id,message,created_at) VALUES(?,?,?,?,?)').run(randomUUID(), schoolId, id, text, now());
   }
   requests(id: string) {
     this.admin(id);
-    // `detail` is a beta report's diagnostics (src/server/betas.ts); other kinds have none.
+    // `detail` is a beta report's diagnostics (src/server/betas.ts) or a class merge (src/server/directory.ts); other kinds have none.
     const rows = this.db.prepare(`SELECT r.id,r.user_id userId,r.school_id schoolId,r.message,r.created_at createdAt,s.name schoolName,u.email email,u.display_name displayName,r.kind,r.detail
-      FROM support_requests r LEFT JOIN schools s ON s.id=r.school_id JOIN users u ON u.id=r.user_id WHERE resolved_at IS NULL ORDER BY r.created_at`).all() as {id: string; userId: string; schoolId: string | null; message: string; createdAt: string; schoolName: string | null; email: string; displayName: string; kind: '' | 'appeal:pause' | 'appeal:ban' | `beta:${string}`; detail: string | null}[];
-    return rows.map(({ detail, ...row }) => ({ ...row, diagnostics: detail ? JSON.parse(detail) as StoredBetaDiagnostics : null }));
+      FROM support_requests r LEFT JOIN schools s ON s.id=r.school_id JOIN users u ON u.id=r.user_id WHERE resolved_at IS NULL ORDER BY r.created_at`).all() as {id: string; userId: string; schoolId: string | null; message: string; createdAt: string; schoolName: string | null; email: string; displayName: string; kind: '' | 'appeal:pause' | 'appeal:ban' | `beta:${string}` | typeof MERGE_KIND; detail: string | null}[];
+    return rows.map(({ detail, ...row }) => row.kind === MERGE_KIND
+      ? { ...row, diagnostics: null, merge: detail ? mergeRequestView(this.db, row.schoolId, detail) : null }
+      : { ...row, diagnostics: detail ? JSON.parse(detail) as StoredBetaDiagnostics : null, merge: null });
   }
   resolveRequest(id: string, requestId: string) {
     this.admin(id);
