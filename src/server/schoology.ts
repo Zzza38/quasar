@@ -142,10 +142,10 @@ export class SchoologyService {
       ON CONFLICT(user_id) DO UPDATE SET request_token=excluded.request_token,secret_encrypted=excluded.secret_encrypted,created_at=excluded.created_at`)
       .run(userId, request.token, encrypt(request.secret, this.secret()), new Date().toISOString());
     const url = new URL(`https://${config.host}/oauth/authorize`);
-    // Schoology now reads `return_url`, written without the scheme or port ("example.com/path"); a full URL there, or
-    // only the documented `oauth_callback`, ends on "no valid return URL found". oauth_callback stays for older setups.
+    // Schoology reads `return_url`, written without the scheme ("example.com/path?query"). A full URL there, the
+    // documented `oauth_callback`, or both parameters together all end on "no valid return URL found" (tried 2026-10-29).
     const back = new URL(`${origin}/classes?${SCHOOLOGY_RETURN_PARAM}=return`);
-    url.search = new URLSearchParams({ oauth_token: request.token, return_url: `${back.hostname}${back.pathname}${back.search}`, oauth_callback: back.toString() }).toString();
+    url.search = new URLSearchParams({ oauth_token: request.token, return_url: `${back.host}${back.pathname}${back.search}` }).toString();
     return { url: url.toString() };
   }
 

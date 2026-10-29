@@ -66,7 +66,7 @@ describe('Connect Schoology', () => {
     expect(approval.origin).toBe('https://school.schoology.com');
     expect(approval.pathname).toBe('/oauth/authorize');
     expect(approval.searchParams.get('oauth_token')).toBe('req-token');
-    expect(approval.searchParams.get('oauth_callback')).toBe('https://quasar.example/classes?schoology=return');
+    expect(approval.searchParams.has('oauth_callback')).toBe(false);
     expect(approval.searchParams.get('return_url')).toBe('quasar.example/classes?schoology=return');
     expect(JSON.stringify(db.prepare('SELECT * FROM schoology_oauth_states').all())).not.toContain('req-secret');
 
