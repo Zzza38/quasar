@@ -685,6 +685,21 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(28, datetime('now'));
   `);
+
+  // Migration 29: "Connect Schoology" (src/server/schoology.ts, schoology-grades beta). A member's Schoology access
+  // token, encrypted with NEXTAUTH_SECRET like calendar links, and the half-finished OAuth handshake. Grades are read
+  // live and never stored.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_connections (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_encrypted TEXT NOT NULL,
+      schoology_uid TEXT NOT NULL, name TEXT NOT NULL, connected_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS schoology_oauth_states (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, request_token TEXT NOT NULL,
+      secret_encrypted TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

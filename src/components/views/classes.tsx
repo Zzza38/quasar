@@ -26,6 +26,7 @@ import { ColorPicker } from '../ui/color-picker';
 import { SchoolDirectory } from '../school-directory';
 import { ScanScheduleSheet } from '../scan-schedule';
 import { ConnectScheduleFeedSheet, ScheduleFeedPanel } from '../schedule-feed';
+import { SchoologyGradesPanel } from '../schoology-grades';
 
 /** The white initial on a class avatar: light class colours are darkened just enough for 4.5:1, as on the Now card. */
 const initialBackground = (dot: string) => { const base = heroBase(dot); return `linear-gradient(135deg, ${base}, color-mix(in srgb, ${base} 75%, #0b1020))`; };
@@ -100,6 +101,7 @@ export function ClassesView({ state }: { state: AppState }) {
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
     {!state.personalValid && <Callout tone="warning" icon="alert">Your saved personal schedule could not be read. Retry sync before editing.</Callout>}
     <ScheduleFeedPanel state={state} />
+    <SchoologyGradesPanel state={state} />
 
     {personal.classes.length === 0 && <Card><EmptyState icon="book" title="No classes yet" action={<div className="flex flex-wrap justify-center gap-2"><Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add your first class</Button><Button icon="search" onClick={() => setDirectoryOpen(true)}>Browse the directory</Button>{scanEnabled && <Button icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import a schedule PDF</Button>}</div>}>Add the classes you take, then drop each one onto its period in the timetable.</EmptyState></Card>}
     {personal.classes.length > 0 && <ul data-attention-zone="classes-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Your classes">

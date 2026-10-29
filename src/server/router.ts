@@ -7,6 +7,7 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
+import { SchoologyService, schoologyFinishSchema } from './schoology';
 import { scanProgress, withScanProgress } from './scan-progress';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
@@ -194,6 +195,14 @@ export const appRouter = t.router({
     create: accountScoped.input(proposalCreateSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).create(ctx.userId, input)),
     vote: accountScoped.input(voteSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).vote(ctx.userId, input)),
     withdraw: accountScoped.input(z.object({ proposalId: z.uuid() })).mutation(({ ctx, input }) => new ProposalService(ctx.service).withdraw(ctx.userId, input.proposalId)),
+  }),
+  // "Connect Schoology" behind the schoology-grades beta (src/server/schoology.ts): OAuth, then a live grade summary.
+  schoology: t.router({
+    status: authenticated.query(({ ctx }) => new SchoologyService(ctx.service).status(ctx.userId)),
+    start: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).start(ctx.userId)),
+    finish: accountScoped.input(schoologyFinishSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).finish(ctx.userId, input)),
+    grades: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).grades(ctx.userId)),
+    disconnect: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).disconnect(ctx.userId)),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),

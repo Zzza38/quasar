@@ -1,0 +1,186 @@
+import { randomBytes } from 'node:crypto';
+import { TRPCError } from '@trpc/server';
+import { z } from 'zod';
+import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
+import { BetaService } from './betas';
+import { decrypt, encrypt } from './calendar';
+import type { Service } from './service';
+
+/**
+ * "Connect Schoology" behind the `schoology-grades` beta: three-legged OAuth 1.0a against Schoology's API v1, then a
+ * read-only summary of the member's grades. The consumer key is one Schoology API key (SCHOOLOGY_CONSUMER_KEY and
+ * SCHOOLOGY_CONSUMER_SECRET); each member approves Quasar on Schoology and we keep only their access token, encrypted
+ * like calendar links. Requests are signed with PLAINTEXT, which Schoology accepts over HTTPS.
+ */
+
+const API = 'https://api.schoology.com/v1';
+/** How long a started connection may sit on Schoology's approval page. */
+export const SCHOOLOGY_STATE_MS = 15 * 60_000;
+const REQUEST_DEADLINE_MS = 15_000;
+
+type FailCode = 'BAD_REQUEST' | 'FORBIDDEN' | 'PRECONDITION_FAILED' | 'SERVICE_UNAVAILABLE' | 'UNAUTHORIZED';
+const fail = (code: FailCode, message: string): never => { throw new TRPCError({ code, message }); };
+
+export type SchoologyFetch = (url: string, init: RequestInit) => Promise<Response>;
+export type SchoologyConfig = { key: string; secret: string; host: string };
+type Token = { token: string; secret: string };
+
+export const schoologyFinishSchema = z.object({ oauthToken: z.string().trim().min(1).max(200) });
+
+export function schoologyConfig(env: Record<string, string | undefined> = process.env): SchoologyConfig | null {
+  const key = env.SCHOOLOGY_CONSUMER_KEY?.trim(), secret = env.SCHOOLOGY_CONSUMER_SECRET?.trim();
+  if (!key || !secret) return null;
+  return { key, secret, host: env.SCHOOLOGY_HOST?.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.schoology.com' };
+}
+
+/** The Authorization header for one request. A fresh nonce each time, as Schoology rejects a reused one. */
+export function schoologyAuthorization(config: SchoologyConfig, token: Token | null): string {
+  const enc = encodeURIComponent;
+  const fields = {
+    oauth_consumer_key: config.key, oauth_nonce: randomBytes(12).toString('hex'), oauth_signature_method: 'PLAINTEXT',
+    oauth_timestamp: String(Math.floor(Date.now() / 1000)), oauth_token: token?.token ?? '', oauth_version: '1.0',
+  };
+  const signature = `${enc(config.secret)}&${enc(token?.secret ?? '')}`;
+  return `OAuth realm="Schoology API", ${Object.entries(fields).map(([name, value]) => `${name}="${enc(value)}"`).join(', ')}, oauth_signature="${enc(signature)}"`;
+}
+
+export type SchoologyClass = { title: string; grade: string | null; graded: number };
+
+/** One class's grade from users/{uid}/grades: the latest grading period's final grade, and how many assignments have a score. */
+export function summarizeGrades(grades: unknown, sections: unknown): SchoologyClass[] {
+  const titles = new Map<string, string>();
+  for (const section of (sections as { section?: { id?: unknown; course_title?: unknown; section_title?: unknown }[] })?.section ?? []) {
+    const course = typeof section.course_title === 'string' ? section.course_title : '';
+    const part = typeof section.section_title === 'string' ? section.section_title : '';
+    titles.set(String(section.id), course && part && !course.includes(part) ? `${course}: ${part}` : course || part || 'Untitled class');
+  }
+  return ((grades as { section?: { section_id?: unknown; final_grade?: { grade?: unknown }[]; period?: { assignment?: { grade?: unknown }[] }[] }[] })?.section ?? []).map(section => {
+    const finals = (section.final_grade ?? []).map(entry => entry.grade).filter(grade => grade !== null && grade !== undefined && grade !== '');
+    const last = finals.at(-1);
+    const graded = (section.period ?? []).flatMap(period => period.assignment ?? []).filter(item => item.grade !== null && item.grade !== undefined && item.grade !== '').length;
+    const numeric = typeof last === 'number' || (typeof last === 'string' && /^\d+(\.\d+)?$/.test(last));
+    return { title: titles.get(String(section.section_id)) ?? 'Untitled class', grade: last === undefined ? null : numeric ? `${Math.round(Number(last) * 10) / 10}%` : String(last), graded };
+  }).sort((a, b) => a.title.localeCompare(b.title));
+}
+
+export class SchoologyService {
+  constructor(
+    private readonly service: Service,
+    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string } = {},
+  ) {}
+  private get db() { return this.service.db; }
+  private config(): SchoologyConfig | null { return this.options.config === undefined ? schoologyConfig() : this.options.config; }
+  private requireConfig(): SchoologyConfig {
+    return this.config() ?? fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
+  }
+  private secret(): string {
+    const secret = this.options.secret ?? process.env.NEXTAUTH_SECRET ?? '';
+    if (secret.length < 32) fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
+    return secret;
+  }
+  private inBeta(userId: string): boolean {
+    return this.options.inBeta ? this.options.inBeta(userId) : new BetaService(this.service).joined(userId).some(beta => beta.key === SCHOOLOGY_BETA);
+  }
+  private requireBeta(userId: string): void {
+    this.service.user(userId);
+    if (!this.inBeta(userId)) fail('FORBIDDEN', 'Schoology grades are in a beta. Join it in Account to use them.');
+  }
+
+  /** Sends a signed request, re-signing on each redirect (users/me answers 303 and a reused nonce is refused). */
+  private async call(url: string, token: Token | null): Promise<Response> {
+    const config = this.requireConfig();
+    const fetcher = this.options.fetcher ?? fetch;
+    for (let hop = 0; hop < 3; hop++) {
+      let response: Response;
+      try {
+        response = await fetcher(url, { headers: { Authorization: schoologyAuthorization(config, token), Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(REQUEST_DEADLINE_MS) });
+      } catch { return fail('SERVICE_UNAVAILABLE', 'Couldn’t reach Schoology. Try again in a minute.'); }
+      const location = response.headers.get('location');
+      if (response.status >= 300 && response.status < 400 && location) { url = new URL(location, url).toString(); continue; }
+      return response;
+    }
+    return fail('SERVICE_UNAVAILABLE', 'Schoology kept redirecting. Try again in a minute.');
+  }
+  private async tokenFrom(response: Response, what: string): Promise<Token> {
+    if (!response.ok) {
+      console.error(`[schoology] ${what} returned HTTP ${response.status}`);
+      fail(response.status === 401 ? 'BAD_REQUEST' : 'SERVICE_UNAVAILABLE', 'Schoology didn’t accept the connection. Start it again from Classes.');
+    }
+    const body = new URLSearchParams(await response.text());
+    const token = body.get('oauth_token'), secret = body.get('oauth_token_secret');
+    return token && secret ? { token, secret } : fail('SERVICE_UNAVAILABLE', 'Schoology didn’t send a token back. Try again.');
+  }
+  private async json(userId: string, path: string, token: Token): Promise<unknown> {
+    const response = await this.call(`${API}/${path}`, token);
+    if (response.status === 401 || response.status === 403) {
+      this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
+      fail('UNAUTHORIZED', 'Schoology no longer lets Quasar in. Connect it again.');
+    }
+    if (!response.ok) { console.error(`[schoology] ${path.split('?')[0].replace(/\d+/g, ':id')} returned HTTP ${response.status}`); fail('SERVICE_UNAVAILABLE', 'Schoology didn’t answer. Try again in a minute.'); }
+    return response.json().catch(() => fail('SERVICE_UNAVAILABLE', 'Schoology sent something Quasar couldn’t read.'));
+  }
+  private connection(userId: string) {
+    return this.db.prepare('SELECT token_encrypted, schoology_uid, name, connected_at FROM schoology_connections WHERE user_id=?').get(userId) as { token_encrypted: string; schoology_uid: string; name: string; connected_at: string } | undefined;
+  }
+
+  status(userId: string) {
+    this.service.user(userId);
+    if (!this.inBeta(userId)) return { beta: false as const };
+    const row = this.connection(userId);
+    return { beta: true as const, available: this.config() !== null, connected: row ? { name: row.name, connectedAt: row.connected_at } : null };
+  }
+
+  /** Step one: a request token from Schoology, kept on the server with its secret, and the page where the member approves it. */
+  async start(userId: string): Promise<{ url: string }> {
+    this.requireBeta(userId);
+    const config = this.requireConfig();
+    const origin = (this.options.origin ?? process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
+    if (!/^https?:\/\//.test(origin)) fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
+    const request = await this.tokenFrom(await this.call(`${API}/oauth/request_token`, null), 'request_token');
+    this.db.prepare(`INSERT INTO schoology_oauth_states(user_id,request_token,secret_encrypted,created_at) VALUES(?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET request_token=excluded.request_token,secret_encrypted=excluded.secret_encrypted,created_at=excluded.created_at`)
+      .run(userId, request.token, encrypt(request.secret, this.secret()), new Date().toISOString());
+    const url = new URL(`https://${config.host}/oauth/authorize`);
+    url.search = new URLSearchParams({ oauth_token: request.token, oauth_callback: `${origin}/classes?${SCHOOLOGY_RETURN_PARAM}=return` }).toString();
+    return { url: url.toString() };
+  }
+
+  /** Step two, after Schoology sends the member back: swap the approved request token for an access token and read their grades. */
+  async finish(userId: string, raw: z.input<typeof schoologyFinishSchema>) {
+    this.requireBeta(userId);
+    const input = schoologyFinishSchema.parse(raw);
+    const row = this.db.prepare('SELECT request_token, secret_encrypted, created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { request_token: string; secret_encrypted: string; created_at: string } | undefined;
+    this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
+    if (!row || row.request_token !== input.oauthToken || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.');
+    let requestSecret: string;
+    try { requestSecret = decrypt(row!.secret_encrypted, this.secret()); } catch { return fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.'); }
+    const access = await this.tokenFrom(await this.call(`${API}/oauth/access_token`, { token: row!.request_token, secret: requestSecret }), 'access_token');
+    const me = await this.json(userId, 'users/me', access) as { uid?: unknown; id?: unknown; name_display?: unknown; name_first?: unknown; name_last?: unknown };
+    const uid = String(me.uid ?? me.id ?? '');
+    if (!/^\d+$/.test(uid)) fail('SERVICE_UNAVAILABLE', 'Schoology didn’t say who you are. Try again.');
+    const name = typeof me.name_display === 'string' && me.name_display ? me.name_display : [me.name_first, me.name_last].filter(part => typeof part === 'string' && part).join(' ') || 'your Schoology account';
+    this.db.prepare(`INSERT INTO schoology_connections(user_id,token_encrypted,schoology_uid,name,connected_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET token_encrypted=excluded.token_encrypted,schoology_uid=excluded.schoology_uid,name=excluded.name,connected_at=excluded.connected_at`)
+      .run(userId, encrypt(JSON.stringify(access), this.secret()), uid, name, new Date().toISOString());
+    this.service.audit(userId, 'schoology.connect', null, {});
+    return this.grades(userId);
+  }
+
+  /** The member's classes with their current grade, read live from Schoology (nothing about grades is stored). */
+  async grades(userId: string): Promise<{ name: string; classes: SchoologyClass[] }> {
+    this.requireBeta(userId);
+    const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
+    let token: Token;
+    try { token = JSON.parse(decrypt(row.token_encrypted, this.secret())) as Token; } catch { return fail('UNAUTHORIZED', 'Connect Schoology again: the saved connection can’t be read.'); }
+    const [grades, sections] = await Promise.all([this.json(userId, `users/${row.schoology_uid}/grades`, token), this.json(userId, `users/${row.schoology_uid}/sections`, token)]);
+    return { name: row.name, classes: summarizeGrades(grades, sections) };
+  }
+
+  disconnect(userId: string) {
+    this.service.user(userId);
+    this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
+    this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
+    this.service.audit(userId, 'schoology.disconnect', null, {});
+    return this.status(userId);
+  }
+}
