@@ -107,6 +107,22 @@ describe('Connect Schoology', () => {
     expect(header(fetcher, 'oauth/access_token')).toContain('oauth_token="req-token"');
   });
 
+  it('names graded sections missing from the section list, without disconnecting on a refused lookup', async () => {
+    const withSiblings = { section: [...grades.section,
+      { section_id: '33', final_grade: [{ grade: 100 }], period: [] },
+      { section_id: '44', final_grade: [{ grade: 90 }], period: [] }] };
+    const fetcher = schoologyServer({
+      'users/4242/grades': () => json(withSiblings),
+      'sections/33': () => json({ id: '33', course_title: 'Foundations of Wellness', section_title: 'Foundations of Wellness' }),
+      'sections/44': () => json({}, 403),
+    });
+    const { student, schoology } = fixture({ fetcher });
+    await schoology.start(student);
+    const result = await schoology.finish(student, { oauthToken: 'req-token' });
+    expect(result.classes.map(entry => entry.title)).toEqual(['Art', 'Biology: Section 2', 'Foundations of Wellness', 'Untitled class']);
+    expect(schoology.status(student)).toMatchObject({ connected: { name: 'Sam Student' } });
+  });
+
   it('drops the connection when Schoology revokes it', async () => {
     let revoked = false;
     const fetcher = schoologyServer({ 'users/4242/grades': () => revoked ? json({}, 401) : json(grades) });

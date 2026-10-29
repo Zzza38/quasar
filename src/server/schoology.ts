@@ -17,6 +17,8 @@ const API = 'https://api.schoology.com/v1';
 /** How long a started connection may sit on Schoology's approval page. */
 export const SCHOOLOGY_STATE_MS = 15 * 60_000;
 const REQUEST_DEADLINE_MS = 15_000;
+/** Graded sections missing from the member's section list that are looked up by id, per grade load. */
+const MISSING_SECTION_LOOKUPS = 10;
 
 type FailCode = 'BAD_REQUEST' | 'FORBIDDEN' | 'PRECONDITION_FAILED' | 'SERVICE_UNAVAILABLE' | 'UNAUTHORIZED';
 const fail = (code: FailCode, message: string): never => { throw new TRPCError({ code, message }); };
@@ -176,7 +178,15 @@ export class SchoologyService {
     const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
     let token: Token;
     try { token = JSON.parse(decrypt(row.token_encrypted, this.secret())) as Token; } catch { return fail('UNAUTHORIZED', 'Connect Schoology again: the saved connection can’t be read.'); }
-    const [grades, sections] = await Promise.all([this.json(userId, `users/${row.schoology_uid}/grades`, token), this.json(userId, `users/${row.schoology_uid}/sections`, token)]);
+    const [grades, listed] = await Promise.all([this.json(userId, `users/${row.schoology_uid}/grades`, token), this.json(userId, `users/${row.schoology_uid}/sections`, token)]);
+    // A graded section can be missing from the member's section list (a linked sibling section of a listed course),
+    // so look those up one by one. A failed lookup just leaves the class untitled.
+    const known = new Set(((listed as { section?: { id?: unknown }[] })?.section ?? []).map(section => String(section.id)));
+    const missing = [...new Set(((grades as { section?: { section_id?: unknown }[] })?.section ?? []).map(section => String(section.section_id)))]
+      .filter(id => /^\d+$/.test(id) && !known.has(id)).slice(0, MISSING_SECTION_LOOKUPS);
+    const extra = await Promise.all(missing.map(id => this.call(`${API}/sections/${id}`, token)
+      .then(response => response.ok ? response.json() as Promise<unknown> : null).catch(() => null)));
+    const sections = { section: [...((listed as { section?: unknown[] })?.section ?? []), ...extra.filter(Boolean)] };
     return { name: row.name, classes: summarizeGrades(grades, sections) };
   }
 
