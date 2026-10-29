@@ -27,7 +27,12 @@ test.beforeAll(async () => {
       const [system, prompt] = [body.messages[0].content, body.messages[1].content];
       requests.push({ model: body.model, system, prompt });
       const ids = [...prompt.matchAll(/^- id "([^"]+)": "(.*)"$/gm)].map(([, id, title]) => ({ id, title }));
-      const answer = system.includes('"kind"')
+      // Duplicates: the same title once case and punctuation are ignored is sure; two "Essay" tasks are a maybe.
+      const listed = [...prompt.matchAll(/^- id "([^"]+)"(?: NEW)?: "(.*?)" \(/gm)].map(([, id, title]) => ({ id, title, key: title.toLowerCase().replace(/[^a-z0-9]/g, '') }));
+      const answer = system.includes('"groups"')
+        ? { groups: [...Object.values(Object.groupBy(listed, (entry) => entry.key)).filter((group) => group!.length > 1).map((group) => ({ ids: group!.map((entry) => entry.id), reason: 'Same homework', sure: true })),
+          ...(listed.filter((entry) => entry.title.startsWith('Essay')).length > 1 ? [{ ids: listed.filter((entry) => entry.title.startsWith('Essay')).map((entry) => entry.id), reason: 'Maybe the same essay', sure: false }] : [])] }
+        : system.includes('"kind"')
         ? { tasks: ids.map(({ id, title }) => ({ id, kind: /quiz|prueba|pop check/i.test(title) ? 'quiz' : /\btest\b/i.test(title) ? 'test' : 'none' })) }
         : system.includes('"steps"')
         ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
@@ -156,18 +161,25 @@ test('ai-tasks beta: members outside it see none of it', async ({ browser }) => 
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try { db.prepare('DELETE FROM beta_members WHERE user_id=?').run(f.id); } finally { db.close(); }
   const page = await signedIn(browser, f.id);
+  // Do now is for everyone, on Today; the AI test list is not.
+  await page.goto('/');
+  await expect(page.getByRole('region', { name: /Do now/ })).toBeVisible();
   await page.goto('/tasks');
   await expect(page.getByRole('heading', { name: 'Tasks' })).toBeVisible();
   await expect(page.getByText('no priority yet')).toHaveCount(0);
-  // Do now is for everyone; the AI test list is not.
-  await expect(page.getByRole('region', { name: /Do now/ })).toBeVisible();
   await expect(page.getByRole('region', { name: /Upcoming tests and quizzes/ })).toHaveCount(0);
+  // Merging by hand is for everyone too; the AI's duplicate check is not.
+  await page.getByRole('button', { name: 'Duplicates' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Duplicates' });
+  await expect(sheet.getByRole('heading', { name: 'Merge tasks yourself' })).toBeVisible();
+  await expect(sheet.getByRole('heading', { name: 'Found by AI' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Done' }).click();
   await page.goto(`/tasks?edit=${f.quiz}`);
   await expect(page.getByRole('dialog', { name: 'Edit task' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Break it down' })).toHaveCount(0);
 });
 
-test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task groups', async ({ browser }) => {
+test('ai-tasks beta: Do now is on Today, Upcoming tests and quizzes on Tasks', async ({ browser }) => {
   test.setTimeout(90_000);
   const f = seed();
   const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
@@ -187,12 +199,15 @@ test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task gr
     add('Pop check on cells', day(3), { classId: biology });
   } finally { db.close(); }
   const page = await signedIn(browser, f.id);
-  await page.goto('/tasks');
+  await page.goto('/');
   const doNowSection = page.getByRole('region', { name: /Do now/ });
   await expect(doNowSection.getByText('Finish lab write-up')).toBeVisible();
   await expect(doNowSection.getByText('Overdue', { exact: true })).toBeVisible();
   await expect(doNowSection.getByText('Gas Law Quiz')).toBeVisible();
   await expect(doNowSection.getByText('Unit 2 Test')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('today-do-now.png'), fullPage: true });
+  await page.goto('/tasks');
+  await expect(page.getByRole('region', { name: /Do now/ })).toHaveCount(0);
   const tests = page.getByRole('region', { name: /Upcoming tests and quizzes/ });
   await expect(tests.getByText('Unit 2 Test')).toBeVisible();
   await expect(tests.getByText('Prueba de vocabulario')).toBeVisible();
@@ -206,7 +221,59 @@ test('ai-tasks beta: Do now and Upcoming tests and quizzes sit above the task gr
   await page.screenshot({ path: test.info().outputPath('focus-phone.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: test.info().outputPath('focus-desktop.png') });
-  // A filter hides the summaries.
+  // A filter hides the summary.
   await page.getByRole('group', { name: 'Filter by class' }).getByRole('button', { name: 'Biology' }).click();
-  await expect(page.getByRole('region', { name: /Do now/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /Upcoming tests and quizzes/ })).toHaveCount(0);
+});
+
+test('ai-tasks beta: the AI merges a sure duplicate, keeps a maybe for review, and every merge can be undone', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const f = seed();
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try {
+    const service = new Service(db, 'browser-owner@example.com');
+    const add = (title: string, extra: Record<string, unknown> = {}) => service.sync(f.id, { mutationId: randomUUID(), id: randomUUID(), kind: 'task', base: null,
+      data: { title, dueDate: '2026-11-03', dueTime: null, classId: null, notes: '', completed: false, priority: 'normal', ...extra } });
+    add('Chapter 5 Homework');
+    add('chapter 5 homework!', { classId: biology, notes: 'Odd problems only' });
+    add('Essay draft'); add('Essay', { dueDate: '2026-11-04' });
+  } finally { db.close(); }
+  const page = await signedIn(browser, f.id);
+  await page.goto('/tasks');
+  await expect(page.getByText('AI merged a duplicate of')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('possible duplicate it wasn’t sure enough to merge')).toBeVisible();
+  // One copy is left, with the class and notes from the other.
+  await expect(page.getByRole('button', { name: /^Edit chapter 5 homework/i })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Review' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'Duplicates' });
+  const history = sheet.getByRole('list', { name: 'Merge history' });
+  await expect(history.getByText(/^AI · .* · Same homework$/)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('duplicates-history.png') });
+  await history.getByRole('button', { name: /^Undo/ }).click();
+  await expect(sheet.getByText('Put back 1 task.')).toBeVisible();
+  await expect(history.getByText(/Undone$/)).toBeVisible();
+
+  // The maybe waits under Find until the student decides.
+  await sheet.getByRole('radio', { name: 'Find' }).click();
+  const found = sheet.getByRole('list', { name: 'Possible duplicates' });
+  await expect(found.getByText('Maybe the same essay')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('duplicates-find.png') });
+  await found.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(sheet.getByText(/^Merged into “Essay/)).toBeVisible();
+  await expect(found).toHaveCount(0);
+
+  // By hand: pick two tasks, see what moves over, merge.
+  await sheet.getByRole('textbox', { name: 'Search tasks' }).fill('chapter 5');
+  const pick = sheet.getByRole('list', { name: 'Tasks to merge' });
+  for (const box of await pick.getByRole('checkbox').all()) await box.click();
+  // The copy with the class and notes is picked to keep, so nothing has to move; keeping the bare one copies them over.
+  await expect(sheet.getByText('The other task is deleted.', { exact: true })).toBeVisible();
+  await sheet.getByRole('combobox', { name: 'Keep' }).click();
+  await page.getByRole('option', { name: 'Chapter 5 Homework', exact: true }).click();
+  await expect(sheet.getByText('The other task is deleted. Copied over: class and notes.')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Merge 2 tasks' }).click();
+  await expect(sheet.getByText(/^Merged into/)).toBeVisible();
+  await expect(sheet.getByRole('radio', { name: 'History · 3' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: /^Edit chapter 5 homework/i })).toHaveCount(1);
 });

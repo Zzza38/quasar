@@ -4,13 +4,13 @@ import { AttentionGap } from '../attention-videos';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errorMessage } from '@/client/api';
 import { cycleDaySlots, describeDayIssues, effectiveSchedule, nextClass, resolveDay, type ResolvedPeriod, type StudentClass } from '@/domain/schedule';
-import { addDays, classColor, daysBetween, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime, minutesLeft, minutesUntil, relativeDate, formatDate, weekdayOf } from '@/lib/format';
+import { addDays, classColor, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime, minutesLeft, minutesUntil, relativeDate, formatDate, weekdayOf } from '@/lib/format';
 import { heroBase } from '@/lib/color';
 import { classmatesFor, DONE_FOR_TODAY, FREE_PERIOD, nextStops, withLabel, type Classmate, type NextStop } from '@/lib/classmates';
 import { cn } from '@/lib/utils';
 import type { AppState, TaskItem } from '../app-state';
 import { clockTime, isOverdue, openBellTimes, sortByDue, taskItems } from '../app-state';
-import { nextSchoolDate } from '../task-groups';
+import { doNow } from '../focus-lists';
 import { Beta, useBeta } from '../betas';
 import { Icon } from '../icon';
 import { AI_BETA } from '@/domain/ai';
@@ -43,14 +43,14 @@ export function TodayView({ state }: { state: AppState }) {
   const displayDate = next && next.date > today ? next.date : today;
   const displayDay = useMemo(() => { try { return resolveDay(schedule, displayDate, personal); } catch { return null; } }, [schedule, displayDate, personal]);
   const tasks = useMemo(() => sortByDue(taskItems(state.snapshot.entities).filter((item) => !item.task.completed)), [state.snapshot.entities]);
-  // "Due soon" reaches at least two days out and always through the next school day, so on a Friday (or before
-  // a holiday) the homework due when school resumes is up next rather than hidden behind "due later".
-  const soonUntil = Math.max(2, (() => { const school = nextSchoolDate(schedule, personal, today); return school ? daysBetween(today, school) : 0; })());
-  const dueSoon = tasks.filter((item) => !item.task.dueDate || daysBetween(today, item.task.dueDate) <= soonUntil);
-  const shown = dueSoon.slice(0, 6);
-  const later = tasks.length - dueSoon.length;
   // Same rule as the task rows and the Tasks page groups: overdue is the more urgent number, so it wins the tile.
   const nowTime = clockTime(now, timeZone);
+  // Do now (src/components/focus-lists.ts): overdue, due by the next school day, or high priority and due soon.
+  // Tasks added here stay in the list for this visit, so an undated quick add doesn't vanish as it's saved.
+  const [added, setAdded] = useState<string[]>([]);
+  const urgent = doNow(tasks, { today, nowTime, schedule, personal });
+  const shown = [...urgent, ...tasks.filter((item) => added.includes(item.id) && !urgent.some((entry) => entry.item.id === item.id)).map((item) => ({ item, reason: 'Added' }))];
+  const rest = tasks.length - shown.length;
   const overdue = tasks.filter((item) => isOverdue(item.task, today, nowTime)).length;
   const dueToday = tasks.filter((item) => item.task.dueDate === today && !isOverdue(item.task, today, nowTime)).length;
   const periodsLeft = day && !day.closed ? day.periods.filter((period) => new Date(period.endAt).getTime() > now.getTime()).length : 0;
@@ -110,15 +110,15 @@ export function TodayView({ state }: { state: AppState }) {
       </Section>
 
       <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] self-stretch">
-      <Section data-attention-after="today-tasks" title={<>Up next{dueSoon.length > 0 && <Chip className="ml-2 align-middle">{dueSoon.length}</Chip>}</>} id="today-tasks" action={<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => state.navigate('tasks')}>All tasks</Button>}>
+      <Section data-attention-after="today-tasks" title={<>Do now{urgent.length > 0 && <Chip tone={urgent.some((entry) => entry.reason === 'Overdue') ? 'danger' : 'neutral'} className="ml-2 align-middle">{urgent.length}</Chip>}</>} id="today-tasks"
+        description={urgent.length ? 'Overdue, due by the next school day, or high priority and due soon.' : undefined} action={<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => state.navigate('tasks')}>All tasks</Button>}>
         <QuickAdd today={today} classes={personal.classes} suggestedClassId={suggestedClassId}
-          onAdd={(title, extra) => state.saveTask(crypto.randomUUID(), { title, dueDate: extra.dueDate ?? null, dueTime: null, classId: extra.classId ?? null, notes: '', completed: false })} />
-        {shown.length === 0 && <EmptyState icon="checkCircle" title="Nothing due soon">Add anything you need to get done. Homework, forms, practice.</EmptyState>}
-        {shown.length > 0 && <ul className="grid gap-0.5">{shown.map((item) => <TaskRow key={item.id} item={item} state={state} onComplete={onComplete} />)}</ul>}
+          onAdd={(title, extra) => { const id = crypto.randomUUID(); setAdded((current) => [...current, id]); return state.saveTask(id, { title, dueDate: extra.dueDate ?? null, dueTime: null, classId: extra.classId ?? null, notes: '', completed: false }); }} />
+        {shown.length === 0 && <EmptyState icon="checkCircle" title="Nothing urgent right now">{tasks.length ? 'Nothing is overdue or due by the next school day.' : 'Add anything you need to get done. Homework, forms, practice.'}</EmptyState>}
+        {shown.length > 0 && <ul className="grid gap-0.5">{shown.map(({ item, reason }) => <TaskRow key={item.id} item={item} state={state} onComplete={onComplete} showDate={reason === 'Added'}
+          badge={{ label: reason, tone: reason === 'Overdue' ? 'danger' : reason === 'Due today' ? 'accent' : 'neutral' }} />)}</ul>}
         {undoBar}
-        {dueSoon.length > shown.length
-          ? <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => state.navigate('tasks')}>{dueSoon.length - shown.length} more</Button>
-          : later > 0 && <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => state.navigate('tasks')}>{later} due later</Button>}
+        {rest > 0 && <Button variant="ghost" size="sm" className="justify-self-start" onClick={() => state.navigate('tasks')}>{rest} more open {rest === 1 ? 'task' : 'tasks'}</Button>}
       </Section>
         <AttentionGap zone="today-tasks" top={12} />
       </div>

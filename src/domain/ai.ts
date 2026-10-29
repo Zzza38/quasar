@@ -33,6 +33,14 @@ export const AI_PLUS_CLASSIFY_DAILY_LIMIT = 400;
 /** How far ahead Upcoming tests and quizzes looks, and how many tasks one check sends. */
 export const ASSESSMENT_DAYS = 21;
 export const AI_CLASSIFY_MAX = 40;
+/**
+ * Duplicate checks per day on the server's model, free and Plus. One check reads up to AI_DEDUP_MAX tasks: open ones
+ * and those completed in the last AI_DEDUP_RECENT_DAYS, so a copy already checked off still finds its twin.
+ */
+export const AI_DEDUP_DAILY_LIMIT = 20;
+export const AI_PLUS_DEDUP_DAILY_LIMIT = 200;
+export const AI_DEDUP_MAX = 80;
+export const AI_DEDUP_RECENT_DAYS = 14;
 /** Requests of any kind per account per hour, own key included, so a loop in a client can't hammer a provider. */
 export const AI_HOURLY_LIMIT = 30;
 /** Checklist steps one "Break it down" adds at most. */

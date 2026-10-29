@@ -732,6 +732,28 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(30, datetime('now'));
   `);
+
+  // Migration 31: merged duplicate tasks (src/server/merges.ts). Each merge keeps the tasks as they were (JSON entities)
+  // so Undo can put them back; pairs the student said are not duplicates (or un-merged) are never merged by the AI
+  // again; and the AI's duplicate check remembers which tasks it has seen, so an unchanged list costs nothing.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_merges (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('ai','manual')), reason TEXT NOT NULL DEFAULT '',
+      kept_id TEXT NOT NULL, kept_before TEXT NOT NULL, kept_version INTEGER NOT NULL, removed TEXT NOT NULL,
+      created_at TEXT NOT NULL, undone_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS task_merges_owner ON task_merges(owner_id, created_at);
+    CREATE TABLE IF NOT EXISTS task_not_duplicates (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, first_id TEXT NOT NULL, second_id TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, first_id, second_id)
+    );
+    CREATE TABLE IF NOT EXISTS ai_duplicate_checks (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL, content_hash TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(31, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

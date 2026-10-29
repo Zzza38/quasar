@@ -5,9 +5,9 @@ import { isOverdue, sortByDue, type TaskItem } from './app-state';
 import { nextSchoolDate } from './task-groups';
 
 /**
- * The two summary lists at the top of Tasks. Do now (everyone) is rules only:
+ * The two summary lists. Do now (everyone, on Today) is rules only:
  * - Do now: overdue work, work due by the next school day, and high-priority work due within HIGH_SOON_DAYS.
- * - Upcoming tests and quizzes (ai-tasks beta): open tasks due within ASSESSMENT_DAYS that the AI calls a test or quiz.
+ * - Upcoming tests and quizzes (ai-tasks beta, on Tasks): open tasks due within ASSESSMENT_DAYS that the AI calls a test or quiz.
  */
 export const DO_NOW_MAX = 5;
 export const HIGH_SOON_DAYS = 3;

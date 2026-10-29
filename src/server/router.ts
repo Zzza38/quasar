@@ -9,7 +9,8 @@ import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directory
 import { ScanService, scanInputSchema } from './scan';
 import { scanProgress, withScanProgress } from './scan-progress';
 import { BillingService, checkoutSchema } from './billing';
-import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
+import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
+import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -203,10 +204,18 @@ export const appRouter = t.router({
     sort: accountScoped.input(aiSortSchema).mutation(({ ctx, input }) => new AiService(ctx.service).sort(ctx.userId, input)),
     breakdown: accountScoped.input(aiBreakdownSchema).mutation(({ ctx, input }) => new AiService(ctx.service).breakdown(ctx.userId, input)),
     assessments: accountScoped.input(aiAssessmentsSchema).mutation(({ ctx, input }) => new AiService(ctx.service).assessments(ctx.userId, input)),
+    duplicates: accountScoped.input(aiDuplicatesSchema).mutation(({ ctx, input }) => new AiService(ctx.service).duplicates(ctx.userId, input)),
     setKey: accountScoped.input(aiKeySchema).mutation(({ ctx, input }) => new AiService(ctx.service).setKey(ctx.userId, input)),
     removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
     openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
     openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
+  }),
+  // Merging duplicate tasks (src/server/merges.ts), with the history Undo works from.
+  merges: t.router({
+    history: authenticated.query(({ ctx }) => new MergeService(ctx.service).history(ctx.userId)),
+    merge: accountScoped.input(mergeSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).merge(ctx.userId, input)),
+    undo: accountScoped.input(mergeIdSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).undo(ctx.userId, input)),
+    notDuplicates: accountScoped.input(notDuplicatesSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).notDuplicates(ctx.userId, input)),
   }),
   // Quasar AI Plus (src/server/billing.ts): Stripe Checkout and the billing portal; state arrives by webhook.
   billing: t.router({

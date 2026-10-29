@@ -25,6 +25,7 @@ import { SchoolView } from './views/school';
 import { TasksView } from './views/tasks';
 import { TodayView } from './views/today';
 import { AiAutoSort } from './ai-tasks';
+import { AiAutoDedup } from './duplicates';
 import { PeopleView } from './views/people';
 import { PeopleBeta } from './views/people-beta';
 import { MessagesView } from './views/messages';
@@ -279,6 +280,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     </div>
     {scheduleLock.dialog}
     <AiAutoSort state={state} />
+    <AiAutoDedup state={state} />
     {route.view === 'today' && <TodayView state={state} />}
     {route.view === 'schedule' && <ScheduleView state={state} />}
     {route.view === 'tasks' && <TasksView state={state} />}
