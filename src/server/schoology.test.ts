@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { openDatabase, type Db } from './db';
 import { Service } from './service';
+import { readEntity, writeEntity } from './entities';
+import { emptyPersonalSchedule } from '@/domain/schedule';
 import { SchoologyService, schoologyAuthorization, schoologyConfig, summarizeGrades, type SchoologyConfig, type SchoologyFetch } from './schoology';
 
 const databases: Db[] = [];
@@ -17,11 +19,11 @@ const grades = { section: [
 ] };
 const sections = { section: [{ id: '11', course_title: 'Biology', section_title: 'Section 2' }, { id: '22', course_title: 'Art', section_title: '' }] };
 
-function schoologyServer(overrides: Partial<Record<string, () => Response>> = {}): Mock<SchoologyFetch> {
+function schoologyServer(overrides: Partial<Record<string, (url: string) => Response>> = {}): Mock<SchoologyFetch> {
   return vi.fn<SchoologyFetch>(async (url) => {
     const path = new URL(url).pathname.replace('/v1/', '');
     const route = overrides[path];
-    if (route) return route();
+    if (route) return route(url);
     if (path === 'oauth/request_token') return form('oauth_token=req-token&oauth_token_secret=req-secret&xoauth_token_ttl=3600');
     if (path === 'oauth/access_token') return form('oauth_token=acc-token&oauth_token_secret=acc-secret');
     if (path === 'users/me') return new Response(null, { status: 303, headers: { location: 'https://api.schoology.com/v1/users/4242' } });
@@ -32,13 +34,13 @@ function schoologyServer(overrides: Partial<Record<string, () => Response>> = {}
   });
 }
 
-function fixture(options: { inBeta?: boolean; fetcher?: Mock<SchoologyFetch>; config?: SchoologyConfig | null } = {}) {
+function fixture(options: { inBeta?: boolean; fetcher?: Mock<SchoologyFetch>; config?: SchoologyConfig | null; now?: () => Date } = {}) {
   const db = openDatabase(':memory:'); databases.push(db);
   const service = new Service(db, 'owner@example.com');
   const id = randomUUID();
   db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'Student', 'Student Name', new Date().toISOString());
   const fetcher = options.fetcher ?? schoologyServer();
-  const schoology = new SchoologyService(service, { config: options.config === undefined ? config : options.config, fetcher, secret: SECRET, inBeta: () => options.inBeta ?? true, origin: 'https://quasar.example' });
+  const schoology = new SchoologyService(service, { config: options.config === undefined ? config : options.config, fetcher, secret: SECRET, inBeta: () => options.inBeta ?? true, origin: 'https://quasar.example', now: options.now });
   return { db, student: id, schoology, fetcher };
 }
 const header = (fetcher: Mock<SchoologyFetch>, path: string) => {
@@ -146,5 +148,111 @@ describe('Connect Schoology', () => {
   it('summarizes letter grades and odd responses without crashing', () => {
     expect(summarizeGrades({ section: [{ section_id: 1, final_grade: [{ grade: 'B+' }] }] }, {})).toEqual([{ title: 'Untitled class', grade: 'B+', graded: 0 }]);
     expect(summarizeGrades(null, null)).toEqual([]);
+  });
+});
+
+describe('class tags for imported Schoology tasks', () => {
+  const API = 'https://api.schoology.com/v1';
+  const bio = '11111111-1111-4111-8111-111111111111', spanish = '22222222-2222-4222-8222-222222222222';
+  // Biology (section 11) has an event for assignment 501 and a second page of assignments; Art (22) matches no class;
+  // section 33 is a graded sibling that refuses every request.
+  const routes = {
+    'users/4242/grades': () => json({ section: [...grades.section, { section_id: '33', final_grade: [], period: [] }] }),
+    'sections/33': () => json({}, 403),
+    'sections/33/events': () => json({}, 403),
+    'sections/33/assignments': () => json({}, 403),
+    'sections/11/events': () => json({ event: [{ id: 901, assignment_id: 501 }] }),
+    'sections/11/assignments': (url: string) => url.includes('start=200')
+      ? json({ assignment: [{ id: 503 }] })
+      : json({ assignment: [{ id: 502 }], links: { next: `${API}/sections/11/assignments?start=200&limit=200` } }),
+    'sections/22/events': () => json({ event: [{ id: 902 }] }),
+    'sections/22/assignments': () => json({ assignment: [] }),
+  };
+  const imported = (url: string | null) => ({ subscriptionId: 'feed', uid: 'calendar-event-1@schoology.com', recurrenceId: null, startDate: '2026-11-02', startTime: null, endDate: null, endTime: null, timeZone: 'America/New_York', allDay: true, sourceRemoved: false, sourceUpdatedAt: '2026-10-30T12:00:00.000Z', url });
+  const task = (title: string, notes: string, url: string | null, classId: string | null = null) =>
+    ({ title, dueDate: '2026-11-02', dueTime: null, classId, notes, completed: false, imported: imported(url) });
+
+  async function connected(now = { at: new Date('2026-10-30T12:00:00Z') }) {
+    const fetcher = schoologyServer(routes);
+    const setup = fixture({ fetcher, now: () => now.at });
+    const { db, student, schoology } = setup;
+    const personal = { ...emptyPersonalSchedule(), classes: [{ id: bio, name: 'Biology' }, { id: spanish, name: 'Spanish 3' }] };
+    writeEntity(db, student, { id: 'personal', kind: 'personal', version: 1, data: personal, deleted: false });
+    const tasks = {
+      viaNotes: task('Lab report', 'Bring goggles\n - Link: http://fa.schoology.com/assignment/501', null),
+      viaUrl: task('Quiz', '', 'https://fa.schoology.com/event/901'),
+      secondPage: task('Worksheet', '', 'https://fa.schoology.com/assignment/503'),
+      art: task('Sketch', '', 'https://fa.schoology.com/event/902'),
+      hasClass: task('Vocab', '', 'https://fa.schoology.com/assignment/501', spanish),
+      notSchoology: task('Dentist', '', 'https://calendar.example/e/1'),
+      unknown: task('Mystery', '', 'https://fa.schoology.com/assignment/999'),
+    };
+    for (const [id, data] of Object.entries(tasks)) writeEntity(db, student, { id, kind: 'task', version: 1, data, deleted: false });
+    await schoology.start(student);
+    await schoology.finish(student, { oauthToken: 'req-token' });
+    fetcher.mockClear();
+    return { ...setup, fetcher, now };
+  }
+  const classOf = (db: Db, student: string, id: string) => readEntity(db, student, id)!.data.classId;
+
+  it('puts the class on untagged imports from their Schoology section, and nothing else', async () => {
+    const { db, student, schoology } = await connected();
+    expect(await schoology.tagClasses(student)).toEqual({ tagged: 3 });
+    expect([classOf(db, student, 'viaNotes'), classOf(db, student, 'viaUrl'), classOf(db, student, 'secondPage')]).toEqual([bio, bio, bio]);
+    expect(readEntity(db, student, 'viaNotes')!.version).toBe(2);
+    expect(classOf(db, student, 'art')).toBeNull();
+    expect(classOf(db, student, 'hasClass')).toBe(spanish);
+    expect(readEntity(db, student, 'hasClass')!.version).toBe(1);
+    expect(classOf(db, student, 'notSchoology')).toBeNull();
+    expect(classOf(db, student, 'unknown')).toBeNull();
+    // The section that refused didn't cost the member their connection.
+    expect(schoology.status(student)).toMatchObject({ connected: { name: 'Sam Student' } });
+  });
+
+  it('rebuilds the index only every half hour while an assignment is still unknown', async () => {
+    const { student, schoology, fetcher, now } = await connected();
+    await schoology.tagClasses(student);
+    const first = fetcher.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    await schoology.tagClasses(student);
+    expect(fetcher.mock.calls.length).toBe(first);
+    now.at = new Date(now.at.getTime() + 31 * 60_000);
+    await schoology.tagClasses(student);
+    expect(fetcher.mock.calls.length).toBeGreaterThan(first);
+  });
+
+  it('moves the tasks it tagged when the student fixes a section, and leaves their own edits alone', async () => {
+    const { db, student, schoology } = await connected();
+    await schoology.tagClasses(student);
+    const listed = schoology.sections(student).sections;
+    expect(listed.find(section => section.sectionId === '11')).toMatchObject({ classId: bio, auto: bio, chosen: false });
+    expect(listed.find(section => section.sectionId === '22')).toMatchObject({ classId: null, auto: null });
+
+    // Art's tasks go to Spanish 3 when the student says so.
+    schoology.setSectionClass(student, { sectionId: '22', classId: spanish });
+    expect(classOf(db, student, 'art')).toBe(spanish);
+
+    // The student moved the quiz by hand; turning Biology's tagging off clears the others but not that one.
+    const quiz = readEntity(db, student, 'viaUrl')!;
+    writeEntity(db, student, { ...quiz, version: quiz.version + 1, data: { ...quiz.data, classId: spanish } });
+    schoology.setSectionClass(student, { sectionId: '11', classId: null });
+    expect([classOf(db, student, 'viaNotes'), classOf(db, student, 'viaUrl'), classOf(db, student, 'secondPage')]).toEqual([null, spanish, null]);
+    expect(await schoology.tagClasses(student)).toEqual({ tagged: 0 });
+
+    // Back to matching by name tags them again.
+    schoology.setSectionClass(student, { sectionId: '11', classId: 'auto' });
+    expect([classOf(db, student, 'viaNotes'), classOf(db, student, 'secondPage')]).toEqual([bio, bio]);
+    expect(() => schoology.setSectionClass(student, { sectionId: '11', classId: 'gone' })).toThrow('removed');
+  });
+
+  it('does nothing outside the beta or without a connection', async () => {
+    const outside = fixture({ inBeta: false });
+    expect(await outside.schoology.tagClasses(outside.student)).toEqual({ tagged: 0 });
+    expect(outside.fetcher).not.toHaveBeenCalled();
+    const { student, schoology, fetcher } = await connected();
+    schoology.disconnect(student);
+    expect(await schoology.tagClasses(student)).toEqual({ tagged: 0 });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await schoology.tagAll()).toEqual({ failed: 0 });
   });
 });

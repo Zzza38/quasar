@@ -698,8 +698,29 @@ function migrate(db: Db): void {
       user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, request_token TEXT NOT NULL,
       secret_encrypted TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    -- Class tagging for imported Schoology tasks (SchoologyService.tagClasses). Added inside migration 29 rather than
+    -- as a new number because the ai-tasks branch already numbers 29-31; every statement here is IF NOT EXISTS.
+    -- schoology_items: which section each assignment or event id belongs to. schoology_sections: a section's titles and
+    -- the member's own choice of class (chosen=1; class_id NULL then means "don't tag"). schoology_task_tags: the
+    -- tasks this put a class on, so a corrected choice can move them.
+    CREATE TABLE IF NOT EXISTS schoology_items (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_key TEXT NOT NULL, section_id TEXT NOT NULL,
+      PRIMARY KEY(user_id, item_key)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_sections (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section_id TEXT NOT NULL,
+      course_title TEXT NOT NULL, section_title TEXT NOT NULL, class_id TEXT, chosen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(user_id, section_id)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_task_tags (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, entity_id TEXT NOT NULL, section_id TEXT NOT NULL,
+      class_id TEXT NOT NULL, PRIMARY KEY(user_id, entity_id)
+    );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
   `);
+  if (!(db.pragma('table_info(schoology_connections)') as { name: string }[]).some(column => column.name === 'indexed_at')) {
+    db.exec('ALTER TABLE schoology_connections ADD COLUMN indexed_at TEXT');
+  }
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

@@ -6,7 +6,7 @@ import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
 import type { AppState } from './app-state';
 import { useBeta } from './betas';
 import { Icon } from './icon';
-import { Button, Callout, Hint, Panel } from './primitives';
+import { Button, Callout, Hint, Panel, Select } from './primitives';
 
 /**
  * "Connect Schoology" in Classes, behind the `schoology-grades` beta (src/server/schoology.ts). The button sends the
@@ -16,12 +16,38 @@ import { Button, Callout, Hint, Panel } from './primitives';
 
 type Status = RouterOutput['schoology']['status'];
 type Grades = RouterOutput['schoology']['grades'];
+type Sections = RouterOutput['schoology']['sections'];
+
+/** How often an open app asks the server to tag new Schoology imports (the server rebuilds its index far less often). */
+const TAG_EVERY_MS = 10 * 60_000;
+
+/**
+ * Puts classes on imported Schoology tasks while the app is open (SchoologyService.tagClasses), then syncs so the
+ * tags show. Mounted once in the app for members of the beta; it renders nothing.
+ */
+export function SchoologyClassTagger({ accountId, online, synchronize }: { accountId: string; online: boolean; synchronize: () => Promise<unknown> }) {
+  const beta = useBeta(SCHOOLOGY_BETA);
+  // The session hands a new synchronize on each render; keep the latest without restarting the timer.
+  const synchronizeRef = useRef(synchronize);
+  useEffect(() => { synchronizeRef.current = synchronize; });
+  useEffect(() => {
+    if (!beta || !online) return;
+    let cancelled = false;
+    const run = () => api.schoology.tagClasses.mutate({ accountId })
+      .then(({ tagged }) => { if (tagged > 0 && !cancelled) return synchronizeRef.current(); }, () => undefined);
+    void run();
+    const timer = window.setInterval(() => void run(), TAG_EVERY_MS);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [beta, online, accountId]);
+  return null;
+}
 
 export function SchoologyGradesPanel({ state }: { state: AppState }) {
   const beta = useBeta(SCHOOLOGY_BETA);
   const accountId = state.context.user.id;
   const [status, setStatus] = useState<Status | null>(null);
   const [grades, setGrades] = useState<Grades | null>(null);
+  const [sections, setSections] = useState<Sections | null>(null);
   const [pending, setPending] = useState<'connect' | 'finish' | 'grades' | 'disconnect' | null>(null);
   const [error, setError] = useState('');
   // Schoology may or may not add oauth_token to the return address; the server knows which handshake this account started.
@@ -29,12 +55,14 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
   const returnedToken = state.params.get('oauth_token') ?? undefined;
   const handled = useRef(false);
 
+  const loadSections = useCallback(() => api.schoology.sections.query().then(setSections, () => undefined), []);
   const loadGrades = useCallback(async () => {
     setPending('grades'); setError('');
     try { setGrades(await api.schoology.grades.mutate({ accountId })); }
     catch (err) { setError(errorMessage(err)); setStatus(await api.schoology.status.query().catch(() => null)); }
+    void loadSections();
     setPending(null);
-  }, [accountId]);
+  }, [accountId, loadSections]);
 
   useEffect(() => {
     if (!beta || returned) return;
@@ -50,8 +78,11 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     api.schoology.finish.mutate({ accountId, oauthToken: returnedToken })
       .then((next) => setGrades(next), (err) => setError(errorMessage(err)))
       .then(() => api.schoology.status.query().then(setStatus, () => undefined))
+      // Tag the student's existing imports right away instead of waiting for the next pass.
+      .then(() => api.schoology.tagClasses.mutate({ accountId }).then(({ tagged }) => tagged > 0 && state.refresh(), () => undefined))
+      .then(() => loadSections())
       .finally(() => setPending(null));
-  }, [beta, returned, returnedToken, accountId, state]);
+  }, [beta, returned, returnedToken, accountId, state, loadSections]);
 
   if (!beta) return null;
   const connect = async () => {
@@ -61,7 +92,7 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
   };
   const disconnect = async () => {
     setPending('disconnect'); setError('');
-    try { setStatus(await api.schoology.disconnect.mutate({ accountId })); setGrades(null); }
+    try { setStatus(await api.schoology.disconnect.mutate({ accountId })); setGrades(null); setSections(null); }
     catch (err) { setError(errorMessage(err)); }
     setPending(null);
   };
@@ -94,5 +125,40 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
             <span className="ml-2 text-xs text-muted-foreground">{entry.graded} graded</span></span>
         </li>)}
       </ul>)}
+    {connected && sections && sections.sections.length > 0 && <SectionClasses state={state} sections={sections} onChange={setSections} />}
   </Panel>;
+}
+
+/**
+ * "Tasks from Schoology go to": where each Schoology class's imported tasks land. Quasar matches by name and leaves
+ * a task without a class when it can't tell; the student can pick the class, or turn tagging off, per section.
+ */
+function SectionClasses({ state, sections, onChange }: { state: AppState; sections: Sections; onChange: (next: Sections) => void }) {
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const names = new Map(sections.classes.map(entry => [entry.id, entry.name]));
+  const choose = async (sectionId: string, value: string) => {
+    setSaving(sectionId); setError('');
+    try {
+      onChange(await api.schoology.setSectionClass.mutate({ accountId: state.context.user.id, sectionId, classId: value === 'auto' ? 'auto' : value === 'none' ? null : value }));
+      await state.refresh();
+    } catch (err) { setError(errorMessage(err)); }
+    setSaving(null);
+  };
+  return <div className="grid gap-2">
+    <strong className="text-sm">Tasks from Schoology go to</strong>
+    <Hint>Quasar puts each imported assignment in the class it matches by name, and leaves it blank when it can’t tell. Fix a match here; tasks you changed yourself stay as they are.</Hint>
+    <ul className="grid gap-1.5 text-sm" aria-label="Where Schoology tasks go">
+      {sections.sections.map(section => <li key={section.sectionId} className="grid gap-1.5 rounded-lg bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] sm:items-center">
+        <span className="min-w-0 truncate">{section.title}</span>
+        <Select small aria-label={`Class for ${section.title}`} disabled={!state.online || saving !== null}
+          value={section.chosen ? section.classId ?? 'none' : 'auto'} onChange={(event) => void choose(section.sectionId, event.target.value)}>
+          <option value="auto">{section.auto ? `Match by name: ${names.get(section.auto) ?? 'a class'}` : 'Match by name: no match'}</option>
+          {sections.classes.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          <option value="none">Don’t add a class</option>
+        </Select>
+      </li>)}
+    </ul>
+    {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
+  </div>;
 }

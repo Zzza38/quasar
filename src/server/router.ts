@@ -7,7 +7,7 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
-import { SchoologyService, schoologyFinishSchema } from './schoology';
+import { SchoologyService, schoologyFinishSchema, sectionClassSchema } from './schoology';
 import { scanProgress, withScanProgress } from './scan-progress';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
@@ -203,6 +203,9 @@ export const appRouter = t.router({
     finish: accountScoped.input(schoologyFinishSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).finish(ctx.userId, input)),
     grades: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).grades(ctx.userId)),
     disconnect: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).disconnect(ctx.userId)),
+    tagClasses: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).tagClasses(ctx.userId)),
+    sections: authenticated.query(({ ctx }) => new SchoologyService(ctx.service).sections(ctx.userId)),
+    setSectionClass: accountScoped.input(sectionClassSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSectionClass(ctx.userId, input)),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),
