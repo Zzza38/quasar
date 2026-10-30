@@ -85,8 +85,8 @@ export function applySuggestion(task: Task, suggestion: Pick<Suggestion, 'classI
 
 /**
  * Auto-sort (one per signed-in app, in tracker.tsx): a moment after tasks with no priority appear (added here, on
- * another device or by a calendar refresh), they go to the AI once each. Every priority is applied, a class only when
- * the AI is sure and the task has none. Tasks it skipped stay for the manual Sort with AI sheet.
+ * another device or by a calendar refresh), they go to the AI once each. Every priority is applied, and a class when the AI
+ * found one and the task has none. Tasks it skipped stay for the manual Sort with AI sheet.
  */
 type AutoSortState = { attempted: ReadonlySet<string>; running: number; error: string };
 let autoSort: AutoSortState = { attempted: new Set(), running: 0, error: '' };
@@ -117,7 +117,7 @@ export function AiAutoSort({ state }: { state: AppState }) {
         for (const entry of suggestions) {
           const task = current.get(entry.id);
           if (!task || task.priority !== undefined) continue;
-          await latest.current.saveTask(entry.id, applySuggestion(task, { classId: entry.sure ? entry.classId : null, priority: entry.priority }));
+          await latest.current.saveTask(entry.id, applySuggestion(task, entry));
         }
         setAutoSort({ running: 0 });
       } catch (err) { setAutoSort({ running: 0, error: errorMessage(err) }); }
@@ -173,8 +173,8 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
     try {
       const result = await api.ai.sort.mutate({ accountId, tasks: candidates.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime, classId: task.classId, priority: task.priority ?? null })) });
       setSuggestions(result.suggestions);
-      // Rows the AI is sure of start ticked; a guessed class waits for the student.
-      setChecked(new Set(result.suggestions.filter((entry) => entry.sure || !entry.classId || candidates.find((item) => item.id === entry.id)?.task.classId).map((entry) => entry.id)));
+      // The server sends a class only when the AI is sure, so every row starts ticked.
+      setChecked(new Set(result.suggestions.map((entry) => entry.id)));
     } catch (err) { setError(errorMessage(err)); }
   }, [accountId, candidates]);
   useEffect(() => { if (!started.current) { started.current = true; void run(); } }, [run]);
@@ -207,7 +207,6 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
       const item = byId.get(entry.id)!;
       const keptClass = item.task.classId ? classes.get(item.task.classId) : undefined;
       const cls = keptClass ?? (entry.classId ? classes.get(entry.classId) : undefined);
-      const guessed = !keptClass && !!cls && !entry.sure;
       const id = `ai-row-${entry.id}`;
       return <li key={entry.id} className="flex items-start gap-3 rounded-2xl bg-muted/60 px-3.5 py-3 ring-1 ring-inset ring-foreground/[0.04]">
         <Checkbox id={id} className="mt-0.5 size-5 rounded-full [&_svg]:size-3.5" checked={checked.has(entry.id)} disabled={applying}
@@ -216,7 +215,7 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
           <span className="line-clamp-2 text-[14px] font-semibold leading-snug">{item.task.title}</span>
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px]">
             <span className={cn('inline-flex items-center gap-1.5 font-semibold', !cls && 'text-muted-foreground')}>
-              {cls && <ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />}{cls ? `${guessed ? 'Maybe ' : ''}${cls.name}${guessed ? '?' : ''}` : 'No class found'}
+              {cls && <ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />}{cls ? cls.name : 'No class found'}
             </span>
             <PriorityLabel priority={entry.priority} className="font-semibold" />
           </span>
@@ -224,7 +223,7 @@ function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidat
         </label>
       </li>;
     })}</ul>}
-    {suggestions && rows.length > 0 && <Hint>Ticked rows get the class (only if they have none) and the priority. Guessed classes start unticked. You can change anything later.</Hint>}
+    {suggestions && rows.length > 0 && <Hint>Ticked rows get the class (only if they have none) and the priority. The AI leaves the class out when nothing says which one. You can change anything later.</Hint>}
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
   </Modal>;
 }

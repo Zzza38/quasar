@@ -38,7 +38,7 @@ test.beforeAll(async () => {
         ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
         : { tasks: ids.filter(({ id, title }) => { const first = !seen.has(id); seen.add(id); return !(title.startsWith('Mystery') && first); }).map(({ id, title }) => title.startsWith('Quiz')
           ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz', sure: true }
-          : { id, classId: biology, priority: 'normal', reason: 'Lab, maybe Biology', sure: false }) };
+          : { id, classId: biology, priority: 'normal', reason: 'Lab', sure: false }) };
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
     });
@@ -101,19 +101,20 @@ test('ai-tasks beta: new tasks are sorted automatically, leftovers go through So
   await expect.poll(() => stored(f.lab)).toMatchObject({ classId: null, priority: 'normal' });
   await expect(page.getByRole('listitem').filter({ hasText: 'Lab 2' }).getByText('Normal priority')).toBeVisible();
 
-  // The task the AI skipped waits for the manual sheet, where a guessed class starts unticked.
+  // The task the AI skipped waits for the manual sheet. The AI only guessed its class, so the sheet offers none.
   await expect(page.getByText('1 task has no priority yet')).toBeVisible();
   await page.getByRole('button', { name: 'Sort with AI' }).click();
   const sheet = page.getByRole('dialog', { name: 'Sort with AI' });
   await expect(sheet.getByText(/free sorts left today/)).toBeVisible();
   const suggestions = sheet.getByRole('list', { name: 'Suggestions' });
-  await expect(suggestions.getByText('Maybe Biology?')).toBeVisible();
-  await expect(sheet.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  const mysteryRow = suggestions.getByRole('listitem').filter({ hasText: 'Mystery worksheet' });
+  await expect(mysteryRow.getByText('No class found')).toBeVisible();
+  await expect(suggestions.getByText(/Biology/)).toHaveCount(0);
+  await expect(mysteryRow.getByRole('checkbox')).toBeChecked();
   await page.screenshot({ path: test.info().outputPath('sort-sheet.png') });
-  await suggestions.getByRole('listitem').filter({ hasText: 'Mystery worksheet' }).getByRole('checkbox').click();
   await sheet.getByRole('button', { name: 'Apply 1' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Sorted 1 task.' })).toBeVisible();
-  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: biology, priority: 'normal' });
+  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: null, priority: 'normal' });
 
   // A task added in the app is sorted a moment later, with no button.
   await page.getByLabel('New task').fill('Quiz on chapter 4');

@@ -58,6 +58,7 @@ describe('AI task helpers', () => {
     const fetcher = vi.fn<AiFetch>().mockResolvedValue(reply({ tasks: [
       { id: 't1', classId: spanish, priority: 'high', reason: 'Quiz,   due soon', sure: true },
       { id: 't2', classId: 'made-up', priority: 'urgent', reason: 'x', sure: true },
+      { id: 't3', classId: bio, priority: 'normal', reason: 'Maybe Biology', sure: false },
       { id: 'nope', classId: bio, priority: 'low' },
       { id: 't1', classId: bio, priority: 'low' },
     ] }));
@@ -66,11 +67,14 @@ describe('AI task helpers', () => {
     const result = await f.ai.sort(f.student, { tasks: [
       task('t1', 'Quiz Unidad 1 presente de indicativo', { notes: ' - Link: http://fa.schoology.com/assignment/8621095578', dueDate: '2026-10-26', dueTime: '08:00' }),
       task('t2', 'Unit 2 Test'),
+      task('t3', 'Worksheet'),
     ] });
     expect(result.suggestions).toEqual([
       { id: 't1', classId: spanish, priority: 'high', reason: 'Quiz, due soon', sure: true },
       // An unknown class becomes "no class", which is never "sure"; an unknown priority falls back to normal.
       { id: 't2', classId: null, priority: 'normal', reason: 'x', sure: false },
+      // A class the AI isn't sure of is a guess, and a guess is dropped.
+      { id: 't3', classId: null, priority: 'normal', reason: 'Maybe Biology', sure: false },
     ]);
     const [url, init] = fetcher.mock.calls[0];
     expect(url).toBe('https://ai.example/v1/chat/completions');
