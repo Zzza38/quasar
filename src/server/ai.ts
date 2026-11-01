@@ -14,7 +14,7 @@ import { instantParts } from '@/lib/format';
 import { BetaService } from './betas';
 import { BillingService, stripeConfig } from './billing';
 import { MergeService, type MergeEntry } from './merges';
-import { SCAN_REASONING, scanConfig, type ScanReasoning } from './scan';
+import { SCAN_REASONING, scanConfig, type ScanImage, type ScanReasoning } from './scan';
 import type { Service } from './service';
 
 /**
@@ -151,11 +151,23 @@ export type AiAction = keyof typeof QUOTA;
 const AI_ACTIONS = Object.keys(QUOTA) as AiAction[];
 /** What a Plus feature (src/server/plan.ts and the like) asks the model through AiService.ask. */
 export type AiAsk = { schema: object; system: string; prompt: string; deadlineMs: number; detail?: Record<string, unknown> };
+/**
+ * Own-key providers whose chat endpoint takes pictures. DeepSeek's doesn't, so a member on a DeepSeek key has photo
+ * requests run on the server's scan model (and its daily quota) instead.
+ */
+const VISION_PROVIDERS: ReadonlySet<AiProvider> = new Set(['openai', 'openrouter', 'anthropic', 'google']);
+/** The server's model for pictures: always the timetable-scan model, which is a vision model by definition. */
+export function visionConfig(env: Record<string, string | undefined> = process.env): AiConfig | null {
+  const scan = scanConfig(env);
+  if (!scan) return null;
+  return { url: scan.url, key: scan.key, model: scan.plainModel ?? scan.model, ...(scan.reasoning ? { reasoning: scan.reasoning } : {}),
+    ...(scan.temperature !== undefined ? { temperature: scan.temperature } : {}), json: true, openRouter: isOpenRouter(scan.url) };
+}
 
 export class AiService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; codex?: CodexConfig | null; runCodex?: CodexRun; plus?: (userId: string) => boolean; billing?: boolean } = {},
+    private readonly options: { config?: AiConfig | null; fetcher?: AiFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; codex?: CodexConfig | null; runCodex?: CodexRun; plus?: (userId: string) => boolean; billing?: boolean; vision?: AiConfig | null } = {},
   ) {}
   private get db() { return this.service.db; }
   private get fetcher(): AiFetch { return this.options.fetcher ?? fetch; }
@@ -202,6 +214,18 @@ export class AiService {
     const resolved = this.resolve(userId);
     this.reserve(userId, action, resolved, request.detail ?? {});
     return this.complete(resolved, request.schema, request.system, request.prompt, request.deadlineMs);
+  }
+
+  /**
+   * ask with pictures (Photo to tasks, study sets). The member's own key is used when its provider reads pictures;
+   * otherwise, and for the owner's ChatGPT plan, the request runs on the server's scan model under the daily quota.
+   */
+  async askWithImages(userId: string, action: AiAction, request: AiAsk & { images: ScanImage[] }): Promise<string> {
+    if (request.images.length === 0) return this.ask(userId, action, request);
+    this.requireBeta(userId);
+    const resolved = this.resolveVision(userId);
+    this.reserve(userId, action, resolved, { ...request.detail, images: request.images.length });
+    return this.complete(resolved, request.schema, request.system, request.prompt, request.deadlineMs, request.images);
   }
 
   /** The member's classes and timetable, their school's schedule and today's date there, for prompts. */
@@ -449,6 +473,18 @@ export class AiService {
     return { config, source: { own: false } };
   }
 
+  private resolveVision(userId: string): Resolved {
+    const row = this.credentialRow(userId);
+    if (row && VISION_PROVIDERS.has(row.provider as AiProvider)) return this.resolve(userId);
+    const config = this.options.vision !== undefined ? this.options.vision : visionConfig();
+    if (!config) {
+      const name = row ? AI_PROVIDERS[row.provider as AiProvider]?.name ?? row.provider : null;
+      return fail('PRECONDITION_FAILED', name ? `${name} can’t read photos. Paste the text instead, or use an OpenAI, OpenRouter, Anthropic or Gemini key in Account.`
+        : 'Reading photos isn’t set up on this server. Paste the text instead.');
+    }
+    return { config, source: { own: false } };
+  }
+
   private used(userId: string, action: string, windowMs: number, own: boolean | null): number {
     const since = new Date(Date.now() - windowMs).toISOString();
     const ownClause = own === null ? '' : ` AND coalesce(json_extract(detail,'$.own'),0)=${own ? 1 : 0}`;
@@ -516,7 +552,7 @@ export class AiService {
   }
 
   /** One chat completion, returning the message text. Upstream failures are 503s: Cloudflare replaces a 502 with its own page. */
-  private async complete({ config, source, codex }: Resolved, schema: object, system: string, user: string, deadline: number): Promise<string> {
+  private async complete({ config, source, codex }: Resolved, schema: object, system: string, user: string, deadline: number, images: ScanImage[] = []): Promise<string> {
     if (codex) return this.completeCodex(codex, schema, system, user, deadline);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), deadline);
@@ -532,7 +568,8 @@ export class AiService {
           ...(config.reasoning ? { reasoning_effort: config.reasoning } : {}),
           ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
           ...(config.openRouter && !source.own ? { provider: { sort: 'price' } } : {}),
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: [{ role: 'system', content: system }, { role: 'user', content: images.length === 0 ? user
+            : [{ type: 'text', text: user }, ...images.map(photo => ({ type: 'image_url', image_url: { url: `data:${photo.mediaType};base64,${photo.image}`, detail: 'high' } }))] }],
         }),
       });
       if (!response.ok) {
@@ -540,6 +577,7 @@ export class AiService {
         console.error(`[ai] upstream returned HTTP ${response.status}${source.own ? ` (own ${source.provider} key)` : ''}${detail && !source.own ? `: ${detail}` : ''}`);
         if (providerName && (response.status === 401 || response.status === 403)) fail('BAD_REQUEST', `${providerName} refused your API key. Check it in Account.`);
         if (providerName && response.status === 402) fail('BAD_REQUEST', `Your ${providerName} account is out of credit.`);
+        if (providerName && images.length && response.status === 400) fail('BAD_REQUEST', `${providerName} couldn’t read the photos with “${config.model}”. Use a model that reads images, or paste the text instead.`);
         if (providerName && (response.status === 400 || response.status === 404)) fail('BAD_REQUEST', `${providerName} didn’t accept the model “${config.model}”. Check the model name in Account.`);
         if (response.status === 429) fail('TOO_MANY_REQUESTS', `${providerName ?? 'The AI service'} is busy. Try again in a minute.`);
         fail('SERVICE_UNAVAILABLE', TROUBLE);

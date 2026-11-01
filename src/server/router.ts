@@ -12,6 +12,8 @@ import { BillingService, checkoutSchema } from './billing';
 import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
 import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
+import { PhotoTaskService, photoTasksSchema } from './photo-tasks';
+import { StudyService, studyCreateSchema, studyProgressSchema, studyTaskSchema } from './study';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -231,6 +233,15 @@ export const appRouter = t.router({
     status: authenticated.query(({ ctx }) => new BillingService(ctx.service).status(ctx.userId)),
     checkout: accountScoped.input(checkoutSchema).mutation(({ ctx, input }) => new BillingService(ctx.service).checkout(ctx.userId, input)),
     portal: accountScoped.mutation(({ ctx }) => new BillingService(ctx.service).portal(ctx.userId)),
+  }),
+  // Plus features in the ai-tasks beta: Photo to tasks (src/server/photo-tasks.ts) only reads, and the student saves
+  // through the task queue; study sets (src/server/study.ts) are kept per task.
+  photoTasks: t.router({ read: accountScoped.input(photoTasksSchema).mutation(({ ctx, input }) => new PhotoTaskService(ctx.service).read(ctx.userId, input)) }),
+  study: t.router({
+    get: accountScoped.input(studyTaskSchema).query(({ ctx, input }) => new StudyService(ctx.service).get(ctx.userId, input.taskId)),
+    create: accountScoped.input(studyCreateSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).create(ctx.userId, input)),
+    progress: accountScoped.input(studyProgressSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).progress(ctx.userId, input)),
+    remove: accountScoped.input(studyTaskSchema).mutation(({ ctx, input }) => { new StudyService(ctx.service).remove(ctx.userId, input.taskId); }),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),
