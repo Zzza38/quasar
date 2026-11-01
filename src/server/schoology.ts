@@ -2,11 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { personalScheduleSchema } from '@/domain/schedule';
-import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM, matchSectionClass, schoologyItemKey } from '@/domain/schoology';
-import { taskSchema } from '@/domain/task';
+import { SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
+import { stampCompletion, taskSchema } from '@/domain/task';
 import { BetaService } from './betas';
 import { decrypt, encrypt } from './calendar';
 import { readEntity, writeEntity } from './entities';
+import type { Entity } from '@/domain/sync';
 import type { Service } from './service';
 
 /**
@@ -27,6 +28,21 @@ export const SCHOOLOGY_INDEX_EVERY_MS = 30 * 60_000;
 /** Pages of 200 events or assignments read per section when indexing, and sections indexed. */
 const INDEX_PAGES = 10;
 const INDEX_SECTIONS = 40;
+
+/** How often a member's assignments are read from Schoology, and how soon the Refresh button may do it again. */
+export const SCHOOLOGY_SYNC_EVERY_MS = 15 * 60_000;
+const FORCED_SYNC_MS = 60_000;
+/** Dropboxes checked for a turn-in per sync, soonest due first. */
+const SUBMISSION_CHECKS = 25;
+/** Only tasks due within this many days are checked for a turn-in (and those due up to SCHOOLOGY_IMPORT_PAST_DAYS ago). */
+const SUBMISSION_AHEAD_DAYS = 30;
+const TASK_FIELDS = ['title', 'dueDate', 'dueTime', 'notes'] as const;
+
+export const schoologySettingsSchema = z.object({ importAssignments: z.boolean().optional(), autoComplete: z.boolean().optional() });
+export const schoologySyncSchema = z.object({ force: z.boolean().optional() });
+type Assignment = SchoologyAssignment & { allow_dropbox?: unknown; grade_item_id?: unknown };
+type Fetched = { sectionId: string; assignment: Assignment };
+const dayOffset = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 export const sectionClassSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/), classId: z.string().min(1).max(100).nullable().or(z.literal('auto')) });
 type RawSection = { id?: unknown; course_title?: unknown; section_title?: unknown };
@@ -136,14 +152,27 @@ export class SchoologyService {
     return response.json().catch(() => fail('SERVICE_UNAVAILABLE', 'Schoology sent something Quasar couldn’t read.'));
   }
   private connection(userId: string) {
-    return this.db.prepare('SELECT token_encrypted, schoology_uid, name, connected_at FROM schoology_connections WHERE user_id=?').get(userId) as { token_encrypted: string; schoology_uid: string; name: string; connected_at: string } | undefined;
+    return this.db.prepare('SELECT token_encrypted, schoology_uid, name, connected_at, synced_at, import_assignments, auto_complete FROM schoology_connections WHERE user_id=?').get(userId) as
+      { token_encrypted: string; schoology_uid: string; name: string; connected_at: string; synced_at: string | null; import_assignments: number; auto_complete: number } | undefined;
   }
 
   status(userId: string) {
     this.service.user(userId);
     if (!this.inBeta(userId)) return { beta: false as const };
     const row = this.connection(userId);
-    return { beta: true as const, available: this.config() !== null, connected: row ? { name: row.name, connectedAt: row.connected_at } : null };
+    return { beta: true as const, available: this.config() !== null, connected: row ? {
+      name: row.name, connectedAt: row.connected_at, syncedAt: row.synced_at, importAssignments: row.import_assignments === 1, autoComplete: row.auto_complete === 1,
+    } : null };
+  }
+
+  /** The two switches in the Schoology panel: add assignments as tasks, and check tasks off when they're turned in. */
+  setSettings(userId: string, raw: z.input<typeof schoologySettingsSchema>) {
+    this.requireBeta(userId);
+    const input = schoologySettingsSchema.parse(raw);
+    if (!this.connection(userId)) fail('BAD_REQUEST', 'Connect Schoology first.');
+    if (input.importAssignments !== undefined) this.db.prepare('UPDATE schoology_connections SET import_assignments=? WHERE user_id=?').run(Number(input.importAssignments), userId);
+    if (input.autoComplete !== undefined) this.db.prepare('UPDATE schoology_connections SET auto_complete=? WHERE user_id=?').run(Number(input.autoComplete), userId);
+    return this.status(userId);
   }
 
   /** Step one: a request token from Schoology, kept on the server with its secret, and the page where the member approves it. */
@@ -210,40 +239,59 @@ export class SchoologyService {
     return { name: row.name, classes: summarizeGrades(grades, { section: sections }) };
   }
 
+  /** Every entry of a paged Schoology list, up to INDEX_PAGES pages. A refused or failed page ends the list quietly. */
+  private async pages(url: string, field: string, token: Token): Promise<Record<string, unknown>[]> {
+    const entries: Record<string, unknown>[] = [];
+    let next: string | null = url;
+    for (let page = 0; next && page < INDEX_PAGES; page++) {
+      const response: Response | null = await this.call(next, token).catch(() => null);
+      if (!response?.ok) break;
+      const body = await response.json().catch(() => null) as { links?: { next?: unknown } } & Record<string, unknown> | null;
+      entries.push(...((body?.[field] as Record<string, unknown>[] | undefined) ?? []));
+      const link = body?.links?.next;
+      next = typeof link === 'string' && link.startsWith(`${API}/`) ? link : null;
+    }
+    return entries;
+  }
+
+  /** The member's sections (one each, at most INDEX_SECTIONS), with their titles saved for the class picker. */
+  private rememberSections(userId: string, sections: RawSection[]): string[] {
+    const unique = [...new Map(sections.filter(section => /^\d{1,20}$/.test(String(section.id))).map(section => [String(section.id), section])).values()].slice(0, INDEX_SECTIONS);
+    const titles = this.db.prepare(`INSERT INTO schoology_sections(user_id,section_id,course_title,section_title) VALUES(?,?,?,?)
+      ON CONFLICT(user_id,section_id) DO UPDATE SET course_title=excluded.course_title,section_title=excluded.section_title`);
+    this.db.transaction(() => { for (const section of unique) titles.run(userId, String(section.id), text(section.course_title).slice(0, 300), text(section.section_title).slice(0, 300)); }).immediate();
+    return unique.map(section => String(section.id));
+  }
+
+  private rememberItems(userId: string, items: Map<string, string>) {
+    const item = this.db.prepare('INSERT INTO schoology_items(user_id,item_key,section_id) VALUES(?,?,?) ON CONFLICT(user_id,item_key) DO UPDATE SET section_id=excluded.section_id');
+    this.db.transaction(() => { for (const [key, sectionId] of items) item.run(userId, key, sectionId); }).immediate();
+  }
+
   /**
    * Which section every assignment and event the member can see belongs to, read section by section (Schoology has no
    * lookup by assignment id). A section that refuses (403) or fails is skipped; it never disconnects the member.
    */
   private async index(userId: string, row: { schoology_uid: string; token_encrypted: string }): Promise<void> {
     const token = this.token(userId, row);
-    const { sections } = await this.gradesAndSections(userId, row, token);
-    const unique = [...new Map(sections.filter(section => /^\d{1,20}$/.test(String(section.id))).map(section => [String(section.id), section])).values()].slice(0, INDEX_SECTIONS);
     const items = new Map<string, string>();
-    for (const section of unique) {
-      const id = String(section.id);
-      for (const [path, field] of [['events', 'event'], ['assignments', 'assignment']] as const) {
-        let url: string | null = `${API}/sections/${id}/${path}?limit=200`;
-        for (let page = 0; url && page < INDEX_PAGES; page++) {
-          const response: Response | null = await this.call(url, token).catch(() => null);
-          if (!response?.ok) break;
-          const body = await response.json().catch(() => null) as { links?: { next?: unknown } } & Record<string, unknown> | null;
-          for (const entry of (body?.[field] as { id?: unknown; assignment_id?: unknown }[] | undefined) ?? []) {
-            if (/^\d{1,20}$/.test(String(entry.id))) items.set(`${field}:${entry.id}`, id);
-            if (field === 'event' && /^\d{1,20}$/.test(String(entry.assignment_id ?? ''))) items.set(`assignment:${entry.assignment_id}`, id);
-          }
-          const next = body?.links?.next;
-          url = typeof next === 'string' && next.startsWith(`${API}/`) ? next : null;
-        }
+    for (const id of this.rememberSections(userId, (await this.gradesAndSections(userId, row, token)).sections)) {
+      for (const entry of await this.pages(`${API}/sections/${id}/events?limit=200`, 'event', token)) {
+        if (/^\d{1,20}$/.test(String(entry.id))) items.set(`event:${entry.id}`, id);
+        if (/^\d{1,20}$/.test(String(entry.assignment_id ?? ''))) items.set(`assignment:${entry.assignment_id}`, id);
+      }
+      for (const entry of await this.pages(`${API}/sections/${id}/assignments?limit=200`, 'assignment', token)) {
+        if (/^\d{1,20}$/.test(String(entry.id))) items.set(`assignment:${entry.id}`, id);
       }
     }
-    this.db.transaction(() => {
-      const item = this.db.prepare('INSERT INTO schoology_items(user_id,item_key,section_id) VALUES(?,?,?) ON CONFLICT(user_id,item_key) DO UPDATE SET section_id=excluded.section_id');
-      for (const [key, sectionId] of items) item.run(userId, key, sectionId);
-      const titles = this.db.prepare(`INSERT INTO schoology_sections(user_id,section_id,course_title,section_title) VALUES(?,?,?,?)
-        ON CONFLICT(user_id,section_id) DO UPDATE SET course_title=excluded.course_title,section_title=excluded.section_title`);
-      for (const section of unique) titles.run(userId, String(section.id), text(section.course_title).slice(0, 300), text(section.section_title).slice(0, 300));
-      this.db.prepare('UPDATE schoology_connections SET indexed_at=? WHERE user_id=?').run(this.now().toISOString(), userId);
-    }).immediate();
+    this.rememberItems(userId, items);
+    this.db.prepare('UPDATE schoology_connections SET indexed_at=? WHERE user_id=?').run(this.now().toISOString(), userId);
+  }
+
+  /** Writes a class change Quasar made, keeping an untouched API import counted as untouched (see importAssignments). */
+  private writeOwn(userId: string, entity: Entity, data: Record<string, unknown>) {
+    writeEntity(this.db, userId, { ...entity, version: entity.version + 1, data });
+    this.db.prepare('UPDATE schoology_imports SET written_version=? WHERE user_id=? AND entity_id=? AND written_version=?').run(entity.version + 1, userId, entity.id, entity.version);
   }
 
   private personalClasses(userId: string): { id: string; name: string }[] {
@@ -265,10 +313,11 @@ export class SchoologyService {
     }) };
   }
 
-  /** Imported tasks that came from Schoology and have no class yet. */
+  /** Tasks from Schoology (through the calendar feed or the API) that have no class yet. */
   private untagged(userId: string): { id: string; key: string }[] {
     const rows = this.db.prepare(`SELECT id, data FROM entities WHERE owner_id=? AND kind='task' AND deleted=0
-      AND json_extract(data,'$.imported') IS NOT NULL AND json_extract(data,'$.classId') IS NULL`).all(userId) as { id: string; data: string }[];
+      AND json_extract(data,'$.classId') IS NULL
+      AND (json_extract(data,'$.imported') IS NOT NULL OR id IN (SELECT entity_id FROM schoology_imports WHERE user_id=?))`).all(userId, userId) as { id: string; data: string }[];
     return rows.flatMap(row => {
       const key = schoologyItemKey(JSON.parse(row.data) as { notes?: string; imported?: { url?: string | null } });
       return key ? [{ id: row.id, key }] : [];
@@ -306,7 +355,7 @@ export class SchoologyService {
         const entity = readEntity(this.db, userId, task.id);
         const parsed = entity && !entity.deleted ? taskSchema.safeParse({ ...entity.data, classId }) : null;
         if (!entity || !parsed?.success || entity.data.classId) continue;
-        writeEntity(this.db, userId, { ...entity, version: entity.version + 1, data: parsed.data });
+        this.writeOwn(userId, entity, parsed.data);
         remember.run(userId, task.id, sectionId, classId);
         tagged++;
       }
@@ -341,7 +390,7 @@ export class SchoologyService {
         if (!entity || entity.deleted || entity.data.classId !== tag.class_id) { this.db.prepare('DELETE FROM schoology_task_tags WHERE user_id=? AND entity_id=?').run(userId, tag.entity_id); continue; }
         const parsed = taskSchema.safeParse({ ...entity.data, classId: next });
         if (!parsed.success) continue;
-        writeEntity(this.db, userId, { ...entity, version: entity.version + 1, data: parsed.data });
+        this.writeOwn(userId, entity, parsed.data);
         if (next) this.db.prepare('UPDATE schoology_task_tags SET class_id=? WHERE user_id=? AND entity_id=?').run(next, userId, tag.entity_id);
         else this.db.prepare('DELETE FROM schoology_task_tags WHERE user_id=? AND entity_id=?').run(userId, tag.entity_id);
       }
@@ -350,11 +399,153 @@ export class SchoologyService {
     return this.sectionClasses(userId);
   }
 
+  /**
+   * Everything Schoology keeps up to date, for the open app and the worker: reads the member's assignments (at most
+   * every SCHOOLOGY_SYNC_EVERY_MS, or a minute apart for the Refresh button), adds the ones the calendar feed doesn't
+   * bring as tasks, checks off tasks whose assignment was turned in, then puts classes on untagged imports. Returns
+   * how many tasks changed, so the caller knows to sync. Quietly does nothing outside the beta or without a connection.
+   */
+  async sync(userId: string, raw: z.input<typeof schoologySyncSchema> = {}): Promise<{ changed: number }> {
+    const { force } = schoologySyncSchema.parse(raw);
+    const row = this.connection(userId);
+    if (!row || !this.config() || !this.inBeta(userId)) return { changed: 0 };
+    let changed = 0;
+    const since = row.synced_at ? this.now().getTime() - Date.parse(row.synced_at) : Infinity;
+    if ((row.import_assignments === 1 || row.auto_complete === 1) && since >= (force ? FORCED_SYNC_MS : SCHOOLOGY_SYNC_EVERY_MS)) {
+      // Claimed before reading, so two open tabs don't both read Schoology.
+      this.db.prepare('UPDATE schoology_connections SET synced_at=? WHERE user_id=?').run(this.now().toISOString(), userId);
+      const token = this.token(userId, row);
+      const fetched: Fetched[] = [];
+      const { grades, sections } = await this.gradesAndSections(userId, row, token);
+      const graded = new Set<string>();
+      for (const section of (grades as { section?: { period?: { assignment?: { assignment_id?: unknown; grade?: unknown }[] }[] }[] })?.section ?? []) {
+        for (const item of (section.period ?? []).flatMap(period => period.assignment ?? [])) if (item.grade !== null && item.grade !== undefined && item.grade !== '') graded.add(String(item.assignment_id));
+      }
+      for (const sectionId of this.rememberSections(userId, sections)) {
+        for (const assignment of await this.pages(`${API}/sections/${sectionId}/assignments?limit=200`, 'assignment', token)) {
+          if (/^\d{1,20}$/.test(String(assignment.id))) fetched.push({ sectionId, assignment });
+        }
+      }
+      this.rememberItems(userId, new Map(fetched.map(entry => [`assignment:${entry.assignment.id}`, entry.sectionId])));
+      if (row.import_assignments === 1) changed += this.importAssignments(userId, fetched, graded);
+      if (row.auto_complete === 1) changed += await this.checkTurnIns(userId, row.schoology_uid, fetched, token);
+    }
+    changed += (await this.tagClasses(userId)).tagged;
+    return { changed };
+  }
+
+  /**
+   * Adds assignments as tasks (entity `sgy_<assignment id>`) unless the calendar feed already brought them, matched by
+   * the assignment link or by title and due date. Later reads update a field only while it still holds what Schoology
+   * last said, so the member's edits stay. A task the member deleted isn't brought back, and an untouched one is
+   * removed if the feed brings the same assignment later. Past-due assignments that already have a grade are skipped.
+   */
+  private importAssignments(userId: string, fetched: Fetched[], graded: ReadonlySet<string>): number {
+    const today = this.now().toISOString().slice(0, 10);
+    return this.db.transaction(() => {
+      const fed = this.db.prepare(`SELECT data FROM entities WHERE owner_id=? AND kind='task' AND deleted=0 AND json_extract(data,'$.imported') IS NOT NULL`).all(userId) as { data: string }[];
+      const fedKeys = new Set<string>(), fedMatches = new Set<string>();
+      for (const { data } of fed) {
+        const task = JSON.parse(data) as { title?: string; dueDate?: string | null; notes?: string; imported?: { url?: string | null } };
+        const key = schoologyItemKey(task);
+        if (key) fedKeys.add(key);
+        if (typeof task.title === 'string') fedMatches.add(assignmentMatchKey(task.title, task.dueDate ?? null));
+      }
+      const fromFeed = (id: string, fields: AssignmentFields) => fedKeys.has(`assignment:${id}`) || fedMatches.has(assignmentMatchKey(fields.title, fields.dueDate));
+      const importRow = this.db.prepare('SELECT entity_id, source, written_version FROM schoology_imports WHERE user_id=? AND assignment_id=?');
+      const saveRow = this.db.prepare(`INSERT INTO schoology_imports(user_id,assignment_id,entity_id,section_id,source,written_version) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(user_id,assignment_id) DO UPDATE SET section_id=excluded.section_id,source=excluded.source,written_version=excluded.written_version`);
+      let changed = 0;
+      for (const { sectionId, assignment } of fetched) {
+        const id = String(assignment.id);
+        const fields = assignmentTask(assignment, today);
+        if (!fields) continue;
+        const existing = importRow.get(userId, id) as { entity_id: string; source: string; written_version: number } | undefined;
+        if (!existing) {
+          // Already past due and graded means it's done: not a task to add.
+          if (fromFeed(id, fields) || (graded.has(id) && fields.dueDate !== null && fields.dueDate < today) || readEntity(this.db, userId, `sgy_${id}`)) continue;
+          const data = taskSchema.parse({ ...fields, classId: null, completed: false });
+          writeEntity(this.db, userId, { id: `sgy_${id}`, kind: 'task', version: 1, data, deleted: false });
+          saveRow.run(userId, id, `sgy_${id}`, sectionId, JSON.stringify(fields), 1);
+          changed++;
+          continue;
+        }
+        const entity = readEntity(this.db, userId, existing.entity_id);
+        const untouched = entity?.version === existing.written_version;
+        let written = existing.written_version;
+        if (entity && !entity.deleted && untouched && fromFeed(id, fields)) {
+          written = entity.version + 1;
+          writeEntity(this.db, userId, { ...entity, version: written, deleted: true, data: {} });
+          changed++;
+        } else if (entity && !entity.deleted) {
+          const before = JSON.parse(existing.source) as Partial<AssignmentFields>;
+          const data: Record<string, unknown> = { ...entity.data };
+          for (const field of TASK_FIELDS) if (entity.data[field] === before[field] && fields[field] !== before[field]) data[field] = fields[field];
+          const parsed = TASK_FIELDS.some(field => data[field] !== entity.data[field]) ? taskSchema.safeParse(data) : null;
+          if (parsed?.success) {
+            writeEntity(this.db, userId, { ...entity, version: entity.version + 1, data: parsed.data });
+            if (untouched) written = entity.version + 1;
+            changed++;
+          }
+        }
+        saveRow.run(userId, id, existing.entity_id, sectionId, JSON.stringify(fields), written);
+      }
+      return changed;
+    }).immediate();
+  }
+
+  /**
+   * Checks off open tasks whose assignment was turned in on Schoology (a non-draft dropbox revision). Each assignment
+   * is acted on once: a task the member reopens stays open. Checks at most SUBMISSION_CHECKS dropboxes, soonest due
+   * first, among tasks due from SCHOOLOGY_IMPORT_PAST_DAYS ago to SUBMISSION_AHEAD_DAYS ahead or with no due date.
+   */
+  private async checkTurnIns(userId: string, uid: string, fetched: Fetched[], token: Token): Promise<number> {
+    const today = this.now().toISOString().slice(0, 10);
+    const from = dayOffset(today, -SCHOOLOGY_IMPORT_PAST_DAYS), to = dayOffset(today, SUBMISSION_AHEAD_DAYS);
+    const byId = new Map(fetched.map(entry => [String(entry.assignment.id), entry]));
+    const open = this.db.prepare(`SELECT id, data FROM entities WHERE owner_id=? AND kind='task' AND deleted=0 AND json_extract(data,'$.completed') = 0`).all(userId) as { id: string; data: string }[];
+    const handled = this.db.prepare("SELECT submitted FROM schoology_items WHERE user_id=? AND item_key=?");
+    const tasksFor = new Map<string, string[]>();
+    for (const row of open) {
+      const task = JSON.parse(row.data) as { dueDate?: string | null; notes?: string; imported?: { url?: string | null } };
+      const key = schoologyItemKey(task);
+      if (!key?.startsWith('assignment:')) continue;
+      const entry = byId.get(key.slice('assignment:'.length));
+      if (!entry || String(entry.assignment.allow_dropbox) !== '1' || !/^\d{1,20}$/.test(String(entry.assignment.grade_item_id ?? ''))) continue;
+      if (task.dueDate && (task.dueDate < from || task.dueDate > to)) continue;
+      if ((handled.get(userId, key) as { submitted: number } | undefined)?.submitted === 1) continue;
+      tasksFor.set(key, [...(tasksFor.get(key) ?? []), row.id]);
+    }
+    const due = (key: string) => String(byId.get(key.slice('assignment:'.length))!.assignment.due || '9999');
+    const keys = [...tasksFor.keys()].sort((a, b) => due(a).localeCompare(due(b))).slice(0, SUBMISSION_CHECKS);
+    let changed = 0;
+    for (const key of keys) {
+      const { sectionId, assignment } = byId.get(key.slice('assignment:'.length))!;
+      const response = await this.call(`${API}/sections/${sectionId}/submissions/${assignment.grade_item_id}/${uid}`, token).catch(() => null);
+      if (!response?.ok || !turnedIn(await response.json().catch(() => null))) continue;
+      changed += this.db.transaction(() => {
+        this.db.prepare(`INSERT INTO schoology_items(user_id,item_key,section_id,submitted) VALUES(?,?,?,1)
+          ON CONFLICT(user_id,item_key) DO UPDATE SET submitted=1`).run(userId, key, sectionId);
+        let done = 0;
+        for (const id of tasksFor.get(key)!) {
+          const entity = readEntity(this.db, userId, id);
+          if (!entity || entity.deleted || entity.data.completed === true) continue;
+          const parsed = taskSchema.safeParse(stampCompletion({ ...entity.data, completed: true }, entity.data, this.now()));
+          if (!parsed.success) continue;
+          writeEntity(this.db, userId, { ...entity, version: entity.version + 1, data: parsed.data });
+          done++;
+        }
+        return done;
+      }).immediate();
+    }
+    return changed;
+  }
+
   /** The worker's pass over every connected member (each one quietly skipped outside the beta). */
   async tagAll(): Promise<{ failed: number }> {
     let failed = 0;
     for (const { user_id: userId } of this.db.prepare('SELECT user_id FROM schoology_connections').all() as { user_id: string }[]) {
-      try { await this.tagClasses(userId); } catch { failed++; }
+      try { await this.sync(userId); } catch { failed++; }
     }
     return { failed };
   }
@@ -363,8 +554,8 @@ export class SchoologyService {
     this.service.user(userId);
     this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
     this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
-    // The assignment index goes too; section choices and task tags stay so reconnecting keeps them.
-    this.db.prepare('DELETE FROM schoology_items WHERE user_id=?').run(userId);
+    // Section choices, the assignment index, imports and turn-ins seen all stay, so reconnecting doesn't duplicate tasks
+    // or check off again ones the member reopened.
     this.service.audit(userId, 'schoology.disconnect', null, {});
     return this.status(userId);
   }

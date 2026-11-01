@@ -77,7 +77,7 @@ Students can add classes from photos of a printed or on-screen timetable (Classe
 
 ## Schoology grades (beta)
 
-Members in the `schoology-grades` beta get **Connect Schoology** in Classes. It sends them to Schoology to approve Quasar (three-legged OAuth 1.0a), then shows each class's current grade, read live from Schoology's API and never stored. Only the member's access token is kept, encrypted with `NEXTAUTH_SECRET` (migration 29). Set `SCHOOLOGY_CONSUMER_KEY` and `SCHOOLOGY_CONSUMER_SECRET` to an API key from `https://<school>.schoology.com/api`; without them the button says it isn't set up. Connections show up in the audit log as `schoology.connect`.
+Members in the `schoology-grades` beta get **Connect Schoology** in Classes. It sends them to Schoology to approve Quasar (three-legged OAuth 1.0a), then shows each class's current grade, read live from Schoology's API and never stored. Only the member's access token is kept, encrypted with `NEXTAUTH_SECRET` (migration 29). Set `SCHOOLOGY_CONSUMER_KEY` and `SCHOOLOGY_CONSUMER_SECRET` to an API key from `https://<school>.schoology.com/api`; without them the button says it isn't set up. Connections show up in the audit log as `schoology.connect`. Connected members' imported Schoology tasks also get their class from the section each assignment is in, and two switches in the panel (both on by default) add assignments straight from the API that the calendar feed doesn't bring (due from two weeks ago on, or undated and changed in that time; past-due graded ones are skipped) and check off a task once its dropbox has a non-draft turn-in. Quasar reads Schoology at most every 15 minutes per member, from the open app (`schoology.sync`) and the worker.
 
 ## School schedule following
 

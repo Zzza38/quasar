@@ -256,3 +256,99 @@ describe('class tags for imported Schoology tasks', () => {
     expect(await schoology.tagAll()).toEqual({ failed: 0 });
   });
 });
+
+describe('assignments straight from Schoology', () => {
+  const bio = '11111111-1111-4111-8111-111111111111';
+  const assignment = (id: number, title: string, due: string, extra: Record<string, unknown> = {}) =>
+    ({ id, title, due, description: '', web_url: `https://fa.schoology.com/assignment/${id}`, published: '1', allow_dropbox: '1', grade_item_id: 7000 + id, last_updated: String(Date.parse('2026-10-28T12:00:00Z') / 1000), ...extra });
+  let biologyAssignments: Record<string, unknown>[] = [];
+  const routes = {
+    'users/4242/grades': () => json({ section: [{ section_id: '11', final_grade: [], period: [{ assignment: [{ assignment_id: 604, grade: 9 }] }] }] }),
+    'users/4242/sections': () => json({ section: [{ id: '11', course_title: 'Biology', section_title: '' }] }),
+    'sections/11/assignments': () => json({ assignment: biologyAssignments }),
+    'sections/11/events': () => json({ event: [] }),
+    'sections/11/submissions/7605/4242': () => json({ revision: [{ draft: 0 }] }),
+    'sections/11/submissions/7601/4242': () => json({ revision: [{ draft: 1 }] }),
+  };
+  const feedTask = (title: string, url: string, dueDate = '2026-11-02') => ({ title, dueDate, dueTime: null, classId: null, notes: '', completed: false,
+    imported: { subscriptionId: 'feed', uid: `${title}@schoology.com`, recurrenceId: null, startDate: dueDate, startTime: null, endDate: null, endTime: null, timeZone: 'America/New_York', allDay: true, sourceRemoved: false, sourceUpdatedAt: '2026-10-30T12:00:00.000Z', url } });
+
+  async function setup() {
+    biologyAssignments = [
+      assignment(601, 'Lab report', '2026-10-31 23:59:00'),
+      assignment(602, 'Reading log', ''),
+      assignment(607, 'September undated', '', { last_updated: String(Date.parse('2026-09-20T12:00:00Z') / 1000) }),
+      assignment(603, 'Old essay', '2026-09-01 08:00:00'),
+      assignment(604, 'Graded quiz', '2026-10-25 08:00:00'),
+      assignment(605, 'Worksheet', '2026-10-28 00:00:00'),
+      assignment(501, 'From the feed', '2026-11-02 08:00:00'),
+      assignment(606, 'quiz ', '2026-11-02 08:00:00'),
+    ];
+    const now = { at: new Date('2026-10-30T12:00:00Z') };
+    const fetcher = schoologyServer(routes);
+    const { db, student, schoology } = fixture({ fetcher, now: () => now.at });
+    writeEntity(db, student, { id: 'personal', kind: 'personal', version: 1, data: { ...emptyPersonalSchedule(), classes: [{ id: bio, name: 'Biology' }] }, deleted: false });
+    writeEntity(db, student, { id: 'feed501', kind: 'task', version: 1, data: feedTask('Anything', 'https://fa.schoology.com/assignment/501'), deleted: false });
+    writeEntity(db, student, { id: 'feedQuiz', kind: 'task', version: 1, data: feedTask('Quiz', 'https://fa.schoology.com/event/77'), deleted: false });
+    await schoology.start(student);
+    await schoology.finish(student, { oauthToken: 'req-token' });
+    fetcher.mockClear();
+    return { db, student, schoology, fetcher, now };
+  }
+  const task = (db: Db, student: string, id: string) => readEntity(db, student, id);
+
+  it('adds assignments the feed lacks, with their class, and checks off ones turned in', async () => {
+    const { db, student, schoology } = await setup();
+    const { changed } = await schoology.sync(student);
+    expect(changed).toBeGreaterThan(0);
+    expect(task(db, student, 'sgy_601')!.data).toMatchObject({ title: 'Lab report', dueDate: '2026-10-31', dueTime: '23:59', classId: bio, completed: false });
+    expect(task(db, student, 'sgy_602')!.data).toMatchObject({ title: 'Reading log', dueDate: null, classId: bio });
+    expect(task(db, student, 'sgy_605')!.data).toMatchObject({ completed: true, dueTime: null });
+    expect(typeof task(db, student, 'sgy_605')!.data.completedAt).toBe('string');
+    // Too old, past due and graded, already in the feed by link or by title and date, and undated but stale.
+    for (const id of ['sgy_603', 'sgy_604', 'sgy_501', 'sgy_606', 'sgy_607']) expect(task(db, student, id)).toBeNull();
+    // The feed's own copy gets the class too, and stays open: its dropbox answered 404.
+    expect(task(db, student, 'feed501')!.data).toMatchObject({ classId: bio, completed: false });
+  });
+
+  it('reads Schoology at most every 15 minutes, or a minute apart when asked', async () => {
+    const { student, schoology, fetcher, now } = await setup();
+    await schoology.sync(student);
+    const calls = fetcher.mock.calls.length;
+    await schoology.sync(student);
+    await schoology.sync(student, { force: true });
+    expect(fetcher.mock.calls.length).toBe(calls);
+    now.at = new Date(now.at.getTime() + 61_000);
+    await schoology.sync(student, { force: true });
+    expect(fetcher.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('keeps the student\'s edits, leaves reopened tasks open, and hands over to the feed', async () => {
+    const { db, student, schoology, now } = await setup();
+    await schoology.sync(student);
+    const lab = task(db, student, 'sgy_601')!;
+    writeEntity(db, student, { ...lab, version: lab.version + 1, data: { ...lab.data, title: 'Bio lab (mine)' } });
+    const sheet = task(db, student, 'sgy_605')!;
+    writeEntity(db, student, { ...sheet, version: sheet.version + 1, data: { ...sheet.data, completed: false } });
+    biologyAssignments = biologyAssignments.map(entry => entry.id === 601 ? { ...entry, title: 'Lab report v2', due: '2026-11-01 23:59:00' } : entry);
+    // The calendar feed now brings assignment 602 itself.
+    writeEntity(db, student, { id: 'feed602', kind: 'task', version: 1, data: feedTask('Reading log', 'https://fa.schoology.com/assignment/602'), deleted: false });
+    now.at = new Date(now.at.getTime() + 16 * 60_000);
+    await schoology.sync(student);
+    expect(task(db, student, 'sgy_601')!.data).toMatchObject({ title: 'Bio lab (mine)', dueDate: '2026-11-01' });
+    expect(task(db, student, 'sgy_605')!.data.completed).toBe(false);
+    expect(task(db, student, 'sgy_602')!.deleted).toBe(true);
+    // Deleted stays deleted.
+    now.at = new Date(now.at.getTime() + 16 * 60_000);
+    await schoology.sync(student);
+    expect(task(db, student, 'sgy_602')!.deleted).toBe(true);
+  });
+
+  it('does neither with both switches off', async () => {
+    const { db, student, schoology } = await setup();
+    expect(schoology.setSettings(student, { importAssignments: false, autoComplete: false }).connected).toMatchObject({ importAssignments: false, autoComplete: false });
+    await schoology.sync(student);
+    expect(task(db, student, 'sgy_601')).toBeNull();
+    expect(task(db, student, 'feed501')!.data.completed).toBe(false);
+  });
+});

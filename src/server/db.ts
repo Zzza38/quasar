@@ -718,9 +718,24 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
   `);
-  if (!(db.pragma('table_info(schoology_connections)') as { name: string }[]).some(column => column.name === 'indexed_at')) {
-    db.exec('ALTER TABLE schoology_connections ADD COLUMN indexed_at TEXT');
-  }
+  // Assignments imported straight from Schoology (SchoologyService.sync): the task each became, the fields last read
+  // from Schoology (so a member's own edits are kept), and the version Quasar last wrote (so an untouched copy can go
+  // when the calendar feed brings the same assignment). schoology_items.submitted: a turn-in was seen and acted on.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_imports (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, assignment_id TEXT NOT NULL, entity_id TEXT NOT NULL,
+      section_id TEXT NOT NULL, source TEXT NOT NULL, written_version INTEGER NOT NULL,
+      PRIMARY KEY(user_id, assignment_id)
+    );
+  `);
+  const addColumn = (table: string, column: string, type: string) => {
+    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(entry => entry.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  addColumn('schoology_connections', 'indexed_at', 'TEXT');
+  addColumn('schoology_connections', 'synced_at', 'TEXT');
+  addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_items', 'submitted', 'INTEGER NOT NULL DEFAULT 0');
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

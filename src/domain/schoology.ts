@@ -42,3 +42,47 @@ export function matchSectionClass(section: { courseTitle: string; sectionTitle: 
   }
   return null;
 }
+
+/** Assignments due further back than this aren't imported: they're old news, not things to do. */
+export const SCHOOLOGY_IMPORT_PAST_DAYS = 14;
+const IMPORT_FUTURE_DAYS = 365;
+
+export type SchoologyAssignment = { id?: unknown; title?: unknown; description?: unknown; due?: unknown; web_url?: unknown; published?: unknown; last_updated?: unknown };
+export type AssignmentFields = { title: string; dueDate: string | null; dueTime: string | null; notes: string };
+
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The task a Schoology assignment becomes, or null when it isn't one to import: unpublished, due before
+ * SCHOOLOGY_IMPORT_PAST_DAYS ago or over a year out, or with no due date and no change in that long (`last_updated`,
+ * Unix seconds). Classes keep weeks-old undated assignments around; those are rarely still to do. `due` is "YYYY-MM-DD HH:MM:SS" in the member's Schoology time
+ * zone, or empty. The notes end with the same " - Link: …" line Schoology's calendar feed writes, so schoologyItemKey
+ * reads either kind of import.
+ */
+export function assignmentTask(assignment: SchoologyAssignment, today: string): AssignmentFields | null {
+  const id = String(assignment.id ?? '');
+  if (!/^\d{1,20}$/.test(id) || String(assignment.published ?? '1') !== '1') return null;
+  const due = typeof assignment.due === 'string' ? /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?/.exec(assignment.due) : null;
+  const dueDate = due ? due[1] : null;
+  if (dueDate && (dueDate < addDays(today, -SCHOOLOGY_IMPORT_PAST_DAYS) || dueDate > addDays(today, IMPORT_FUTURE_DAYS))) return null;
+  if (!dueDate) {
+    const updated = Number(assignment.last_updated);
+    if (!Number.isFinite(updated) || updated <= 0 || new Date(updated * 1000).toISOString().slice(0, 10) < addDays(today, -SCHOOLOGY_IMPORT_PAST_DAYS)) return null;
+  }
+  const dueTime = dueDate && due?.[2] && due[2] !== '00:00' ? due[2] : null;
+  const title = (typeof assignment.title === 'string' ? assignment.title : '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Untitled assignment';
+  const description = (typeof assignment.description === 'string' ? assignment.description : '')
+    .replace(/<br\s*\/?>|<\/p>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
+  const web = typeof assignment.web_url === 'string' && ITEM_LINK.test(assignment.web_url) && /^https?:\/\//.test(assignment.web_url) ? assignment.web_url : `https://app.schoology.com/assignment/${id}`;
+  return { title, dueDate, dueTime, notes: `${description ? `${description}\n` : ''} - Link: ${web}` };
+}
+
+/** True when a dropbox's revisions include a turned-in one (Schoology keeps drafts as revisions too). */
+export function turnedIn(submissions: unknown): boolean {
+  const revisions = (submissions as { revision?: { draft?: unknown }[] } | null)?.revision ?? [];
+  return revisions.some(revision => String(revision.draft ?? '0') !== '1');
+}
+
+/** Title and due date as a duplicate check between a feed import and an API import of the same assignment. */
+export const assignmentMatchKey = (title: string, dueDate: string | null) => `${title.replace(/\s+/g, ' ').trim().toLowerCase()}\0${dueDate ?? ''}`;

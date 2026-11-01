@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchSectionClass, schoologyItemKey } from './schoology';
+import { assignmentTask, matchSectionClass, schoologyItemKey, turnedIn } from './schoology';
 
 const classes = [
   { id: 'english', name: 'Foundations in Literature: Inquiry and Analysis' },
@@ -36,5 +36,37 @@ describe('matchSectionClass', () => {
     expect(matchSectionClass({ courseTitle: 'Chemistry', sectionTitle: 'Chemistry A' }, classes)).toBeNull();
     expect(matchSectionClass({ courseTitle: 'Free Period', sectionTitle: '' }, classes)).toBeNull();
     expect(matchSectionClass({ courseTitle: '', sectionTitle: '' }, classes)).toBeNull();
+  });
+});
+
+describe('assignmentTask', () => {
+  const recent = String(Date.parse('2026-10-29T12:00:00Z') / 1000);
+  const base = { id: 601, title: '  Lab   report ', description: '<p>Bring goggles&nbsp;&amp; gloves</p>', web_url: 'https://fa.schoology.com/assignment/601', published: '1', last_updated: recent };
+  it('turns an assignment into task fields with the feed-style link', () => {
+    expect(assignmentTask({ ...base, due: '2026-10-31 23:59:00' }, '2026-10-30')).toEqual({
+      title: 'Lab report', dueDate: '2026-10-31', dueTime: '23:59', notes: 'Bring goggles & gloves\n - Link: https://fa.schoology.com/assignment/601' });
+    expect(schoologyItemKey({ notes: assignmentTask({ ...base, due: '' }, '2026-10-30')!.notes })).toBe('assignment:601');
+    expect(assignmentTask({ ...base, due: '2026-11-03 00:00:00' }, '2026-10-30')).toMatchObject({ dueDate: '2026-11-03', dueTime: null });
+    expect(assignmentTask({ ...base, due: '', title: '', description: '', web_url: 'javascript:alert(1)' }, '2026-10-30'))
+      .toEqual({ title: 'Untitled assignment', dueDate: null, dueTime: null, notes: ' - Link: https://app.schoology.com/assignment/601' });
+  });
+  it('leaves out old, far-off and unpublished assignments', () => {
+    expect(assignmentTask({ ...base, due: '2026-10-16 08:00:00' }, '2026-10-30')).not.toBeNull();
+    expect(assignmentTask({ ...base, due: '2026-10-15 08:00:00' }, '2026-10-30')).toBeNull();
+    expect(assignmentTask({ ...base, due: '2027-12-01 08:00:00' }, '2026-10-30')).toBeNull();
+    expect(assignmentTask({ ...base, due: '', published: 0 }, '2026-10-30')).toBeNull();
+    expect(assignmentTask({ ...base, id: 'x', due: '' }, '2026-10-30')).toBeNull();
+    // Undated: only while Schoology changed it in the last two weeks.
+    expect(assignmentTask({ ...base, due: '', last_updated: String(Date.parse('2026-09-24T12:00:00Z') / 1000) }, '2026-10-30')).toBeNull();
+    expect(assignmentTask({ ...base, due: '', last_updated: undefined }, '2026-10-30')).toBeNull();
+  });
+});
+
+describe('turnedIn', () => {
+  it('counts a non-draft revision only', () => {
+    expect(turnedIn({ revision: [{ draft: '1' }] })).toBe(false);
+    expect(turnedIn({ revision: [{ draft: 1 }, { draft: 0 }] })).toBe(true);
+    expect(turnedIn({ revision: [] })).toBe(false);
+    expect(turnedIn(null)).toBe(false);
   });
 });
