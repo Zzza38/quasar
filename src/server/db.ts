@@ -754,6 +754,19 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(31, datetime('now'));
   `);
+
+  // Migration 33: study sets (src/server/study.ts), flashcards and a practice quiz the AI made for one test or quiz
+  // task. One set per task; `data` is the cards and questions as JSON, `material` the text the student pasted (so
+  // Regenerate doesn't need it again; photos are never kept), and `progress` the cards marked "got it" and the last score.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS study_sets (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      data TEXT NOT NULL, material TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '{}', progress TEXT NOT NULL DEFAULT '{}',
+      model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(33, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

@@ -23,6 +23,8 @@ import { useBeta } from '../betas';
 import { AI_BETA } from '@/domain/ai';
 import { assessmentCandidates, keywordKind, upcomingAssessments } from '../focus-lists';
 import { DuplicatesBanner, DuplicatesSheet, type DuplicatesTab } from '../duplicates';
+import { PhotoTasksButton } from '../photo-tasks';
+import { StudySetBlock } from '../study-set';
 
 const emptyTask: Task = { title: '', dueDate: null, dueTime: null, classId: null, notes: '', completed: false };
 
@@ -92,7 +94,7 @@ export function TasksView({ state }: { state: AppState }) {
 
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-5 animate-in fade-in-0 duration-300">
     <PageHeader title="Tasks" eyebrow="To do" description={open.length === 0 ? 'Nothing open. Nice.' : `${open.length} open${overdue ? ` · ${overdue} overdue` : ''}${completed.length > 0 ? ` · ${completed.length} done` : ''}`}
-      actions={<><Button icon="layers" onClick={() => setDuplicates('find')}>Duplicates</Button><Button variant="primary" icon="plus" onClick={() => setEditing('new')}>New task</Button></>} />
+      actions={<><Button icon="layers" onClick={() => setDuplicates('find')}>Duplicates</Button><PhotoTasksButton state={state} /><Button variant="primary" icon="plus" onClick={() => setEditing('new')}>New task</Button></>} />
     <QuickAdd today={state.today} classes={state.personal.classes} onAdd={(title, extra) => state.saveTask(crypto.randomUUID(), { ...emptyTask, title, dueDate: extra.dueDate ?? null, classId: extra.classId ?? null })} />
     {undoBar}
     <AiTasksBanner state={state} items={items} />
@@ -155,7 +157,7 @@ export function TasksView({ state }: { state: AppState }) {
       </CardContent>
     </Card>}
     {duplicates && <DuplicatesSheet state={state} tab={duplicates} onClose={() => setDuplicates(null)} />}
-    <TaskSheet key={editing ?? 'closed'} open={editing !== null} onClose={() => setEditing(null)} initial={editing === 'new' ? emptyTask : current?.task ?? null} current={editing === 'new' ? undefined : current?.task ?? null} classes={state.personal.classes} today={state.today} timeZone={state.timeZone}
+    <TaskSheet key={editing ?? 'closed'} open={editing !== null} onClose={() => setEditing(null)} initial={editing === 'new' ? emptyTask : current?.task ?? null} current={editing === 'new' ? undefined : current?.task ?? null} classes={state.personal.classes} today={state.today} timeZone={state.timeZone} taskId={editing && editing !== 'new' ? editing : null}
       onSave={async (task) => { await state.saveTask(editing === 'new' || !editing ? crypto.randomUUID() : editing, task); setEditing(null); }}
       onDelete={editing && editing !== 'new' ? async () => { await state.saveTask(editing, null); setEditing(null); } : undefined} />
   </div>;
@@ -173,7 +175,7 @@ function FormGroup({ title, children }: { title: string; children: React.ReactNo
   </div>;
 }
 
-export function TaskSheet({ open, onClose, initial, current, classes, today, timeZone, onSave, onDelete }: { open: boolean; onClose: () => void; initial: Task | null; current?: Task | null; classes: Array<{ id: string; name: string; color?: string }>; today: string; timeZone: string; onSave: (task: Task) => Promise<void>; onDelete?: () => Promise<void> }) {
+export function TaskSheet({ open, onClose, initial, current, classes, today, timeZone, onSave, onDelete, taskId = null }: { open: boolean; onClose: () => void; initial: Task | null; current?: Task | null; classes: Array<{ id: string; name: string; color?: string }>; today: string; timeZone: string; onSave: (task: Task) => Promise<void>; onDelete?: () => Promise<void>; taskId?: string | null }) {
   const [original, setOriginal] = useState<Task>(initial ?? emptyTask);
   const [draft, setDraft] = useState<Task>(original);
   const [pending, setPending] = useState(false);
@@ -230,6 +232,7 @@ export function TaskSheet({ open, onClose, initial, current, classes, today, tim
           <Button size="sm" variant="ghost" icon="x" aria-label={`Remove checklist item ${index + 1}`} onClick={() => setDraft({ ...draft, subtasks: draft.subtasks!.filter(entry => entry.id !== item.id) })} />
         </div>)}
       </fieldset>
+      {current && <StudySetBlock taskId={taskId} task={current} />}
       <FormGroup title="Repeat and remind">
         {!draft.imported && <Field label="Repeat" htmlFor="task-repeat" hint={!draft.dueDate ? 'Pick a due date first' : 'Completing this task creates the next occurrence after syncing.'}><Select id="task-repeat" disabled={!draft.dueDate} value={draft.recurrence?.frequency ?? ''} onChange={(event) => setDraft({ ...draft, recurrence: event.target.value ? { frequency: event.target.value as NonNullable<Task['recurrence']>['frequency'], interval: draft.recurrence?.interval ?? 1, until: draft.recurrence?.until ?? null, anchorDate: draft.dueDate! } : null })}><option value="">Does not repeat</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></Select></Field>}
         {draft.recurrence && <div className="grid gap-3 sm:grid-cols-2"><Field label={`Every (${draft.recurrence.frequency === 'daily' ? 'days' : draft.recurrence.frequency === 'weekly' ? 'weeks' : 'months'})`} htmlFor="task-interval"><Input id="task-interval" type="number" min={1} max={365} required value={draft.recurrence.interval} onChange={(event) => setDraft({ ...draft, recurrence: { ...draft.recurrence!, interval: Number(event.target.value) } })} /></Field><Field label="Repeat until (optional)" htmlFor="task-until"><Input id="task-until" type="date" min={draft.dueDate ?? FIRST_DATE} max={LAST_DATE} value={draft.recurrence.until ?? ''} onChange={(event) => setDraft({ ...draft, recurrence: { ...draft.recurrence!, until: event.target.value || null } })} /></Field></div>}
