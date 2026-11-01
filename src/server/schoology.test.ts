@@ -77,8 +77,8 @@ describe('Connect Schoology', () => {
     expect(header(fetcher, 'oauth/access_token')).toContain(encodeURIComponent('app%26secret&req-secret'));
     expect(header(fetcher, 'users/4242/grades')).toContain('oauth_token="acc-token"');
     expect(result).toEqual({ name: 'Sam Student', classes: [
-      { title: 'Art', grade: null, graded: 0 },
-      { title: 'Biology: Section 2', grade: '93.5%', graded: 2 },
+      { sectionId: '22', title: 'Art', grade: null, graded: 0 },
+      { sectionId: '11', title: 'Biology: Section 2', grade: '93.5%', graded: 2 },
     ] });
     expect(schoology.status(student)).toMatchObject({ beta: true, available: true, connected: { name: 'Sam Student' } });
     const stored = JSON.stringify(db.prepare('SELECT * FROM schoology_connections').all());
@@ -146,7 +146,7 @@ describe('Connect Schoology', () => {
   });
 
   it('summarizes letter grades and odd responses without crashing', () => {
-    expect(summarizeGrades({ section: [{ section_id: 1, final_grade: [{ grade: 'B+' }] }] }, {})).toEqual([{ title: 'Untitled class', grade: 'B+', graded: 0 }]);
+    expect(summarizeGrades({ section: [{ section_id: 1, final_grade: [{ grade: 'B+' }] }] }, {})).toEqual([{ sectionId: '1', title: 'Untitled class', grade: 'B+', graded: 0 }]);
     expect(summarizeGrades(null, null)).toEqual([]);
   });
 });
@@ -350,5 +350,46 @@ describe('assignments straight from Schoology', () => {
     await schoology.sync(student);
     expect(task(db, student, 'sgy_601')).toBeNull();
     expect(task(db, student, 'feed501')!.data.completed).toBe(false);
+  });
+});
+
+describe('grade what-ifs', () => {
+  it('reads one class with titles from Schoology, or from imported tasks when Schoology won\'t list them', async () => {
+    const filters: (string | null)[] = [];
+    const fetcher = schoologyServer({
+      'users/4242/grades': (url) => {
+        filters.push(new URL(url).searchParams.get('section_id'));
+        return json({ section: [{ section_id: 11, period: [{ period_id: 'p1', assignment: [
+          { assignment_id: 1, grade: 8, max_points: 10, exception: 0, category_id: 5 },
+          { assignment_id: 2, grade: null, max_points: 10, exception: 0, category_id: 5 },
+        ] }], final_grade: [{ period_id: 'p1', grade: 80, weight: 100, grading_category: [{ category_id: 5, grade: 80 }] }, { period_id: 'final', grade: 80 }],
+        grading_category: [{ id: 5, title: 'Labs', weight: 100 }] }] });
+      },
+      'sections/11/assignments': () => json({ assignment: [{ id: 1, title: 'Lab 1', due: '2026-10-20 23:59:00' }] }),
+      'sections/11': () => json({ id: 11, course_title: 'Biology', section_title: 'Section 2' }),
+    });
+    const { db, student, schoology } = fixture({ fetcher });
+    await schoology.start(student);
+    await schoology.finish(student, { oauthToken: 'req-token' });
+    writeEntity(db, student, { id: 't2', kind: 'task', version: 1, deleted: false,
+      data: { title: 'Lab 2', dueDate: '2026-11-03', dueTime: null, classId: null, notes: ' - Link: https://fa.schoology.com/assignment/2', completed: false } });
+    const detail = await schoology.gradeDetail(student, { sectionId: '11' });
+    expect(detail).toMatchObject({ sectionId: '11', title: 'Biology: Section 2', reported: 80, categories: [{ title: 'Labs', weight: 100, reported: 80 }] });
+    expect(detail.items.map(item => [item.title, item.due])).toEqual([['Lab 1', '2026-10-20'], ['Lab 2', '2026-11-03']]);
+    // Unfiltered: Schoology leaves ungraded work out of ?section_id= answers.
+    expect(filters.at(-1)).toBeNull();
+    await expect(schoology.gradeDetail(student, { sectionId: 'x' })).rejects.toThrow();
+  });
+
+  it('flags Plus only while billing is on and the member isn\'t Plus', () => {
+    const db = openDatabase(':memory:'); databases.push(db);
+    const service = new Service(db, 'owner@example.com');
+    const id = randomUUID();
+    db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'S', 'S', new Date().toISOString());
+    const status = (plus?: { billing: boolean; member: boolean }) => new SchoologyService(service, { config, secret: SECRET, inBeta: () => true, plus: plus && (() => plus) }).status(id);
+    expect(status()).toMatchObject({ plusLocked: false });
+    expect(status({ billing: true, member: false })).toMatchObject({ plusLocked: true });
+    expect(status({ billing: true, member: true })).toMatchObject({ plusLocked: false });
+    expect(status({ billing: false, member: false })).toMatchObject({ plusLocked: false });
   });
 });

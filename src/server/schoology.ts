@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { personalScheduleSchema } from '@/domain/schedule';
 import { SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
 import { stampCompletion, taskSchema } from '@/domain/task';
+import { classGradesFromSchoology, type ClassGrades } from '@/domain/grade-math';
 import { BetaService } from './betas';
 import { decrypt, encrypt } from './calendar';
 import { readEntity, writeEntity } from './entities';
@@ -40,6 +41,9 @@ const TASK_FIELDS = ['title', 'dueDate', 'dueTime', 'notes'] as const;
 
 export const schoologySettingsSchema = z.object({ importAssignments: z.boolean().optional(), autoComplete: z.boolean().optional() });
 export const schoologySyncSchema = z.object({ force: z.boolean().optional() });
+export const gradeDetailSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/) });
+/** Whether Plus billing is on and the member has Plus. Wired to BillingService where it exists (ai-tasks branch). */
+export type PlusCheck = (userId: string) => { billing: boolean; member: boolean };
 type Assignment = SchoologyAssignment & { allow_dropbox?: unknown; grade_item_id?: unknown };
 type Fetched = { sectionId: string; assignment: Assignment };
 const dayOffset = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -75,7 +79,7 @@ export function schoologyAuthorization(config: SchoologyConfig, token: Token | n
   return `OAuth realm="Schoology API", ${Object.entries(fields).map(([name, value]) => `${name}="${enc(value)}"`).join(', ')}, oauth_signature="${enc(signature)}"`;
 }
 
-export type SchoologyClass = { title: string; grade: string | null; graded: number };
+export type SchoologyClass = { sectionId: string; title: string; grade: string | null; graded: number };
 
 /** One class's grade from users/{uid}/grades: the latest grading period's final grade, and how many assignments have a score. */
 export function summarizeGrades(grades: unknown, sections: unknown): SchoologyClass[] {
@@ -90,14 +94,14 @@ export function summarizeGrades(grades: unknown, sections: unknown): SchoologyCl
     const last = finals.at(-1);
     const graded = (section.period ?? []).flatMap(period => period.assignment ?? []).filter(item => item.grade !== null && item.grade !== undefined && item.grade !== '').length;
     const numeric = typeof last === 'number' || (typeof last === 'string' && /^\d+(\.\d+)?$/.test(last));
-    return { title: titles.get(String(section.section_id)) ?? 'Untitled class', grade: last === undefined ? null : numeric ? `${Math.round(Number(last) * 10) / 10}%` : String(last), graded };
+    return { sectionId: String(section.section_id), title: titles.get(String(section.section_id)) ?? 'Untitled class', grade: last === undefined ? null : numeric ? `${Math.round(Number(last) * 10) / 10}%` : String(last), graded };
   }).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 export class SchoologyService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; now?: () => Date } = {},
+    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; now?: () => Date; plus?: PlusCheck } = {},
   ) {}
   private now(): Date { return this.options.now ? this.options.now() : new Date(); }
   private get db() { return this.service.db; }
@@ -160,7 +164,9 @@ export class SchoologyService {
     this.service.user(userId);
     if (!this.inBeta(userId)) return { beta: false as const };
     const row = this.connection(userId);
-    return { beta: true as const, available: this.config() !== null, connected: row ? {
+    // Grade what-ifs are a Plus feature; the tag shows only while billing is on and the member isn't Plus.
+    const plus = this.options.plus?.(userId) ?? { billing: false, member: false };
+    return { beta: true as const, available: this.config() !== null, plusLocked: plus.billing && !plus.member, connected: row ? {
       name: row.name, connectedAt: row.connected_at, syncedAt: row.synced_at, importAssignments: row.import_assignments === 1, autoComplete: row.auto_complete === 1,
     } : null };
   }
@@ -266,6 +272,38 @@ export class SchoologyService {
   private rememberItems(userId: string, items: Map<string, string>) {
     const item = this.db.prepare('INSERT INTO schoology_items(user_id,item_key,section_id) VALUES(?,?,?) ON CONFLICT(user_id,item_key) DO UPDATE SET section_id=excluded.section_id');
     this.db.transaction(() => { for (const [key, sectionId] of items) item.run(userId, key, sectionId); }).immediate();
+  }
+
+  /**
+   * One class's gradebook for the what-if tools: its grades (ungraded work included), categories and exams, with
+   * titles and due dates from the section's assignment list, or from the member's own imported tasks when Schoology won't list them (a linked
+   * section can refuse). Read live; nothing is stored.
+   */
+  async gradeDetail(userId: string, raw: z.input<typeof gradeDetailSchema>): Promise<ClassGrades> {
+    this.requireBeta(userId);
+    const { sectionId } = gradeDetailSchema.parse(raw);
+    const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
+    const token = this.token(userId, row);
+    // Not ?section_id=: filtered, Schoology leaves out every ungraded assignment, which is what the what-ifs are about.
+    const [grades, assignments] = await Promise.all([
+      this.json(userId, `users/${row.schoology_uid}/grades`, token),
+      this.pages(`${API}/sections/${sectionId}/assignments?limit=200`, 'assignment', token),
+    ]);
+    const section = ((grades as { section?: { section_id?: unknown }[] })?.section ?? []).find(entry => String(entry.section_id) === sectionId)
+      ?? fail('BAD_REQUEST', 'Schoology has no grades for that class. Refresh and try again.');
+    const known = new Set(assignments.map(entry => String(entry.id)));
+    const fromTasks = (this.db.prepare(`SELECT data FROM entities WHERE owner_id=? AND kind='task' AND deleted=0`).all(userId) as { data: string }[]).flatMap(({ data }) => {
+      const task = JSON.parse(data) as { title?: string; dueDate?: string | null; notes?: string; imported?: { url?: string | null } };
+      const key = schoologyItemKey(task);
+      return key?.startsWith('assignment:') && !known.has(key.slice(11)) && typeof task.title === 'string' ? [{ id: key.slice(11), title: task.title, due: task.dueDate ?? '' }] : [];
+    });
+    let titles = this.db.prepare('SELECT course_title, section_title FROM schoology_sections WHERE user_id=? AND section_id=?').get(userId, sectionId) as { course_title: string; section_title: string } | undefined;
+    if (!titles) {
+      const found = await this.call(`${API}/sections/${sectionId}`, token).then(response => response.ok ? response.json() as Promise<RawSection> : null).catch(() => null);
+      if (found) titles = { course_title: text(found.course_title), section_title: text(found.section_title) };
+    }
+    const title = titles ? [titles.course_title, titles.section_title].filter(Boolean).filter((part, index, all) => index === 0 || !all[0].includes(part)).join(': ') : '';
+    return classGradesFromSchoology(section, [...assignments, ...fromTasks], title || 'Class');
   }
 
   /**

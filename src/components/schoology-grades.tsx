@@ -6,7 +6,8 @@ import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
 import type { AppState } from './app-state';
 import { useBeta } from './betas';
 import { Icon } from './icon';
-import { Button, Callout, Hint, Panel, Select, Toggle } from './primitives';
+import { Button, Callout, Chip, Hint, Panel, Select, Toggle } from './primitives';
+import { GradeWhatIf } from './grade-what-if';
 
 /**
  * "Connect Schoology" in Classes, behind the `schoology-grades` beta (src/server/schoology.ts). The button sends the
@@ -48,6 +49,7 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [grades, setGrades] = useState<Grades | null>(null);
   const [sections, setSections] = useState<Sections | null>(null);
+  const [whatIf, setWhatIf] = useState<string | null>(null);
   const [pending, setPending] = useState<'connect' | 'finish' | 'grades' | 'disconnect' | 'settings' | null>(null);
   const [error, setError] = useState('');
   // Schoology may or may not add oauth_token to the return address; the server knows which handshake this account started.
@@ -141,10 +143,18 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     {grades && (grades.classes.length === 0
       ? <Hint>Schoology didn’t list any graded classes yet.</Hint>
       : <ul className="grid gap-1.5 text-sm" aria-label="Grades from Schoology">
-        {grades.classes.map((entry, index) => <li key={`${entry.title}-${index}`} className="flex items-baseline justify-between gap-3 rounded-lg bg-card px-3 py-2">
-          <span className="min-w-0 truncate">{entry.title}</span>
-          <span className="shrink-0 text-right"><strong className="tabular-nums">{entry.grade ?? 'No grade yet'}</strong>
-            <span className="ml-2 text-xs text-muted-foreground">{entry.graded} graded</span></span>
+        {grades.classes.map((entry, index) => <li key={`${entry.sectionId}-${index}`} className="grid gap-2 rounded-lg bg-card px-3 py-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span className="min-w-0 truncate">{entry.title}</span>
+            <span className="flex shrink-0 items-baseline gap-2 text-right"><strong className="tabular-nums">{entry.grade ?? 'No grade yet'}</strong>
+              <span className="text-xs text-muted-foreground">{entry.graded} graded</span>
+              {/* Grade what-ifs are Quasar AI Plus; locked only while billing is on and the member isn't Plus. */}
+              {status?.beta && status.plusLocked
+                ? <Chip tone="neutral">Plus</Chip>
+                : <Button size="sm" variant="ghost" aria-expanded={whatIf === entry.sectionId} onClick={() => setWhatIf(current => current === entry.sectionId ? null : entry.sectionId)}>What if…</Button>}
+            </span>
+          </div>
+          {whatIf === entry.sectionId && !(status?.beta && status.plusLocked) && <GradeWhatIf accountId={accountId} sectionId={entry.sectionId} online={state.online} />}
         </li>)}
       </ul>)}
     {connected && sections && sections.sections.length > 0 && <SectionClasses state={state} sections={sections} onChange={setSections} />}
