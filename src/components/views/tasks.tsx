@@ -25,6 +25,7 @@ import { assessmentCandidates, keywordKind, upcomingAssessments } from '../focus
 import { DuplicatesBanner, DuplicatesSheet, type DuplicatesTab } from '../duplicates';
 import { PhotoTasksButton } from '../photo-tasks';
 import { StudySetBlock } from '../study-set';
+import { CrunchNotice } from '../plan-week';
 
 const emptyTask: Task = { title: '', dueDate: null, dueTime: null, classId: null, notes: '', completed: false };
 
@@ -99,6 +100,7 @@ export function TasksView({ state }: { state: AppState }) {
     {undoBar}
     <AiTasksBanner state={state} items={items} />
     <DuplicatesBanner onReview={setDuplicates} />
+    <CrunchNotice state={state} />
     {(open.length > 0 || classFilter || priorityFilter) && <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2.5 max-sm:-mx-4 max-sm:-my-1 max-sm:flex-nowrap max-sm:gap-x-3 max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:[scrollbar-width:none]">
       {/* On phones the class chips and the two selects share one sideways-scrolling row, however many classes there are.
           `relative` keeps each Select's hidden native <select> inside the scroller; otherwise it widens the page on phones. */}

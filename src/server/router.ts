@@ -14,6 +14,7 @@ import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from '.
 import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
 import { PhotoTaskService, photoTasksSchema } from './photo-tasks';
 import { StudyService, studyCreateSchema, studyProgressSchema, studyTaskSchema } from './study';
+import { PlanService, planEstimateSchema, planMarkSchema } from './plan';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -212,6 +213,13 @@ export const appRouter = t.router({
     removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
     openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
     openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
+  }),
+  // Quasar AI Plus in the ai-tasks beta (src/server/plan.ts): Plan my week, its blocks, and time estimates per task.
+  plan: t.router({
+    get: authenticated.query(({ ctx }) => new PlanService(ctx.service).get(ctx.userId)),
+    make: accountScoped.mutation(({ ctx }) => new PlanService(ctx.service).make(ctx.userId)),
+    mark: accountScoped.input(planMarkSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).mark(ctx.userId, input)),
+    estimate: accountScoped.input(planEstimateSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).estimate(ctx.userId, input)),
   }),
   // Merging duplicate tasks (src/server/merges.ts), with the history Undo works from.
   merges: t.router({
