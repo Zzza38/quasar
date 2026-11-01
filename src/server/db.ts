@@ -754,6 +754,21 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(31, datetime('now'));
   `);
+
+  // Migration 34: the weekly parent summary (src/server/parent-summary.ts). One private link per student, stored as the
+  // SHA-256 of its token only, with the sections the student chose; and when the link was opened (time only), so the
+  // student sees "Last viewed". Both go when the link is turned off or replaced. 32 and 33 belong to other branches.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS parent_summary_shares (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE, sections TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS parent_summary_views (
+      user_id TEXT NOT NULL REFERENCES parent_summary_shares(user_id) ON DELETE CASCADE, viewed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS parent_summary_views_user ON parent_summary_views(user_id, viewed_at);
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(34, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

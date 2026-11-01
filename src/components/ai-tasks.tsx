@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
-import { AI_BETA, AI_CLASSIFY_MAX, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
+import { AI_BETA, AI_CLASSIFY_MAX, AI_PLUS_BREAKDOWN_DAILY_LIMIT, AI_PLUS_SORT_DAILY_LIMIT, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
 import type { Task } from '@/domain/task';
 import { browserTimeZone, classColor, formatDate, instantParts } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
 import { useBeta, useBetaAccount } from './betas';
 import { Icon } from './icon';
+import { ParentSummarySettings } from './parent-summary';
 import { Button, Callout, ColorDot, Field, Hint, Input, Modal, Select, Spacer } from './primitives';
 import { Checkbox } from './ui/checkbox';
 
@@ -315,6 +316,7 @@ export function AiSettings() {
       </div>
     </div>
     <PlusBlock online={online} accountId={account.accountId} onChanged={reload} />
+    <ParentSummarySettings online={online} accountId={account.accountId} />
     <Hint>Sorting and Break it down send task titles, notes, due dates and your class names to the AI provider. Saved keys are encrypted and never shown again.</Hint>
     {error && <Hint tone="danger" role="alert">{error}</Hint>}
     {!online && <Hint>Connect to the internet to change AI settings.</Hint>}
@@ -324,6 +326,9 @@ export function AiSettings() {
 
 const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100);
 const shortDate = (iso: string) => formatDate(instantParts(iso, browserTimeZone()).date, { year: true });
+/** What Plus adds, for the pitch in PlusBlock. */
+const PLUS_FEATURES = ['Plan my week', 'Photo to tasks', 'Study sets', 'Time estimates and crunch warnings', 'A weekly summary for a parent',
+  `More AI every day: ${AI_PLUS_SORT_DAILY_LIMIT} sorts and ${AI_PLUS_BREAKDOWN_DAILY_LIMIT} breakdowns`];
 
 /** Quasar AI Plus (src/server/billing.ts) in Account → AI: get it through Stripe Checkout, or manage it in Stripe's portal. */
 function PlusBlock({ accountId, online, onChanged }: { accountId: string; online: boolean; onChanged: () => unknown }) {
@@ -341,11 +346,13 @@ function PlusBlock({ accountId, online, onChanged }: { accountId: string; online
   return <div className="grid gap-2 rounded-2xl bg-muted/80 p-3.5 ring-1 ring-inset ring-foreground/[0.04]">
     <div className="grid gap-0.5">
       <strong className="text-sm font-bold">{plus ? 'You have Plus' : 'Quasar AI Plus'}</strong>
-      <Hint>{plus
-        ? billing.status === 'past_due' ? 'Your last payment didn’t go through. Update your card to keep Plus.'
-          : billing.renewsAt ? `${billing.cancelAtPeriodEnd ? 'Ends' : 'Renews'} ${shortDate(billing.renewsAt)}. 200 sorts and 300 breakdowns a day.` : '200 sorts and 300 breakdowns a day.'
-        : 'Ten times the free AI each day: 200 sorts and 300 breakdowns. The rest of Quasar stays free, and your own key always works.'}</Hint>
+      {plus && (billing.status === 'past_due' || billing.renewsAt) && <Hint>{billing.status === 'past_due' ? 'Your last payment didn’t go through. Update your card to keep Plus.'
+        : `${billing.cancelAtPeriodEnd ? 'Ends' : 'Renews'} ${shortDate(billing.renewsAt!)}.`}</Hint>}
     </div>
+    <ul className="grid gap-1 text-[13px]" aria-label={plus ? 'Included with Plus' : 'What Plus adds'}>
+      {PLUS_FEATURES.map((feature) => <li key={feature} className="flex items-start gap-2"><Icon name="check" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />{feature}</li>)}
+    </ul>
+    {!plus && <Hint>The rest of Quasar stays free, and your own key always works.</Hint>}
     <div className="flex flex-wrap gap-2">
       {plus || billing.hasCustomer ? <Button size="sm" icon="settings" busy={pending === 'portal'} disabled={!online || pending !== null} onClick={() => void go('portal', () => api.billing.portal.mutate({ accountId }))}>{plus ? 'Manage billing' : 'Billing history'}</Button> : null}
       {!plus && billing.prices.map((price) => <Button key={price.interval} size="sm" variant={price.interval === 'month' ? 'primary' : 'secondary'} icon="sparkle" busy={pending === price.interval} disabled={!online || pending !== null}

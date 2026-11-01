@@ -11,6 +11,7 @@ import { scanProgress, withScanProgress } from './scan-progress';
 import { BillingService, checkoutSchema } from './billing';
 import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
+import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -216,6 +217,14 @@ export const appRouter = t.router({
     merge: accountScoped.input(mergeSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).merge(ctx.userId, input)),
     undo: accountScoped.input(mergeIdSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).undo(ctx.userId, input)),
     notDuplicates: accountScoped.input(notDuplicatesSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).notDuplicates(ctx.userId, input)),
+  }),
+  // The weekly parent summary (src/server/parent-summary.ts): only the signed-in student manages their own link.
+  parentSummary: t.router({
+    status: authenticated.query(({ ctx }) => new ParentSummaryService(ctx.service).status(ctx.userId)),
+    enable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).enable(ctx.userId)),
+    regenerate: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).regenerate(ctx.userId)),
+    setSections: accountScoped.input(setSummarySectionsSchema).mutation(({ ctx, input }) => new ParentSummaryService(ctx.service).setSections(ctx.userId, input)),
+    disable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).disable(ctx.userId)),
   }),
   // Quasar AI Plus (src/server/billing.ts): Stripe Checkout and the billing portal; state arrives by webhook.
   billing: t.router({
