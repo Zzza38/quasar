@@ -15,6 +15,7 @@ import { Beta, useBeta } from '../betas';
 import { Icon } from '../icon';
 import { AI_BETA } from '@/domain/ai';
 import { PriorityLabel } from '../ai-tasks';
+import { EstimateChip, PlanToday } from '../plan-week';
 import { MemberAvatar } from '../member-avatar';
 import { LunchDay } from '../lunch-menu';
 import { DateAdjustmentSheet } from '../overrides';
@@ -97,6 +98,8 @@ export function TodayView({ state }: { state: AppState }) {
         : <StatTile icon="tasks" tone={dueToday > 0 ? 'accent' : 'success'} value={dueToday} label="due today" onClick={() => state.navigate('tasks')} />}
       <StatTile icon="clock" tone="accent" value={periodsLeft} label={periodsLeft === 1 ? 'period left' : 'periods left'} onClick={() => state.navigate('schedule')} />
     </div>
+
+    <PlanToday state={state} />
 
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <Section title={displayDate === today ? 'Today' : `Next school day · ${relativeDate(displayDate, today, { weekday: 'long' })}`} id="today-timeline" description={displayDay && !displayDay.closed ? `${displayDay.periods.length} periods · ${displayDay.periods.length ? formatRange(displayDay.periods[0].start, displayDay.periods[displayDay.periods.length - 1].end) : ''}` : undefined} action={<div className="flex flex-wrap gap-1">{displayDay && !displayDay.closed && displayDay.periods.length > 0 && <Button size="sm" variant="ghost" onClick={() => openBellTimes(state)} title={personal.customSchedule ? 'Edit my private schedule' : 'Fix the shared bell schedule'}>Wrong time?</Button>}<Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => state.navigate('schedule', displayDate === today ? undefined : { date: displayDate })}>Full schedule</Button></div>}>
@@ -534,6 +537,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
           {!showDate && task.dueTime && <span className="inline-flex items-center gap-1"><Icon name="clock" size={11} strokeWidth={2.4} />{formatTime(task.dueTime)}</span>}
           {cls && <span className="inline-flex items-center gap-1.5"><ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />{cls.name}</span>}
           {task.priority && showBars && <PriorityLabel priority={task.priority} />}
+          {showBars && <EstimateChip item={item} />}
           {task.priority && !showBars && task.priority !== 'normal' && <span className={cn('inline-flex items-center gap-1', task.priority === 'high' && 'font-bold text-destructive')}><Icon name={task.priority === 'high' ? 'arrowUp' : 'arrowDown'} size={11} strokeWidth={2.6} />{task.priority === 'high' ? 'High priority' : 'Low priority'}</span>}
           {!!task.subtasks?.length && <span className="inline-flex items-center gap-1"><Icon name="tasks" size={11} strokeWidth={2.4} />{task.subtasks.filter(entry => entry.completed).length}/{task.subtasks.length} checklist</span>}
           {task.recurrence && <span className="inline-flex items-center gap-1"><Icon name="refresh" size={11} strokeWidth={2.4} />Repeats {task.recurrence.frequency}</span>}

@@ -754,6 +754,29 @@ function migrate(db: Db): void {
     );
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(31, datetime('now'));
   `);
+
+  // Migration 32: Plan my week and time estimates (src/server/plan.ts). A member's plan is a set of study blocks, each
+  // in a free period or after school and linked to a task, which the student marks done or skips. Estimates are kept
+  // per task with a hash of the title and notes the AI saw, like ai_task_kinds, so an unchanged task isn't asked again.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_plans (
+      owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_plan_blocks (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, slot_kind TEXT NOT NULL CHECK(slot_kind IN ('free','after')), slot_label TEXT NOT NULL,
+      task_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('review','work')), minutes INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','done','skipped')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS ai_plan_blocks_owner_date ON ai_plan_blocks(owner_id, date);
+    CREATE TABLE IF NOT EXISTS ai_task_estimates (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL, minutes INTEGER NOT NULL, estimated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(32, datetime('now'));
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {
