@@ -41,6 +41,23 @@ export const AI_DEDUP_DAILY_LIMIT = 20;
 export const AI_PLUS_DEDUP_DAILY_LIMIT = 200;
 export const AI_DEDUP_MAX = 80;
 export const AI_DEDUP_RECENT_DAYS = 14;
+/**
+ * Plus features (README "Quasar AI Plus"). Free accounts get a small taste of each AI one every day, and Plus a
+ * daily allowance like the others. While billing isn't set up on the server everyone in the beta has them unlocked.
+ * - plan: Plan my week, study blocks for upcoming tests and big work placed in the student's free periods;
+ * - photo: Photo to tasks, a photo of a whiteboard, syllabus or handout turned into tasks;
+ * - study: flashcards and a practice quiz for a test, from the student's notes or a photo of the study guide;
+ * - estimate: minutes per task, for the crunch-day warnings.
+ * The parent summary link has no AI and no quota: it is simply Plus only.
+ */
+export const AI_PLAN_DAILY_LIMIT = 2;
+export const AI_PLUS_PLAN_DAILY_LIMIT = 30;
+export const AI_PHOTO_DAILY_LIMIT = 3;
+export const AI_PLUS_PHOTO_DAILY_LIMIT = 60;
+export const AI_STUDY_DAILY_LIMIT = 2;
+export const AI_PLUS_STUDY_DAILY_LIMIT = 60;
+export const AI_ESTIMATE_DAILY_LIMIT = 10;
+export const AI_PLUS_ESTIMATE_DAILY_LIMIT = 200;
 /** Requests of any kind per account per hour, own key included, so a loop in a client can't hammer a provider. */
 export const AI_HOURLY_LIMIT = 30;
 /** Checklist steps one "Break it down" adds at most. */

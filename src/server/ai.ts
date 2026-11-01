@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { AI_BETA, AI_BREAKDOWN_DAILY_LIMIT, AI_CLASSIFY_DAILY_LIMIT, AI_CLASSIFY_MAX, AI_DEDUP_DAILY_LIMIT, AI_DEDUP_MAX, AI_DEDUP_RECENT_DAYS, AI_PLUS_CLASSIFY_DAILY_LIMIT, AI_PLUS_DEDUP_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_MAX_STEPS, AI_PLUS_BREAKDOWN_DAILY_LIMIT, AI_PLUS_SORT_DAILY_LIMIT, AI_PROVIDERS, AI_SORT_DAILY_LIMIT, AI_SORT_MAX, aiProviderSchema, type AiProvider } from '@/domain/ai';
+import { AI_BETA, AI_BREAKDOWN_DAILY_LIMIT, AI_CLASSIFY_DAILY_LIMIT, AI_CLASSIFY_MAX, AI_DEDUP_DAILY_LIMIT, AI_DEDUP_MAX, AI_DEDUP_RECENT_DAYS, AI_PLUS_CLASSIFY_DAILY_LIMIT, AI_PLUS_DEDUP_DAILY_LIMIT, AI_HOURLY_LIMIT, AI_MAX_STEPS, AI_PLUS_BREAKDOWN_DAILY_LIMIT, AI_PLUS_SORT_DAILY_LIMIT, AI_PROVIDERS, AI_PLAN_DAILY_LIMIT, AI_PLUS_PLAN_DAILY_LIMIT, AI_PHOTO_DAILY_LIMIT, AI_PLUS_PHOTO_DAILY_LIMIT, AI_STUDY_DAILY_LIMIT, AI_PLUS_STUDY_DAILY_LIMIT, AI_ESTIMATE_DAILY_LIMIT, AI_PLUS_ESTIMATE_DAILY_LIMIT, AI_SORT_DAILY_LIMIT, AI_SORT_MAX, aiProviderSchema, type AiProvider } from '@/domain/ai';
 import { emptyPersonalSchedule, personalScheduleSchema, resolveDayInRange, type PersonalSchedule, type Schedule } from '@/domain/schedule';
 import { dateSchema, taskSchema, timeSchema, type Task } from '@/domain/task';
 import { MERGE_MAX } from '@/domain/task-merge';
@@ -145,7 +145,12 @@ type CredentialRow = { provider: string; model: string; key_encrypted: string; k
 type Resolved = { config: AiConfig; source: AiSource; codex?: CodexConfig };
 
 const fail = (code: TRPCError['code'], message: string): never => { throw new TRPCError({ code, message }); };
-const QUOTA = { 'ai.sort': { limit: 'sort', name: 'sorts' }, 'ai.breakdown': { limit: 'breakdown', name: 'breakdowns' }, 'ai.classify': { limit: 'classify', name: 'test checks' }, 'ai.dedup': { limit: 'dedup', name: 'duplicate checks' } } as const;
+const QUOTA = { 'ai.sort': { limit: 'sort', name: 'sorts' }, 'ai.breakdown': { limit: 'breakdown', name: 'breakdowns' }, 'ai.classify': { limit: 'classify', name: 'test checks' }, 'ai.dedup': { limit: 'dedup', name: 'duplicate checks' },
+  'ai.plan': { limit: 'plan', name: 'week plans' }, 'ai.photo': { limit: 'photo', name: 'photo imports' }, 'ai.study': { limit: 'study', name: 'study sets' }, 'ai.estimate': { limit: 'estimate', name: 'time estimates' } } as const;
+export type AiAction = keyof typeof QUOTA;
+const AI_ACTIONS = Object.keys(QUOTA) as AiAction[];
+/** What a Plus feature (src/server/plan.ts and the like) asks the model through AiService.ask. */
+export type AiAsk = { schema: object; system: string; prompt: string; deadlineMs: number; detail?: Record<string, unknown> };
 
 export class AiService {
   constructor(
@@ -159,8 +164,10 @@ export class AiService {
   /** Quasar AI Plus (src/server/billing.ts) raises the daily quota on the server's model. */
   private plus(userId: string): boolean { return this.options.plus ? this.options.plus(userId) : new BillingService(this.service).isPlus(userId); }
   private limits(userId: string) {
-    return this.plus(userId) ? { sort: AI_PLUS_SORT_DAILY_LIMIT, breakdown: AI_PLUS_BREAKDOWN_DAILY_LIMIT, classify: AI_PLUS_CLASSIFY_DAILY_LIMIT, dedup: AI_PLUS_DEDUP_DAILY_LIMIT }
-      : { sort: AI_SORT_DAILY_LIMIT, breakdown: AI_BREAKDOWN_DAILY_LIMIT, classify: AI_CLASSIFY_DAILY_LIMIT, dedup: AI_DEDUP_DAILY_LIMIT };
+    return this.plus(userId) ? { sort: AI_PLUS_SORT_DAILY_LIMIT, breakdown: AI_PLUS_BREAKDOWN_DAILY_LIMIT, classify: AI_PLUS_CLASSIFY_DAILY_LIMIT, dedup: AI_PLUS_DEDUP_DAILY_LIMIT,
+      plan: AI_PLUS_PLAN_DAILY_LIMIT, photo: AI_PLUS_PHOTO_DAILY_LIMIT, study: AI_PLUS_STUDY_DAILY_LIMIT, estimate: AI_PLUS_ESTIMATE_DAILY_LIMIT }
+      : { sort: AI_SORT_DAILY_LIMIT, breakdown: AI_BREAKDOWN_DAILY_LIMIT, classify: AI_CLASSIFY_DAILY_LIMIT, dedup: AI_DEDUP_DAILY_LIMIT,
+        plan: AI_PLAN_DAILY_LIMIT, photo: AI_PHOTO_DAILY_LIMIT, study: AI_STUDY_DAILY_LIMIT, estimate: AI_ESTIMATE_DAILY_LIMIT };
   }
   private billing(): boolean { return this.options.billing ?? stripeConfig() !== null; }
   private codexFor(userId: string): CodexConfig | null {
@@ -175,9 +182,33 @@ export class AiService {
   private inBeta(userId: string): boolean {
     return this.options.inBeta ? this.options.inBeta(userId) : new BetaService(this.service).joined(userId).some(beta => beta.key === AI_BETA);
   }
-  private requireBeta(userId: string): void {
+  requireBeta(userId: string): void {
     this.service.user(userId);
     if (!this.inBeta(userId)) fail('FORBIDDEN', 'AI features are in a beta. Join it in Account to use them.');
+  }
+  /** Plus-only features are unlocked for Plus members, and for everyone while billing isn't set up on this server. */
+  plusUnlocked(userId: string): boolean { return this.plus(userId) || !this.billing(); }
+  requirePlus(userId: string): void {
+    this.requireBeta(userId);
+    if (!this.plusUnlocked(userId)) fail('FORBIDDEN', 'That’s part of Quasar AI Plus. Get it in Account → AI.');
+  }
+
+  /**
+   * One request for a Plus feature: checks the beta, picks the member's key or the server's model, counts `action`
+   * against its daily quota and returns the model's text. Features parse the answer themselves (parseAiJson).
+   */
+  async ask(userId: string, action: AiAction, request: AiAsk): Promise<string> {
+    this.requireBeta(userId);
+    const resolved = this.resolve(userId);
+    this.reserve(userId, action, resolved, request.detail ?? {});
+    return this.complete(resolved, request.schema, request.system, request.prompt, request.deadlineMs);
+  }
+
+  /** The member's classes and timetable, their school's schedule and today's date there, for prompts. */
+  context(userId: string): { personal: PersonalSchedule; school: Schedule | null; today: string | null } {
+    const user = this.service.ready(userId);
+    const school = user.schoolId ? this.service.school(user.schoolId).schedule : null;
+    return { personal: this.personal(userId), school, today: school ? instantParts(new Date().toISOString(), school.timeZone).date : null };
   }
 
   /** What Account and the Tasks view show: whether AI is available, what it runs on, and the day's quota on the server's model. */
@@ -196,7 +227,12 @@ export class AiService {
       server,
       plan: this.plus(userId) ? 'plus' as const : 'free' as const,
       quota: { sort: { used: this.used(userId, 'ai.sort', 86_400_000, false), limit: this.limits(userId).sort }, breakdown: { used: this.used(userId, 'ai.breakdown', 86_400_000, false), limit: this.limits(userId).breakdown },
-        dedup: { used: this.used(userId, 'ai.dedup', 86_400_000, false), limit: this.limits(userId).dedup } },
+        dedup: { used: this.used(userId, 'ai.dedup', 86_400_000, false), limit: this.limits(userId).dedup },
+        plan: { used: this.used(userId, 'ai.plan', 86_400_000, false), limit: this.limits(userId).plan },
+        photo: { used: this.used(userId, 'ai.photo', 86_400_000, false), limit: this.limits(userId).photo },
+        study: { used: this.used(userId, 'ai.study', 86_400_000, false), limit: this.limits(userId).study },
+        estimate: { used: this.used(userId, 'ai.estimate', 86_400_000, false), limit: this.limits(userId).estimate } },
+      plusUnlocked: this.plusUnlocked(userId),
     };
   }
 
@@ -232,7 +268,7 @@ export class AiService {
     const resolved = this.resolve(userId);
     this.reserve(userId, 'ai.classify', resolved, { tasks: missing.length });
     const body = await this.complete(resolved, KINDS_SCHEMA, KINDS_SYSTEM, kindsPrompt(missing, personal), SORT_DEADLINE_MS);
-    const parsed = z.object({ tasks: z.array(z.unknown()).max(200) }).safeParse(parseJson(body));
+    const parsed = z.object({ tasks: z.array(z.unknown()).max(200) }).safeParse(parseAiJson(body));
     if (!parsed.success) fail('SERVICE_UNAVAILABLE', 'The AI answered in an unexpected format. Try again.');
     const sent = new Map(missing.map(task => [task.id, task]));
     const save = this.db.prepare(`INSERT INTO ai_task_kinds(owner_id,task_id,content_hash,kind,classified_at) VALUES(?,?,?,?,?)
@@ -311,7 +347,7 @@ export class AiService {
     this.reserve(userId, 'ai.breakdown', resolved, {});
     const className = personal.classes.find(entry => entry.id === input.classId)?.name;
     const body = await this.complete(resolved, STEPS_SCHEMA, BREAKDOWN_SYSTEM, breakdownPrompt(input, className), BREAKDOWN_DEADLINE_MS);
-    const parsed = z.object({ steps: z.array(z.unknown()).max(50) }).safeParse(parseJson(body));
+    const parsed = z.object({ steps: z.array(z.unknown()).max(50) }).safeParse(parseAiJson(body));
     if (!parsed.success) fail('SERVICE_UNAVAILABLE', 'The AI answered in an unexpected format. Try again.');
     const steps = parsed.data!.steps.filter((step): step is string => typeof step === 'string').map(step => step.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean).slice(0, AI_MAX_STEPS);
     if (steps.length === 0) fail('SERVICE_UNAVAILABLE', 'The AI didn’t suggest any steps. Try adding a few details to the notes.');
@@ -421,12 +457,13 @@ export class AiService {
 
   private rateLimit(userId: string): void {
     const since = new Date(Date.now() - 3_600_000).toISOString();
-    const recent = (this.db.prepare("SELECT count(*) n FROM audit_log WHERE actor_id=? AND action IN ('ai.sort','ai.breakdown','ai.classify','ai.dedup','ai.keyCheck') AND created_at>?").get(userId, since) as { n: number }).n;
+    const actions = [...AI_ACTIONS, 'ai.keyCheck'];
+    const recent = (this.db.prepare(`SELECT count(*) n FROM audit_log WHERE actor_id=? AND action IN (${actions.map(() => '?').join(',')}) AND created_at>?`).get(userId, ...actions, since) as { n: number }).n;
     if (recent >= AI_HOURLY_LIMIT) fail('TOO_MANY_REQUESTS', `AI is limited to ${AI_HOURLY_LIMIT} requests an hour. Try again later.`);
   }
 
   /** Counts the request before it is sent, like the scan quota, so a slow model can't be spammed. Own keys skip the daily quota. */
-  private reserve(userId: string, action: 'ai.sort' | 'ai.breakdown' | 'ai.classify' | 'ai.dedup', resolved: Resolved, detail: Record<string, unknown>): void {
+  private reserve(userId: string, action: AiAction, resolved: Resolved, detail: Record<string, unknown>): void {
     this.db.transaction(() => {
       this.rateLimit(userId);
       if (!resolved.source.own && !resolved.codex) {
@@ -541,7 +578,8 @@ export function decryptKey(value: string, secret: string): string {
   return Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString('utf8');
 }
 
-function parseJson(body: string): unknown {
+/** The JSON object in a model's answer, tolerating code fences and text around it; null when there is none. */
+export function parseAiJson(body: string): unknown {
   const trimmed = body.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   try { return JSON.parse(trimmed); } catch { /* fall through to the widest object */ }
   const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
@@ -562,7 +600,7 @@ const suggestionSchema = z.object({
  * a guess is dropped here, so no client ever shows or applies one.
  */
 export function interpretSort(body: string, tasks: z.infer<typeof aiSortSchema>['tasks'], personal: PersonalSchedule): AiSuggestion[] {
-  const parsed = z.object({ tasks: z.array(z.unknown()).max(200) }).safeParse(parseJson(body));
+  const parsed = z.object({ tasks: z.array(z.unknown()).max(200) }).safeParse(parseAiJson(body));
   if (!parsed.success) fail('SERVICE_UNAVAILABLE', 'The AI answered in an unexpected format. Try again.');
   const sent = new Set(tasks.map(task => task.id));
   const classes = new Set(personal.classes.map(entry => entry.id));
@@ -654,7 +692,7 @@ const groupSchema = z.object({ ids: z.array(z.string()).max(50), reason: z.strin
 
 /** Keeps groups of two or more tasks that were sent, each task in one group only; `fresh` (the automatic check) keeps only groups with a new task. */
 export function interpretDuplicates(body: string, tasks: Array<{ id: string }>, fresh: ReadonlySet<string> | null): Array<Omit<AiDuplicateGroup, 'keepId'>> {
-  const parsed = z.object({ groups: z.array(z.unknown()).max(100) }).safeParse(parseJson(body));
+  const parsed = z.object({ groups: z.array(z.unknown()).max(100) }).safeParse(parseAiJson(body));
   if (!parsed.success) fail('SERVICE_UNAVAILABLE', 'The AI answered in an unexpected format. Try again.');
   const sent = new Set(tasks.map(task => task.id));
   const used = new Set<string>();
