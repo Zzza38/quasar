@@ -15,6 +15,8 @@ const MOCK_PORT = Number(new URL(process.env.AI_API_URL ?? 'http://127.0.0.1:319
 let mock: Server;
 const requests: Array<{ model: string; system: string; prompt: string }> = [];
 const spanish = randomUUID(), biology = randomUUID();
+/** A date `offset` days from today: fixed dates in seeds turn into "tomorrow" as the calendar catches up. */
+const fromToday = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
 /** "Mystery" tasks are skipped the first time the model sees them, so auto-sort leaves one for the manual sheet. */
 const seen = new Set<string>();
 
@@ -64,7 +66,7 @@ function seed() {
       data: { ...base.data, classes: [{ id: spanish, name: 'Spanish 2' }, { id: biology, name: 'Biology' }], assignments: { [exampleSchedule.periods[0].id]: biology } } });
     const task = (title: string, extra: Record<string, unknown> = {}) => {
       const taskId = randomUUID();
-      service.sync(id, { mutationId: randomUUID(), id: taskId, kind: 'task', base: null, data: { title, dueDate: '2026-11-02', dueTime: '08:00', classId: null, notes: ' - Link: http://fa.schoology.com/assignment/1', completed: false, ...extra } });
+      service.sync(id, { mutationId: randomUUID(), id: taskId, kind: 'task', base: null, data: { title, dueDate: fromToday(40), dueTime: '08:00', classId: null, notes: ' - Link: http://fa.schoology.com/assignment/1', completed: false, ...extra } });
       return taskId;
     };
     const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2'), mystery = task('Mystery worksheet');
@@ -183,7 +185,7 @@ test('ai-tasks beta: members outside it see none of it', async ({ browser }) => 
 test('ai-tasks beta: Do now is on Today, Upcoming tests and quizzes on Tasks', async ({ browser }) => {
   test.setTimeout(90_000);
   const f = seed();
-  const day = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
+  const day = fromToday;
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try {
     const service = new Service(db, 'browser-owner@example.com');
@@ -234,10 +236,10 @@ test('ai-tasks beta: the AI merges a sure duplicate, keeps a maybe for review, a
   try {
     const service = new Service(db, 'browser-owner@example.com');
     const add = (title: string, extra: Record<string, unknown> = {}) => service.sync(f.id, { mutationId: randomUUID(), id: randomUUID(), kind: 'task', base: null,
-      data: { title, dueDate: '2026-11-03', dueTime: null, classId: null, notes: '', completed: false, priority: 'normal', ...extra } });
+      data: { title, dueDate: fromToday(5), dueTime: null, classId: null, notes: '', completed: false, priority: 'normal', ...extra } });
     add('Chapter 5 Homework');
     add('chapter 5 homework!', { classId: biology, notes: 'Odd problems only' });
-    add('Essay draft'); add('Essay', { dueDate: '2026-11-04' });
+    add('Essay draft'); add('Essay', { dueDate: fromToday(6) });
   } finally { db.close(); }
   const page = await signedIn(browser, f.id);
   await page.goto('/tasks');
