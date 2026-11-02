@@ -714,8 +714,8 @@ function migrate(db: Db): void {
       granted_at TEXT NOT NULL
     );
   `);
-  const addColumn = (table: string, column: string) => {
-    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(existing => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+  const addColumn = (table: string, column: string, type = 'TEXT') => {
+    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(existing => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   };
   for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
     addColumn(table, 'original');
@@ -724,6 +724,9 @@ function migrate(db: Db): void {
   addColumn('global_messages', 'edited_from');
   addColumn('global_messages', 'edited_rank');
   db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'))");
+
+  // Three branches each numbered their first migration 29 (staff roles above, Plus billing below, Schoology after 34).
+  // Every block is IF NOT EXISTS and runs on each boot, so sharing the number only affects schema_migrations bookkeeping.
   // Migration 29: Quasar AI Plus billing (src/server/billing.ts). The Stripe customer of each account, the
   // subscriptions Stripe's webhooks reported (`event_created` keeps an older event from undoing a newer one), and the
   // webhook event IDs already handled, since Stripe may send an event more than once.
@@ -827,6 +830,53 @@ function migrate(db: Db): void {
     CREATE INDEX IF NOT EXISTS parent_summary_views_user ON parent_summary_views(user_id, viewed_at);
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(34, datetime('now'));
   `);
+  // Migration 29: "Connect Schoology" (src/server/schoology.ts, schoology-grades beta). A member's Schoology access
+  // token, encrypted with NEXTAUTH_SECRET like calendar links, and the half-finished OAuth handshake. Grades are read
+  // live and never stored.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_connections (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_encrypted TEXT NOT NULL,
+      schoology_uid TEXT NOT NULL, name TEXT NOT NULL, connected_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS schoology_oauth_states (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, request_token TEXT NOT NULL,
+      secret_encrypted TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    -- Class tagging for imported Schoology tasks (SchoologyService.tagClasses). Added inside migration 29 rather than
+    -- as a new number because other branches already used 29 and up; every statement here is IF NOT EXISTS.
+    -- schoology_items: which section each assignment or event id belongs to. schoology_sections: a section's titles and
+    -- the member's own choice of class (chosen=1; class_id NULL then means "don't tag"). schoology_task_tags: the
+    -- tasks this put a class on, so a corrected choice can move them.
+    CREATE TABLE IF NOT EXISTS schoology_items (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_key TEXT NOT NULL, section_id TEXT NOT NULL,
+      PRIMARY KEY(user_id, item_key)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_sections (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section_id TEXT NOT NULL,
+      course_title TEXT NOT NULL, section_title TEXT NOT NULL, class_id TEXT, chosen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(user_id, section_id)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_task_tags (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, entity_id TEXT NOT NULL, section_id TEXT NOT NULL,
+      class_id TEXT NOT NULL, PRIMARY KEY(user_id, entity_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
+  `);
+  // Assignments imported straight from Schoology (SchoologyService.sync): the task each became, the fields last read
+  // from Schoology (so a member's own edits are kept), and the version Quasar last wrote (so an untouched copy can go
+  // when the calendar feed brings the same assignment). schoology_items.submitted: a turn-in was seen and acted on.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_imports (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, assignment_id TEXT NOT NULL, entity_id TEXT NOT NULL,
+      section_id TEXT NOT NULL, source TEXT NOT NULL, written_version INTEGER NOT NULL,
+      PRIMARY KEY(user_id, assignment_id)
+    );
+  `);
+  addColumn('schoology_connections', 'indexed_at', 'TEXT');
+  addColumn('schoology_connections', 'synced_at', 'TEXT');
+  addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_items', 'submitted', 'INTEGER NOT NULL DEFAULT 0');
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

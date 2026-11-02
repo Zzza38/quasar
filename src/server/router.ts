@@ -7,8 +7,9 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
+import { SchoologyService, gradeDetailSchema, schoologyFinishSchema, schoologySettingsSchema, schoologySyncSchema, sectionClassSchema } from './schoology';
 import { scanProgress, withScanProgress } from './scan-progress';
-import { BillingService, checkoutSchema } from './billing';
+import { BillingService, checkoutSchema, stripeConfig } from './billing';
 import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
 import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
 import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
@@ -263,6 +264,20 @@ export const appRouter = t.router({
     create: accountScoped.input(studyCreateSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).create(ctx.userId, input)),
     progress: accountScoped.input(studyProgressSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).progress(ctx.userId, input)),
     remove: accountScoped.input(studyTaskSchema).mutation(({ ctx, input }) => { new StudyService(ctx.service).remove(ctx.userId, input.taskId); }),
+  }),
+  // "Connect Schoology" behind the schoology-grades beta (src/server/schoology.ts): OAuth, then a live grade summary.
+  schoology: t.router({
+    // Grade what-if is a Plus feature: locked only when billing is set up and the member isn't Plus.
+    status: authenticated.query(({ ctx }) => new SchoologyService(ctx.service, { plus: (id) => ({ billing: stripeConfig() !== null, member: new BillingService(ctx.service).isPlus(id) }) }).status(ctx.userId)),
+    start: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).start(ctx.userId)),
+    finish: accountScoped.input(schoologyFinishSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).finish(ctx.userId, input)),
+    grades: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).grades(ctx.userId)),
+    disconnect: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).disconnect(ctx.userId)),
+    sync: accountScoped.input(schoologySyncSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).sync(ctx.userId, input)),
+    gradeDetail: accountScoped.input(gradeDetailSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).gradeDetail(ctx.userId, input)),
+    setSettings: accountScoped.input(schoologySettingsSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSettings(ctx.userId, input)),
+    sections: authenticated.query(({ ctx }) => new SchoologyService(ctx.service).sections(ctx.userId)),
+    setSectionClass: accountScoped.input(sectionClassSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSectionClass(ctx.userId, input)),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),
