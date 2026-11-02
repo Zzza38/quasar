@@ -34,6 +34,12 @@ export function BetaProvider({ accountId, betas, online, refresh, children }: Be
   return <BetaContext.Provider value={{ accountId, betas, online, refresh }}>{children}</BetaContext.Provider>;
 }
 
+/** The signed-in account and connection, for beta UI that sits outside AppState (the task sheet, Account). Null outside the app. */
+export function useBetaAccount(): { accountId: string; online: boolean } | null {
+  const state = useContext(BetaContext);
+  return state ? { accountId: state.accountId, online: state.online } : null;
+}
+
 /** True when the signed-in member joined the beta `key`. False outside the signed-in app. */
 export function useBeta(key: string): boolean {
   return useContext(BetaContext)?.betas.some((beta) => beta.key === key) ?? false;

@@ -24,6 +24,8 @@ import { ScheduleView } from './views/schedule';
 import { SchoolView } from './views/school';
 import { TasksView } from './views/tasks';
 import { TodayView } from './views/today';
+import { AiAutoSort } from './ai-tasks';
+import { AiAutoDedup } from './duplicates';
 import { PeopleView } from './views/people-now';
 import { MessagesView } from './views/messages';
 import { CHAT_ACTIVITY_EVENT, clearChatMemory, resumeChatSends } from './use-chat';
@@ -277,6 +279,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
         onOpenClasses={() => route.navigate('classes')} />}
     </div>
     {scheduleLock.dialog}
+    <AiAutoSort state={state} />
+    <AiAutoDedup state={state} />
     {route.view === 'today' && <TodayView state={state} />}
     {route.view === 'schedule' && <ScheduleView state={state} />}
     {route.view === 'tasks' && <TasksView state={state} />}

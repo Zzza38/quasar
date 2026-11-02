@@ -8,6 +8,13 @@ import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSche
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
 import { scanProgress, withScanProgress } from './scan-progress';
+import { BillingService, checkoutSchema } from './billing';
+import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
+import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
+import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
+import { PhotoTaskService, photoTasksSchema } from './photo-tasks';
+import { StudyService, studyCreateSchema, studyProgressSchema, studyTaskSchema } from './study';
+import { PlanService, planEstimateSchema, planMarkSchema } from './plan';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { ScheduleSignalsService } from './schedule-signals';
@@ -207,6 +214,55 @@ export const appRouter = t.router({
     create: accountScoped.input(proposalCreateSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).create(ctx.userId, input)),
     vote: accountScoped.input(voteSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).vote(ctx.userId, input)),
     withdraw: accountScoped.input(z.object({ proposalId: z.uuid() })).mutation(({ ctx, input }) => new ProposalService(ctx.service).withdraw(ctx.userId, input.proposalId)),
+  }),
+  // AI task helpers behind the ai-tasks beta (src/server/ai.ts): suggestions only, plus the member's own key.
+  ai: t.router({
+    status: authenticated.query(({ ctx }) => new AiService(ctx.service).status(ctx.userId)),
+    sort: accountScoped.input(aiSortSchema).mutation(({ ctx, input }) => new AiService(ctx.service).sort(ctx.userId, input)),
+    breakdown: accountScoped.input(aiBreakdownSchema).mutation(({ ctx, input }) => new AiService(ctx.service).breakdown(ctx.userId, input)),
+    assessments: accountScoped.input(aiAssessmentsSchema).mutation(({ ctx, input }) => new AiService(ctx.service).assessments(ctx.userId, input)),
+    duplicates: accountScoped.input(aiDuplicatesSchema).mutation(({ ctx, input }) => new AiService(ctx.service).duplicates(ctx.userId, input)),
+    setKey: accountScoped.input(aiKeySchema).mutation(({ ctx, input }) => new AiService(ctx.service).setKey(ctx.userId, input)),
+    removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
+    openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
+    openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
+  }),
+  // Quasar AI Plus in the ai-tasks beta (src/server/plan.ts): Plan my week, its blocks, and time estimates per task.
+  plan: t.router({
+    get: authenticated.query(({ ctx }) => new PlanService(ctx.service).get(ctx.userId)),
+    make: accountScoped.mutation(({ ctx }) => new PlanService(ctx.service).make(ctx.userId)),
+    mark: accountScoped.input(planMarkSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).mark(ctx.userId, input)),
+    estimate: accountScoped.input(planEstimateSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).estimate(ctx.userId, input)),
+  }),
+  // Merging duplicate tasks (src/server/merges.ts), with the history Undo works from.
+  merges: t.router({
+    history: authenticated.query(({ ctx }) => new MergeService(ctx.service).history(ctx.userId)),
+    merge: accountScoped.input(mergeSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).merge(ctx.userId, input)),
+    undo: accountScoped.input(mergeIdSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).undo(ctx.userId, input)),
+    notDuplicates: accountScoped.input(notDuplicatesSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).notDuplicates(ctx.userId, input)),
+  }),
+  // The weekly parent summary (src/server/parent-summary.ts): only the signed-in student manages their own link.
+  parentSummary: t.router({
+    status: authenticated.query(({ ctx }) => new ParentSummaryService(ctx.service).status(ctx.userId)),
+    enable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).enable(ctx.userId)),
+    regenerate: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).regenerate(ctx.userId)),
+    setSections: accountScoped.input(setSummarySectionsSchema).mutation(({ ctx, input }) => new ParentSummaryService(ctx.service).setSections(ctx.userId, input)),
+    disable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).disable(ctx.userId)),
+  }),
+  // Quasar AI Plus (src/server/billing.ts): Stripe Checkout and the billing portal; state arrives by webhook.
+  billing: t.router({
+    status: authenticated.query(({ ctx }) => new BillingService(ctx.service).status(ctx.userId)),
+    checkout: accountScoped.input(checkoutSchema).mutation(({ ctx, input }) => new BillingService(ctx.service).checkout(ctx.userId, input)),
+    portal: accountScoped.mutation(({ ctx }) => new BillingService(ctx.service).portal(ctx.userId)),
+  }),
+  // Plus features in the ai-tasks beta: Photo to tasks (src/server/photo-tasks.ts) only reads, and the student saves
+  // through the task queue; study sets (src/server/study.ts) are kept per task.
+  photoTasks: t.router({ read: accountScoped.input(photoTasksSchema).mutation(({ ctx, input }) => new PhotoTaskService(ctx.service).read(ctx.userId, input)) }),
+  study: t.router({
+    get: accountScoped.input(studyTaskSchema).query(({ ctx, input }) => new StudyService(ctx.service).get(ctx.userId, input.taskId)),
+    create: accountScoped.input(studyCreateSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).create(ctx.userId, input)),
+    progress: accountScoped.input(studyProgressSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).progress(ctx.userId, input)),
+    remove: accountScoped.input(studyTaskSchema).mutation(({ ctx, input }) => { new StudyService(ctx.service).remove(ctx.userId, input.taskId); }),
   }),
   scan: t.router({
     status: authenticated.query(({ ctx }) => ({ enabled: new ScanService(ctx.service).enabled() })),
