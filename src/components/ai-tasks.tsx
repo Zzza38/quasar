@@ -327,8 +327,14 @@ export function AiSettings() {
 const money = (amount: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: amount % 100 ? 2 : 0 }).format(amount / 100);
 const shortDate = (iso: string) => formatDate(instantParts(iso, browserTimeZone()).date, { year: true });
 /** What Plus adds, for the pitch in PlusBlock. */
-const PLUS_FEATURES = ['Plan my week', 'Photo to tasks', 'Study sets', 'Time estimates and crunch warnings', 'A weekly summary for a parent',
-  `More AI every day: ${AI_PLUS_SORT_DAILY_LIMIT} sorts and ${AI_PLUS_BREAKDOWN_DAILY_LIMIT} breakdowns`];
+const PLUS_FEATURES: Array<[string, string]> = [
+  ['Plan my week', 'Study time for tests and big assignments, placed in your free periods and after school.'],
+  ['Photo to tasks', 'Snap the board, a syllabus or a handout, and its assignments become tasks.'],
+  ['Study sets', 'Flashcards and a practice quiz for a test, made from your notes or study guide.'],
+  ['Crunch warnings', 'How long each task should take, and a heads-up before a heavy night.'],
+  ['A weekly summary for a parent', 'A private link to your week. You choose what it shows.'],
+  ['More AI every day', `${AI_PLUS_SORT_DAILY_LIMIT} sorts and ${AI_PLUS_BREAKDOWN_DAILY_LIMIT} breakdowns a day.`],
+];
 
 /** Quasar AI Plus (src/server/billing.ts) in Account → AI: get it through Stripe Checkout, or manage it in Stripe's portal. */
 function PlusBlock({ accountId, online, onChanged }: { accountId: string; online: boolean; onChanged: () => unknown }) {
@@ -350,7 +356,7 @@ function PlusBlock({ accountId, online, onChanged }: { accountId: string; online
         : `${billing.cancelAtPeriodEnd ? 'Ends' : 'Renews'} ${shortDate(billing.renewsAt!)}.`}</Hint>}
     </div>
     <ul className="grid gap-1 text-[13px]" aria-label={plus ? 'Included with Plus' : 'What Plus adds'}>
-      {PLUS_FEATURES.map((feature) => <li key={feature} className="flex items-start gap-2"><Icon name="check" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />{feature}</li>)}
+      {PLUS_FEATURES.map(([name, detail]) => <li key={name} className="flex items-start gap-2"><Icon name="check" size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span><strong className="font-semibold">{name}.</strong> <span className="text-muted-foreground">{detail}</span></span></li>)}
     </ul>
     {!plus && <Hint>The rest of Quasar stays free, and your own key always works.</Hint>}
     <div className="flex flex-wrap gap-2">
