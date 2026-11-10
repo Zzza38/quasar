@@ -130,6 +130,11 @@ export function classGrade(cls: ClassGrades, calibration: Calibration, scenario:
   return grade === null ? null : grade + calibration.courseOffset;
 }
 
+/** Each category's grade (percent) with a scenario's made-up scores, by category id; null where nothing counts yet. */
+export function categoryGrades(cls: ClassGrades, calibration: Calibration, scenario: Scenario = {}): Map<string, number | null> {
+  return model(cls, calibration.modes, scenario, calibration.categoryOffset).categories;
+}
+
 /** What the student is solving for: an ungraded assignment or exam, a new assignment in a category, or a final by weight. */
 export type NeedTarget =
   | { kind: 'item'; id: string }

@@ -5,19 +5,18 @@ import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
 import type { AppState } from './app-state';
 import { useBeta } from './betas';
-import { Icon } from './icon';
-import { Button, Callout, Chip, Hint, Panel, Select, Toggle } from './primitives';
-import { GradeWhatIf } from './grade-what-if';
+import { Button, Callout, Hint, Select, Toggle } from './primitives';
 
 /**
- * "Connect Schoology" in Classes, behind the `schoology-grades` beta (src/server/schoology.ts). The button sends the
- * member to Schoology to approve Quasar; Schoology sends them back to /classes?schoology=return&oauth_token=…, where
- * the server finishes the handshake. Grades are read live each time the panel loads.
+ * The Schoology connection behind the `schoology-connect` beta (src/server/schoology.ts). "Connect Schoology" sends
+ * the member to Schoology to approve Quasar; Schoology sends them back to /classes?schoology=return&oauth_token=…,
+ * where the server finishes the handshake. Classes → Grades (src/components/grades.tsx) shows the grades; this file
+ * keeps the connection, the background task sync, and the settings that used to sit in the Classes panel.
  */
 
-type Status = RouterOutput['schoology']['status'];
-type Grades = RouterOutput['schoology']['grades'];
+export type SchoologyStatus = RouterOutput['schoology']['status'];
 type Sections = RouterOutput['schoology']['sections'];
+export type SchoologyPending = 'connect' | 'finish' | 'disconnect' | 'settings' | null;
 
 /** How often an open app asks the server to sync Schoology; the server reads Schoology at most every 15 minutes. */
 const SYNC_EVERY_MS = 5 * 60_000;
@@ -43,66 +42,48 @@ export function SchoologySync({ accountId, online, synchronize }: { accountId: s
   return null;
 }
 
-export function SchoologyGradesPanel({ state }: { state: AppState }) {
-  const beta = useBeta(SCHOOLOGY_BETA);
+/**
+ * The member's Schoology connection for the Grades tab: its status, the connect and finish steps (including the
+ * return from Schoology's approval page), the two import switches and disconnect. `onConnected` runs after a
+ * handshake finishes, so the caller can load grades.
+ */
+export function useSchoologyConnection(state: AppState, onConnected: () => void) {
   const accountId = state.context.user.id;
-  const [status, setStatus] = useState<Status | null>(null);
-  const [grades, setGrades] = useState<Grades | null>(null);
-  const [sections, setSections] = useState<Sections | null>(null);
-  const [whatIf, setWhatIf] = useState<string | null>(null);
-  const [pending, setPending] = useState<'connect' | 'finish' | 'grades' | 'disconnect' | 'settings' | null>(null);
+  const [status, setStatus] = useState<SchoologyStatus | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [pending, setPending] = useState<SchoologyPending>(null);
   const [error, setError] = useState('');
   // Schoology may or may not add oauth_token to the return address; the server knows which handshake this account started.
   const returned = state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return';
   const returnedToken = state.params.get('oauth_token') ?? undefined;
   const handled = useRef(false);
+  const onConnectedRef = useRef(onConnected);
+  useEffect(() => { onConnectedRef.current = onConnected; });
 
-  const loadSections = useCallback(() => api.schoology.sections.query().then(setSections, () => undefined), []);
-  const loadGrades = useCallback(async () => {
-    setPending('grades'); setError('');
-    try { setGrades(await api.schoology.grades.mutate({ accountId })); }
-    catch (err) { setError(errorMessage(err)); setStatus(await api.schoology.status.query().catch(() => null)); }
-    void loadSections();
-    setPending(null);
-  }, [accountId, loadSections]);
-  // The Refresh button also reads assignments and turn-ins now (the server allows it a minute apart).
-  const refreshAll = async () => {
-    await loadGrades();
-    try { if ((await api.schoology.sync.mutate({ accountId, force: true })).changed > 0) await state.refresh(); } catch { /* the grades error, if any, is shown */ }
-    void loadSections();
-    setStatus(await api.schoology.status.query().catch(() => null));
-  };
-
+  const reload = useCallback(() => api.schoology.status.query().then(next => { setStatus(next); setStatusFailed(false); return next; }, () => { setStatusFailed(true); return null; }), []);
   const finish = useCallback(async (oauthToken?: string) => {
     setPending('finish'); setError('');
     try {
-      setGrades(await api.schoology.finish.mutate({ accountId, oauthToken }));
+      await api.schoology.finish.mutate({ accountId, oauthToken });
       // Bring in assignments and classes right away instead of waiting for the next pass.
-      await api.schoology.sync.mutate({ accountId, force: true })
-        .then(({ changed }) => changed > 0 && state.refresh(), () => undefined);
-      await loadSections();
+      await api.schoology.sync.mutate({ accountId, force: true }).then(({ changed }) => changed > 0 && state.refresh(), () => undefined);
+      await reload();
+      onConnectedRef.current();
     } catch (err) {
       setError(errorMessage(err));
-    } finally {
-      setStatus(await api.schoology.status.query().catch(() => null));
-      setPending(null);
-    }
-  }, [accountId, state, loadSections]);
+      await reload();
+    } finally { setPending(null); }
+  }, [accountId, state, reload]);
 
-  useEffect(() => {
-    if (!beta || returned) return;
-    void api.schoology.status.query().then((next) => { setStatus(next); if (next.beta && next.connected) void loadGrades(); }, () => setStatus(null));
-  }, [beta, returned, loadGrades]);
-
+  useEffect(() => { if (!returned && state.online) void reload(); }, [returned, state.online, reload]);
   // Back from Schoology: finish once, and clean the address so a reload doesn't try again.
   useEffect(() => {
-    if (!beta || !returned || handled.current) return;
+    if (!returned || handled.current) return;
     handled.current = true;
-    state.navigate('classes', undefined, { replace: true });
+    state.navigate('classes', { tab: 'grades' }, { replace: true });
     void finish(returnedToken);
-  }, [beta, returned, returnedToken, state, finish]);
+  }, [returned, returnedToken, state, finish]);
 
-  if (!beta) return null;
   const connect = async () => {
     setPending('connect'); setError('');
     try { window.location.assign((await api.schoology.start.mutate({ accountId })).url); }
@@ -110,11 +91,10 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
   };
   const disconnect = async () => {
     setPending('disconnect'); setError('');
-    try { setStatus(await api.schoology.disconnect.mutate({ accountId })); setGrades(null); setSections(null); }
+    try { setStatus(await api.schoology.disconnect.mutate({ accountId })); }
     catch (err) { setError(errorMessage(err)); }
     setPending(null);
   };
-  const connected = status?.beta ? status.connected : null;
   const setting = async (change: { importAssignments?: boolean; autoComplete?: boolean }) => {
     setPending('settings'); setError('');
     try {
@@ -123,55 +103,54 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     } catch (err) { setError(errorMessage(err)); }
     setPending(null);
   };
+  const connected = status?.beta ? status.connected : null;
+  return { status, statusFailed, connected, pending, error, connecting: returned || pending === 'finish', reload, finish, connect, disconnect, setting };
+}
+export type SchoologyConnection = ReturnType<typeof useSchoologyConnection>;
 
-  return <Panel className="grid gap-3" aria-label="Schoology grades">
-    <div className="flex flex-wrap items-start gap-3">
-      <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-soft-foreground"><Icon name="book" size={16} /></span>
-      <div className="grid min-w-0 flex-1 basis-[220px] gap-1 text-sm">
-        <strong>Schoology grades</strong>
-        <Hint>{pending === 'finish' ? 'Connecting to Schoology…'
-          : connected ? `Connected as ${connected.name}. Quasar reads your grades from Schoology and doesn’t save them.`
-          : 'Connect your Schoology account to see your grades here. Schoology asks you to approve it first.'}</Hint>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {connected ? <>
-          <Button size="sm" icon="refresh" busy={pending === 'grades'} disabled={!state.online || pending !== null} onClick={() => void refreshAll()}>Refresh</Button>
-          <Button size="sm" variant="ghost" busy={pending === 'disconnect'} disabled={!state.online || pending !== null} onClick={() => void disconnect()}>Disconnect</Button>
-        </> : <Button size="sm" variant="primary" busy={pending === 'connect' || pending === 'finish'} disabled={!state.online || pending !== null || (status?.beta === true && !status.available)} onClick={() => void connect()}>Connect Schoology</Button>}
-      </div>
-    </div>
-    {status?.beta && !status.available && <Hint>Connecting Schoology isn’t set up on this server yet.</Hint>}
-    {status?.beta && status.pendingConnection && <div className="grid gap-2 rounded-lg bg-card px-3 py-3">
+/** "Connect Schoology" and, when an approval is waiting, "Finish connecting": the two ways into a connection. */
+export function SchoologyConnect({ state, connection }: { state: AppState; connection: SchoologyConnection }) {
+  const { status, pending } = connection;
+  const unavailable = status?.beta === true && !status.available;
+  return <div className="grid justify-items-center gap-3">
+    <Button variant="primary" busy={pending === 'connect' || pending === 'finish'} disabled={!state.online || pending !== null || unavailable} onClick={() => void connection.connect()}>Connect Schoology</Button>
+    {unavailable && <Hint>Connecting Schoology isn’t set up on this server yet.</Hint>}
+    {status?.beta && status.pendingConnection && <div className="grid max-w-[44ch] justify-items-center gap-2 rounded-xl bg-muted/80 px-4 py-3">
       <Hint>If you approved Quasar but Schoology stayed blank, finish connecting here. Approval expires 15 minutes after you start.</Hint>
-      <Button size="sm" busy={pending === 'finish'} disabled={!state.online || pending !== null} onClick={() => void finish()}>Finish connecting</Button>
+      <Button size="sm" busy={pending === 'finish'} disabled={!state.online || pending !== null} onClick={() => void connection.finish()}>Finish connecting</Button>
     </div>}
-    {connected && <div className="grid gap-3 rounded-lg bg-card px-3 py-3">
-      <Toggle checked={connected.importAssignments} disabled={!state.online || pending !== null} onChange={(value) => void setting({ importAssignments: value })}
+  </div>;
+}
+
+/** Schoology settings, opened from the Grades tab: who is connected, the two task switches, where tasks go, disconnect. */
+export function SchoologySettings({ state, connection, open }: { state: AppState; connection: SchoologyConnection; open: boolean }) {
+  const { connected, pending } = connection;
+  const [sections, setSections] = useState<Sections | null>(null);
+  const isConnected = connected !== null;
+  useEffect(() => {
+    if (!open || !isConnected) return;
+    let cancelled = false;
+    api.schoology.sections.query().then(next => { if (!cancelled) setSections(next); }, () => undefined);
+    return () => { cancelled = true; };
+  }, [open, isConnected, connected?.syncedAt]);
+  if (!connected) return <Hint>Schoology isn’t connected.</Hint>;
+  const busy = !state.online || pending !== null;
+  return <div className="grid gap-4">
+    <div className="grid gap-1 text-sm">
+      <strong>Connected as {connected.name}</strong>
+      <Hint>Quasar reads your grades from Schoology each time and doesn’t save them. It saves only the goals you set.</Hint>
+    </div>
+    <div className="grid gap-3 rounded-xl bg-muted/80 px-3 py-3">
+      <Toggle checked={connected.importAssignments} disabled={busy} onChange={(value) => void connection.setting({ importAssignments: value })}
         label="Add Schoology assignments to Tasks" description="Assignments due from two weeks ago on, plus ones with no due date. Anything your calendar link already brings in isn’t added twice." />
-      <Toggle checked={connected.autoComplete} disabled={!state.online || pending !== null} onChange={(value) => void setting({ autoComplete: value })}
+      <Toggle checked={connected.autoComplete} disabled={busy} onChange={(value) => void connection.setting({ autoComplete: value })}
         label="Check off tasks you turn in on Schoology" description="Once per assignment, so a task you reopen stays open." />
-      {connected.syncedAt && <Hint>Checked Schoology {new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }).format(new Date(connected.syncedAt))}</Hint>}
-    </div>}
-    {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
-    {grades && (grades.classes.length === 0
-      ? <Hint>Schoology didn’t list any graded classes yet.</Hint>
-      : <ul className="grid gap-1.5 text-sm" aria-label="Grades from Schoology">
-        {grades.classes.map((entry, index) => <li key={`${entry.sectionId}-${index}`} className="grid gap-2 rounded-lg bg-card px-3 py-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <span className="min-w-0 truncate">{entry.title}</span>
-            <span className="flex shrink-0 items-baseline gap-2 text-right"><strong className="tabular-nums">{entry.grade ?? 'No grade yet'}</strong>
-              <span className="text-xs text-muted-foreground">{entry.graded} graded</span>
-              {/* Grade what-ifs are Quasar AI Plus; locked only while billing is on and the member isn't Plus. */}
-              {status?.beta && status.plusLocked
-                ? <Chip tone="neutral">Plus</Chip>
-                : <Button size="sm" variant="ghost" aria-expanded={whatIf === entry.sectionId} onClick={() => setWhatIf(current => current === entry.sectionId ? null : entry.sectionId)}>What if…</Button>}
-            </span>
-          </div>
-          {whatIf === entry.sectionId && !(status?.beta && status.plusLocked) && <GradeWhatIf accountId={accountId} sectionId={entry.sectionId} online={state.online} />}
-        </li>)}
-      </ul>)}
-    {connected && sections && sections.sections.length > 0 && <SectionClasses state={state} sections={sections} onChange={setSections} />}
-  </Panel>;
+      {connected.syncedAt && <Hint>Checked Schoology for assignments {new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }).format(new Date(connected.syncedAt))}</Hint>}
+    </div>
+    {connection.error && <Callout tone="danger" icon="alert" role="alert">{connection.error}</Callout>}
+    {sections && sections.sections.length > 0 && <SectionClasses state={state} sections={sections} onChange={setSections} />}
+    <div><Button size="sm" variant="ghost" busy={pending === 'disconnect'} disabled={busy} onClick={() => void connection.disconnect()}>Disconnect Schoology</Button></div>
+  </div>;
 }
 
 /**
@@ -194,7 +173,7 @@ function SectionClasses({ state, sections, onChange }: { state: AppState; sectio
     <strong className="text-sm">Tasks from Schoology go to</strong>
     <Hint>Quasar puts each imported assignment in the class it matches by name, and leaves it blank when it can’t tell. Fix a match here; tasks you changed yourself stay as they are.</Hint>
     <ul className="grid gap-1.5 text-sm" aria-label="Where Schoology tasks go">
-      {sections.sections.map(section => <li key={section.sectionId} className="grid gap-1.5 rounded-lg bg-card px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] sm:items-center">
+      {sections.sections.map(section => <li key={section.sectionId} className="grid gap-1.5 rounded-lg bg-muted/80 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)] sm:items-center">
         <span className="min-w-0 truncate">{section.title}</span>
         <Select small aria-label={`Class for ${section.title}`} disabled={!state.online || saving !== null}
           value={section.chosen ? section.classId ?? 'none' : 'auto'} onChange={(event) => void choose(section.sectionId, event.target.value)}>

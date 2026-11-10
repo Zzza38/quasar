@@ -5,6 +5,7 @@ import { personalScheduleSchema } from '@/domain/schedule';
 import { SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
 import { stampCompletion, taskSchema } from '@/domain/task';
 import { classGradesFromSchoology, type ClassGrades } from '@/domain/grade-math';
+import { gradeGoalSchema, planTargetSchema, type GradeGoal, type PlanTarget, type SavedGoal } from '@/domain/grade-goals';
 import { BetaService } from './betas';
 import { decrypt, encrypt } from './calendar';
 import { readEntity, writeEntity } from './entities';
@@ -42,6 +43,28 @@ const TASK_FIELDS = ['title', 'dueDate', 'dueTime', 'notes'] as const;
 export const schoologySettingsSchema = z.object({ importAssignments: z.boolean().optional(), autoComplete: z.boolean().optional() });
 export const schoologySyncSchema = z.object({ force: z.boolean().optional() });
 export const gradeDetailSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/) });
+/** `force` is the Refresh button: it may reread Schoology a minute after the last read instead of waiting out the cache. */
+export const gradebookSchema = z.object({ force: z.boolean().optional() });
+/** A member's goal for one Schoology class; `goal: null` clears it. `plan` is left as saved when it isn't sent. */
+export const gradeGoalInputSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/), goal: gradeGoalSchema.nullable(), plan: planTargetSchema.nullable().optional() });
+/** How long one read of a member's gradebook answers Classes → Grades before Schoology is asked again. */
+export const GRADEBOOK_FRESH_MS = 5 * 60_000;
+/** Sections read per gradebook, and how many assignment lists are read at once. */
+const GRADEBOOK_SECTIONS = 20;
+const GRADEBOOK_PARALLEL = 4;
+/** One class in Classes → Grades: its gradebook, the grade as Schoology words it, and the Quasar class it matches. */
+export type GradebookClass = { detail: ClassGrades; grade: string | null; graded: number; classId: string | null };
+export type Gradebook = { name: string; checkedAt: string; classes: GradebookClass[]; goals: Record<string, SavedGoal> };
+type CachedGradebook = { uid: string; at: number; classes: Omit<GradebookClass, 'classId'>[]; titles: Map<string, { courseTitle: string; sectionTitle: string }> };
+/**
+ * Gradebooks read in the last few minutes, by member, held in this process's memory only: never written to the
+ * database or disk, dropped on disconnect and when the process restarts. It keeps a tab switch or a second device
+ * from rereading every class from Schoology.
+ */
+export type GradebookCache = { done: Map<string, CachedGradebook>; reading: Map<string, Promise<CachedGradebook>> };
+const GRADEBOOKS: GradebookCache = { done: new Map(), reading: new Map() };
+const GRADEBOOK_CACHE_MEMBERS = 500;
+
 /** Whether Plus billing is on and the member has Plus. Wired to BillingService where it exists (ai-tasks branch). */
 export type PlusCheck = (userId: string) => { billing: boolean; member: boolean };
 type Assignment = SchoologyAssignment & { allow_dropbox?: unknown; grade_item_id?: unknown };
@@ -56,7 +79,8 @@ type FailCode = 'BAD_REQUEST' | 'FORBIDDEN' | 'PRECONDITION_FAILED' | 'SERVICE_U
 const fail = (code: FailCode, message: string): never => { throw new TRPCError({ code, message }); };
 
 export type SchoologyFetch = (url: string, init: RequestInit) => Promise<Response>;
-export type SchoologyConfig = { key: string; secret: string; host: string };
+/** `api` is set only when SCHOOLOGY_API_URL points somewhere else (the browser tests' stand-in); otherwise Schoology's own API. */
+export type SchoologyConfig = { key: string; secret: string; host: string; api?: string };
 type Token = { token: string; secret: string };
 
 /** Schoology may send the member back without the token; then the one this account started is used. */
@@ -65,7 +89,10 @@ export const schoologyFinishSchema = z.object({ oauthToken: z.string().trim().mi
 export function schoologyConfig(env: Record<string, string | undefined> = process.env): SchoologyConfig | null {
   const key = env.SCHOOLOGY_CONSUMER_KEY?.trim(), secret = env.SCHOOLOGY_CONSUMER_SECRET?.trim();
   if (!key || !secret) return null;
-  return { key, secret, host: env.SCHOOLOGY_HOST?.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.schoology.com' };
+  // Member tokens go wherever this points, so anything but HTTPS or this machine's own loopback is ignored.
+  const api = env.SCHOOLOGY_API_URL?.trim().replace(/\/+$/, '');
+  const trusted = !!api && (/^https:\/\/[^/]+/.test(api) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(api));
+  return { key, secret, host: env.SCHOOLOGY_HOST?.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '') || 'app.schoology.com', ...(trusted ? { api } : {}) };
 }
 
 /** The Authorization header for one request. A fresh nonce each time, as Schoology rejects a reused one. */
@@ -101,11 +128,12 @@ export function summarizeGrades(grades: unknown, sections: unknown): SchoologyCl
 export class SchoologyService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; now?: () => Date; plus?: PlusCheck } = {},
+    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; now?: () => Date; plus?: PlusCheck; gradebooks?: GradebookCache } = {},
   ) {}
   private now(): Date { return this.options.now ? this.options.now() : new Date(); }
   private get db() { return this.service.db; }
   private config(): SchoologyConfig | null { return this.options.config === undefined ? schoologyConfig() : this.options.config; }
+  private get api(): string { return this.config()?.api ?? API; }
   private requireConfig(): SchoologyConfig {
     return this.config() ?? fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
   }
@@ -149,9 +177,10 @@ export class SchoologyService {
     return token && secret ? { token, secret } : fail('SERVICE_UNAVAILABLE', 'Schoology didn’t send a token back. Try again.');
   }
   private async json(userId: string, path: string, token: Token): Promise<unknown> {
-    const response = await this.call(`${API}/${path}`, token);
+    const response = await this.call(`${this.api}/${path}`, token);
     if (response.status === 401 || response.status === 403) {
       this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
+      this.forgetGradebook(userId);
       fail('UNAUTHORIZED', 'Schoology no longer lets Quasar in. Connect it again.');
     }
     if (!response.ok) { console.error(`[schoology] ${path.split('?')[0].replace(/\d+/g, ':id')} returned HTTP ${response.status}`); fail('SERVICE_UNAVAILABLE', 'Schoology didn’t answer. Try again in a minute.'); }
@@ -190,7 +219,7 @@ export class SchoologyService {
     const config = this.requireConfig();
     const origin = (this.options.origin ?? process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
     if (!/^https?:\/\//.test(origin)) fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
-    const request = await this.tokenFrom(await this.call(`${API}/oauth/request_token`, null), 'request_token');
+    const request = await this.tokenFrom(await this.call(`${this.api}/oauth/request_token`, null), 'request_token');
     this.db.prepare(`INSERT INTO schoology_oauth_states(user_id,request_token,secret_encrypted,created_at) VALUES(?,?,?,?)
       ON CONFLICT(user_id) DO UPDATE SET request_token=excluded.request_token,secret_encrypted=excluded.secret_encrypted,created_at=excluded.created_at`)
       .run(userId, request.token, encrypt(request.secret, this.secret()), new Date().toISOString());
@@ -213,7 +242,7 @@ export class SchoologyService {
     }
     let requestSecret: string;
     try { requestSecret = decrypt(row!.secret_encrypted, this.secret()); } catch { return fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.'); }
-    const access = await this.tokenFrom(await this.call(`${API}/oauth/access_token`, { token: row!.request_token, secret: requestSecret }), 'access_token');
+    const access = await this.tokenFrom(await this.call(`${this.api}/oauth/access_token`, { token: row!.request_token, secret: requestSecret }), 'access_token');
     // A premature finish or a temporary Schoology failure must not discard the request token.
     // Match the token too, so an older response cannot erase a connection started in another tab.
     this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=? AND request_token=?').run(userId, row!.request_token);
@@ -225,6 +254,7 @@ export class SchoologyService {
       ON CONFLICT(user_id) DO UPDATE SET token_encrypted=excluded.token_encrypted,schoology_uid=excluded.schoology_uid,name=excluded.name,connected_at=excluded.connected_at`)
       .run(userId, encrypt(JSON.stringify(access), this.secret()), uid, name, new Date().toISOString());
     this.service.audit(userId, 'schoology.connect', null, {});
+    this.forgetGradebook(userId);
     return this.grades(userId);
   }
 
@@ -240,7 +270,7 @@ export class SchoologyService {
     const known = new Set(((listed as { section?: { id?: unknown }[] })?.section ?? []).map(section => String(section.id)));
     const missing = [...new Set(((grades as { section?: { section_id?: unknown }[] })?.section ?? []).map(section => String(section.section_id)))]
       .filter(id => /^\d+$/.test(id) && !known.has(id)).slice(0, MISSING_SECTION_LOOKUPS);
-    const extra = await Promise.all(missing.map(id => this.call(`${API}/sections/${id}`, token)
+    const extra = await Promise.all(missing.map(id => this.call(`${this.api}/sections/${id}`, token)
       .then(response => response.ok ? response.json() as Promise<unknown> : null).catch(() => null)));
     return { grades, sections: [...((listed as { section?: RawSection[] })?.section ?? []), ...(extra.filter(Boolean) as RawSection[])] };
   }
@@ -263,7 +293,7 @@ export class SchoologyService {
       const body = await response.json().catch(() => null) as { links?: { next?: unknown } } & Record<string, unknown> | null;
       entries.push(...((body?.[field] as Record<string, unknown>[] | undefined) ?? []));
       const link = body?.links?.next;
-      next = typeof link === 'string' && link.startsWith(`${API}/`) ? link : null;
+      next = typeof link === 'string' && link.startsWith(`${this.api}/`) ? link : null;
     }
     return entries;
   }
@@ -295,7 +325,7 @@ export class SchoologyService {
     // Not ?section_id=: filtered, Schoology leaves out every ungraded assignment, which is what the what-ifs are about.
     const [grades, assignments] = await Promise.all([
       this.json(userId, `users/${row.schoology_uid}/grades`, token),
-      this.pages(`${API}/sections/${sectionId}/assignments?limit=200`, 'assignment', token),
+      this.pages(`${this.api}/sections/${sectionId}/assignments?limit=200`, 'assignment', token),
     ]);
     const section = ((grades as { section?: { section_id?: unknown }[] })?.section ?? []).find(entry => String(entry.section_id) === sectionId)
       ?? fail('BAD_REQUEST', 'Schoology has no grades for that class. Refresh and try again.');
@@ -307,11 +337,125 @@ export class SchoologyService {
     });
     let titles = this.db.prepare('SELECT course_title, section_title FROM schoology_sections WHERE user_id=? AND section_id=?').get(userId, sectionId) as { course_title: string; section_title: string } | undefined;
     if (!titles) {
-      const found = await this.call(`${API}/sections/${sectionId}`, token).then(response => response.ok ? response.json() as Promise<RawSection> : null).catch(() => null);
+      const found = await this.call(`${this.api}/sections/${sectionId}`, token).then(response => response.ok ? response.json() as Promise<RawSection> : null).catch(() => null);
       if (found) titles = { course_title: text(found.course_title), section_title: text(found.section_title) };
     }
     const title = titles ? [titles.course_title, titles.section_title].filter(Boolean).filter((part, index, all) => index === 0 || !all[0].includes(part)).join(': ') : '';
     return classGradesFromSchoology(section, [...assignments, ...fromTasks], title || 'Class');
+  }
+
+  private get gradebooks(): GradebookCache { return this.options.gradebooks ?? GRADEBOOKS; }
+  private forgetGradebook(userId: string): void { this.gradebooks.done.delete(userId); this.gradebooks.reading.delete(userId); }
+
+  /** Titles and due dates from the member's own imported tasks, for assignments a section won't list. */
+  private taskAssignments(userId: string): { id: string; title: string; due: string }[] {
+    return (this.db.prepare(`SELECT data FROM entities WHERE owner_id=? AND kind='task' AND deleted=0`).all(userId) as { data: string }[]).flatMap(({ data }) => {
+      const task = JSON.parse(data) as { title?: string; dueDate?: string | null; notes?: string; imported?: { url?: string | null } };
+      const key = schoologyItemKey(task);
+      return key?.startsWith('assignment:') && typeof task.title === 'string' ? [{ id: key.slice(11), title: task.title, due: task.dueDate ?? '' }] : [];
+    });
+  }
+
+  /** Every graded class's gradebook in one pass: the grades once, then each section's assignment list a few at a time. */
+  private async readGradebook(userId: string, row: { schoology_uid: string }, token: Token): Promise<CachedGradebook> {
+    const { grades, sections } = await this.gradesAndSections(userId, row, token);
+    const summaries = new Map(summarizeGrades(grades, { section: sections }).map(entry => [entry.sectionId, entry]));
+    const titles = new Map(sections.map(section => [String(section.id), { courseTitle: text(section.course_title), sectionTitle: text(section.section_title) }]));
+    const raw = [...new Map(((grades as { section?: { section_id?: unknown }[] })?.section ?? [])
+      .filter(section => /^\d{1,20}$/.test(String(section.section_id))).map(section => [String(section.section_id), section])).values()].slice(0, GRADEBOOK_SECTIONS);
+    const fromTasks = this.taskAssignments(userId);
+    const classes: Omit<GradebookClass, 'classId'>[] = new Array(raw.length);
+    let next = 0;
+    const worker = async () => {
+      for (let index = next++; index < raw.length; index = next++) {
+        const sectionId = String(raw[index].section_id);
+        const assignments = await this.pages(`${this.api}/sections/${sectionId}/assignments?limit=200`, 'assignment', token);
+        const known = new Set(assignments.map(entry => String(entry.id)));
+        const summary = summaries.get(sectionId);
+        classes[index] = {
+          detail: classGradesFromSchoology(raw[index], [...assignments, ...fromTasks.filter(entry => !known.has(entry.id))], summary?.title ?? 'Untitled class'),
+          grade: summary?.grade ?? null, graded: summary?.graded ?? 0,
+        };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(GRADEBOOK_PARALLEL, raw.length) }, worker));
+    classes.sort((a, b) => a.detail.title.localeCompare(b.detail.title));
+    return { uid: row.schoology_uid, at: this.now().getTime(), classes, titles };
+  }
+
+  private async cachedGradebook(userId: string, row: { schoology_uid: string; token_encrypted: string }, force: boolean): Promise<CachedGradebook> {
+    const { done, reading } = this.gradebooks;
+    const hit = done.get(userId);
+    const age = hit ? this.now().getTime() - hit.at : Infinity;
+    if (hit && hit.uid === row.schoology_uid && age >= 0 && age < (force ? FORCED_SYNC_MS : GRADEBOOK_FRESH_MS)) return hit;
+    const running = reading.get(userId);
+    if (running) return running;
+    const read = this.readGradebook(userId, row, this.token(userId, row)).then(book => {
+      // Still connected to the same Schoology account when the read came back, or the answer is dropped.
+      if (this.connection(userId)?.schoology_uid === book.uid) {
+        if (done.size >= GRADEBOOK_CACHE_MEMBERS) for (const [key, entry] of done) if (this.now().getTime() - entry.at >= GRADEBOOK_FRESH_MS) done.delete(key);
+        if (done.size < GRADEBOOK_CACHE_MEMBERS) done.set(userId, book);
+      }
+      return book;
+    }).finally(() => { if (reading.get(userId) === read) reading.delete(userId); });
+    reading.set(userId, read);
+    return read;
+  }
+
+  /** The member's saved goals by Schoology section. A row that no longer reads as a goal is left out. */
+  private goals(userId: string): Record<string, SavedGoal> {
+    const rows = this.db.prepare('SELECT section_id, goal, plan FROM schoology_grade_goals WHERE user_id=?').all(userId) as { section_id: string; goal: string | null; plan: string | null }[];
+    const parse = <T>(schema: { safeParse: (value: unknown) => { success: boolean; data?: T } }, json: string | null): T | null => {
+      if (!json) return null;
+      try { const parsed = schema.safeParse(JSON.parse(json)); return parsed.success ? parsed.data as T : null; } catch { return null; }
+    };
+    const goals: Record<string, SavedGoal> = {};
+    for (const entry of rows) {
+      const saved = { goal: parse<GradeGoal>(gradeGoalSchema, entry.goal), plan: parse<PlanTarget>(planTargetSchema, entry.plan) };
+      if (saved.goal || saved.plan) goals[entry.section_id] = saved;
+    }
+    return goals;
+  }
+
+  /**
+   * Classes → Grades: every graded class's gradebook, read from Schoology and kept only in memory for
+   * GRADEBOOK_FRESH_MS, with the member's saved goals (the one thing Quasar stores) read fresh each time.
+   */
+  async gradebook(userId: string, raw: z.input<typeof gradebookSchema> = {}): Promise<Gradebook> {
+    this.requireBeta(userId);
+    const { force } = gradebookSchema.parse(raw);
+    const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
+    const book = await this.cachedGradebook(userId, row, force === true);
+    const personal = this.personalClasses(userId);
+    const chosen = new Map((this.db.prepare('SELECT section_id, class_id FROM schoology_sections WHERE user_id=? AND chosen=1').all(userId) as { section_id: string; class_id: string | null }[]).map(entry => [entry.section_id, entry.class_id]));
+    const classFor = (sectionId: string) => {
+      if (chosen.has(sectionId)) { const classId = chosen.get(sectionId); return classId && personal.some(entry => entry.id === classId) ? classId : null; }
+      const titles = book.titles.get(sectionId);
+      return titles ? matchSectionClass(titles, personal) : null;
+    };
+    return { name: row.name, checkedAt: new Date(book.at).toISOString(), goals: this.goals(userId), classes: book.classes.map(entry => ({ ...entry, classId: classFor(entry.detail.sectionId) })) };
+  }
+
+  /**
+   * Saves, changes or clears (goal: null) the member's goal for one of their own Schoology classes. The class must
+   * be in the gradebook Schoology gives this member, and a plan must name work or a category that class really has.
+   */
+  async setGoal(userId: string, raw: z.input<typeof gradeGoalInputSchema>): Promise<{ sectionId: string } & SavedGoal> {
+    this.requireBeta(userId);
+    const input = gradeGoalInputSchema.parse(raw);
+    const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
+    const mine = (await this.cachedGradebook(userId, row, false)).classes.find(entry => entry.detail.sectionId === input.sectionId)?.detail
+      ?? fail('FORBIDDEN', 'That class isn’t in your Schoology grades. Refresh and try again.');
+    const plan = input.plan;
+    if (plan?.kind === 'item' && !mine.items.some(item => item.id === plan.id) && !mine.exams.some(exam => exam.id === plan.id)) fail('BAD_REQUEST', 'That assignment isn’t in this class any more. Pick another one.');
+    if (plan?.kind === 'extra' && !mine.categories.some(category => category.id === plan.categoryId)) fail('BAD_REQUEST', 'That category isn’t in this class any more. Pick another one.');
+    const before = this.goals(userId)[input.sectionId] ?? { goal: null, plan: null };
+    const next: SavedGoal = { goal: input.goal, plan: plan === undefined ? before.plan : plan };
+    if (!next.goal && !next.plan) this.db.prepare('DELETE FROM schoology_grade_goals WHERE user_id=? AND section_id=?').run(userId, input.sectionId);
+    else this.db.prepare(`INSERT INTO schoology_grade_goals(user_id,section_id,goal,plan,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(user_id,section_id) DO UPDATE SET goal=excluded.goal,plan=excluded.plan,updated_at=excluded.updated_at`)
+      .run(userId, input.sectionId, next.goal ? JSON.stringify(next.goal) : null, next.plan ? JSON.stringify(next.plan) : null, this.now().toISOString());
+    return { sectionId: input.sectionId, ...next };
   }
 
   /**
@@ -322,11 +466,11 @@ export class SchoologyService {
     const token = this.token(userId, row);
     const items = new Map<string, string>();
     for (const id of this.rememberSections(userId, (await this.gradesAndSections(userId, row, token)).sections)) {
-      for (const entry of await this.pages(`${API}/sections/${id}/events?limit=200`, 'event', token)) {
+      for (const entry of await this.pages(`${this.api}/sections/${id}/events?limit=200`, 'event', token)) {
         if (/^\d{1,20}$/.test(String(entry.id))) items.set(`event:${entry.id}`, id);
         if (/^\d{1,20}$/.test(String(entry.assignment_id ?? ''))) items.set(`assignment:${entry.assignment_id}`, id);
       }
-      for (const entry of await this.pages(`${API}/sections/${id}/assignments?limit=200`, 'assignment', token)) {
+      for (const entry of await this.pages(`${this.api}/sections/${id}/assignments?limit=200`, 'assignment', token)) {
         if (/^\d{1,20}$/.test(String(entry.id))) items.set(`assignment:${entry.id}`, id);
       }
     }
@@ -468,7 +612,7 @@ export class SchoologyService {
         for (const item of (section.period ?? []).flatMap(period => period.assignment ?? [])) if (item.grade !== null && item.grade !== undefined && item.grade !== '') graded.add(String(item.assignment_id));
       }
       for (const sectionId of this.rememberSections(userId, sections)) {
-        for (const assignment of await this.pages(`${API}/sections/${sectionId}/assignments?limit=200`, 'assignment', token)) {
+        for (const assignment of await this.pages(`${this.api}/sections/${sectionId}/assignments?limit=200`, 'assignment', token)) {
           if (/^\d{1,20}$/.test(String(assignment.id))) fetched.push({ sectionId, assignment });
         }
       }
@@ -567,7 +711,7 @@ export class SchoologyService {
     let changed = 0;
     for (const key of keys) {
       const { sectionId, assignment } = byId.get(key.slice('assignment:'.length))!;
-      const response = await this.call(`${API}/sections/${sectionId}/submissions/${assignment.grade_item_id}/${uid}`, token).catch(() => null);
+      const response = await this.call(`${this.api}/sections/${sectionId}/submissions/${assignment.grade_item_id}/${uid}`, token).catch(() => null);
       if (!response?.ok || !turnedIn(await response.json().catch(() => null))) continue;
       changed += this.db.transaction(() => {
         this.db.prepare(`INSERT INTO schoology_items(user_id,item_key,section_id,submitted) VALUES(?,?,?,1)
@@ -600,7 +744,8 @@ export class SchoologyService {
     this.service.user(userId);
     this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
     this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
-    // Section choices, the assignment index, imports and turn-ins seen all stay, so reconnecting doesn't duplicate tasks
+    this.forgetGradebook(userId);
+    // Grade goals, section choices, the assignment index, imports and turn-ins seen all stay, so reconnecting doesn't duplicate tasks
     // or check off again ones the member reopened.
     this.service.audit(userId, 'schoology.disconnect', null, {});
     return this.status(userId);

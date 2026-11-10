@@ -896,6 +896,15 @@ function migrate(db: Db): void {
   addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('schoology_items', 'submitted', 'INTEGER NOT NULL DEFAULT 0');
+  // Grade goals (Classes → Grades, SchoologyService.setGoal): the one thing about grades Quasar stores. Per member
+  // and Schoology section, a goal as JSON ({kind:'letter',letter} or {kind:'percent',percent}) and the assignment the
+  // plan leans on. A member with no row simply has no goal yet. IF NOT EXISTS for the same reason as above.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_grade_goals (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section_id TEXT NOT NULL,
+      goal TEXT, plan TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, section_id)
+    );
+  `);
   // Both successful labels and inconclusive answers survive reloads; unchanged tasks do not spend another sort.
   db.exec(`CREATE TABLE IF NOT EXISTS ai_sort_checks (
     owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

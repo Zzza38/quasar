@@ -7,7 +7,7 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
-import { SchoologyService, gradeDetailSchema, schoologyFinishSchema, schoologySettingsSchema, schoologySyncSchema, sectionClassSchema } from './schoology';
+import { SchoologyService, gradeDetailSchema, gradeGoalInputSchema, gradebookSchema, schoologyFinishSchema, schoologySettingsSchema, schoologySyncSchema, sectionClassSchema } from './schoology';
 import { scanProgress, withScanProgress } from './scan-progress';
 import { BillingService, checkoutSchema, stripeConfig } from './billing';
 import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
@@ -288,6 +288,9 @@ export const appRouter = t.router({
     disconnect: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).disconnect(ctx.userId)),
     sync: accountScoped.input(schoologySyncSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).sync(ctx.userId, input)),
     gradeDetail: accountScoped.input(gradeDetailSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).gradeDetail(ctx.userId, input)),
+    // Classes → Grades: every class's gradebook in one read, and the member's own goal per class.
+    gradebook: accountScoped.input(gradebookSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).gradebook(ctx.userId, input)),
+    setGoal: accountScoped.input(gradeGoalInputSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setGoal(ctx.userId, input)),
     setSettings: accountScoped.input(schoologySettingsSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSettings(ctx.userId, input)),
     sections: authenticated.query(({ ctx }) => new SchoologyService(ctx.service).sections(ctx.userId)),
     setSectionClass: accountScoped.input(sectionClassSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSectionClass(ctx.userId, input)),

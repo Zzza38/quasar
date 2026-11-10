@@ -19,14 +19,16 @@ import { Icon } from '../icon';
 import { editSchedule, ScheduleLockButton } from '../schedule-lock';
 import { AdjustmentsList, BellTimeChoice, CycleDayAdjustmentSheet, DateAdjustmentSheet, PrivateScheduleSheet, effectiveSchedule } from '../overrides';
 
-import { Button, Callout, Chip, EmptyState, Field, Hint, Input, Modal, PageHeader, Panel, Section, Select, Spacer } from '../primitives';
+import { Button, Callout, Chip, EmptyState, Field, Hint, Input, Modal, PageHeader, Panel, Section, Segmented, Select, Spacer } from '../primitives';
 import { Card } from '../ui/card';
 import { ClassColorPicker } from '../class-color-picker';
 import { ColorPicker } from '../ui/color-picker';
 import { SchoolDirectory } from '../school-directory';
 import { ScanScheduleSheet } from '../scan-schedule';
 import { ConnectScheduleFeedSheet, ScheduleFeedPanel } from '../schedule-feed';
-import { SchoologyGradesPanel } from '../schoology-grades';
+import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
+import { Beta, useBeta } from '../betas';
+import { GradesTab } from '../grades';
 
 /** The white initial on a class avatar: light class colours are darkened just enough for 4.5:1, as on the Now card. */
 const initialBackground = (dot: string) => { const base = heroBase(dot); return `linear-gradient(135deg, ${base}, color-mix(in srgb, ${base} 75%, #0b1020))`; };
@@ -52,6 +54,12 @@ export function ClassesView({ state }: { state: AppState }) {
   const [correction, setCorrection] = useState<(ProposalSeed & { onSaved?: () => void }) | null>(null);
   const correctSchool = (next: Schedule, onSaved?: () => void) => setCorrection({ schedule: next, onSaved });
   const { locked, voting } = schoolLocks(state.context.school);
+  // Classes has two tabs for members of the Schoology beta: the timetable, and Grades (src/components/grades.tsx).
+  // Schoology sends a member back to /classes?schoology=return, which belongs to Grades.
+  const gradesBeta = useBeta(SCHOOLOGY_BETA);
+  const tab: 'timetable' | 'grades' = gradesBeta && (state.params.get('tab') === 'grades' || state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return') ? 'grades' : 'timetable';
+  const tabs = gradesBeta && <Segmented label="Classes view" value={tab} onChange={(next) => state.navigate('classes', next === 'grades' ? { tab: 'grades' } : undefined)}
+    options={[{ value: 'timetable', label: 'Timetable' }, { value: 'grades', label: 'Grades' }]} />;
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPending, setResetPending] = useState(false);
   // "Wrong time?" links (openBellTimes) arrive with ?private=open; open the sheet once and drop the param.
@@ -90,18 +98,19 @@ export function ClassesView({ state }: { state: AppState }) {
   const current = editing && editing !== 'new' ? personal.classes.find((entry) => entry.id === editing) ?? null : null;
 
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-5 animate-in fade-in-0 duration-300">
-    <PageHeader title="Classes" eyebrow="Your timetable" description={personal.classes.length > 0 ? `${personal.classes.length} ${personal.classes.length === 1 ? 'class' : 'classes'}` : undefined}
-      actions={<>{scanEnabled ? <Button icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import schedule</Button>
+    <PageHeader title="Classes" eyebrow="Your timetable" description={tab === 'timetable' && personal.classes.length > 0 ? `${personal.classes.length} ${personal.classes.length === 1 ? 'class' : 'classes'}` : undefined}
+      actions={tab === 'grades' ? undefined : <>{scanEnabled ? <Button icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import schedule</Button>
         : !feedConnected && <Button icon="calendar" disabled={!state.online || !state.personalValid} onClick={() => editSchedule(state, () => setVeracrossOpen(true))}>Connect Veracross</Button>}<Button icon="search" onClick={() => setDirectoryOpen(true)}>Browse school classes</Button><Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add class</Button></>} />
     {directoryOpen && <SchoolDirectory schoolId={state.context.school.id} online={state.online} personal={personal} onClose={() => setDirectoryOpen(false)} onAdd={async (classes) => {
       if (!state.personalValid) throw new Error('Retry sync before changing your saved classes.');
       const added = classes.filter(cls => !personal.classes.some(existing => existing.id === cls.id || existing.directoryId === cls.directoryId));
       await state.savePersonal({ ...personal, classes: [...personal.classes, ...added] });
     }} />}
+    {tab === 'grades' ? <Beta id={SCHOOLOGY_BETA}><GradesTab state={state} tabs={tabs} /></Beta> : <>
+    {tabs}
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
     {!state.personalValid && <Callout tone="warning" icon="alert">Your saved personal schedule could not be read. Retry sync before editing.</Callout>}
     <ScheduleFeedPanel state={state} />
-    <SchoologyGradesPanel state={state} />
 
     {personal.classes.length === 0 && <Card><EmptyState icon="book" title="No classes yet" action={<div className="flex flex-wrap justify-center gap-2"><Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add your first class</Button><Button icon="search" onClick={() => setDirectoryOpen(true)}>Browse the directory</Button>{scanEnabled && <Button icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import a schedule PDF</Button>}</div>}>Add the classes you take, then drop each one onto its period in the timetable.</EmptyState></Card>}
     {personal.classes.length > 0 && <ul data-attention-zone="classes-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Your classes">
@@ -171,6 +180,7 @@ export function ClassesView({ state }: { state: AppState }) {
         </div>
       </Panel>}
     </Section>
+    </>}
 
     <ClassSheet key={editing ?? 'closed'} schoolId={state.context.school.id} online={state.online} personal={personal} open={editing !== null} onClose={() => setEditing(null)} initial={editing === 'new' ? { id: '', name: '', room: '', teacher: '' } : current} current={editing === 'new' ? undefined : current} usedIds={personal.classes.map((cls) => cls.id)}
       onSave={async (value) => {
