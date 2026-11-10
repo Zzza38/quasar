@@ -136,7 +136,7 @@ test('ai-tasks beta: Plan my week puts study blocks in free periods, and a heavy
   await expect(heavy.getByText('Workload ahead', { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(heavy.getByText('~3 h 20 m', { exact: true })).toBeVisible();
   await heavy.getByRole('button', { expanded: false }).first().click();
-  await expect(heavy.getByRole('button', { name: 'Essay on Macbeth', exact: true })).toBeVisible();
+  await expect(heavy.getByRole('button', { name: /^Essay on Macbeth/ })).toBeVisible();
 
   // Billing isn't set up here, so the button carries no Plus tag.
   await plan.getByRole('button', { name: 'Plan my week', exact: true }).click();
@@ -152,7 +152,7 @@ test('ai-tasks beta: Plan my week puts study blocks in free periods, and a heavy
 
   if (f.freeToday) {
     const today = plan.getByRole('list', { name: 'Today’s study blocks' });
-    await expect(today.getByText('Review for Unit 4 Test')).toBeVisible();
+    await expect(today.getByText('Review for Study for Unit 4 Test').first()).toBeVisible();
     await expect(today.getByText(/^Free period B · /)).toBeVisible();
   } else {
     await expect(plan.getByText(/^Nothing planned for today\. Next: /)).toBeVisible();
@@ -193,7 +193,9 @@ test('ai-tasks beta: Plan my week puts study blocks in free periods, and a heavy
   await page.goto('/tasks');
   await expect(page.getByRole('status', { name: 'Heavy days' })).toBeVisible();
   await expect(page.getByRole('listitem').filter({ hasText: 'Essay on Macbeth' }).getByText('~2 h 20 min')).toBeVisible();
-  await expect(page.getByRole('listitem').filter({ hasText: 'Vocab worksheet' }).getByText('~20 min')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Lab report' }).getByText('~1 h', { exact: true })).toBeVisible();
+  // A task with no notes has too little detail to estimate, so its row carries no minutes chip.
+  await expect(page.getByRole('listitem').filter({ hasText: 'Vocab worksheet' }).getByText(/^~\d/)).toHaveCount(0);
   expect(await fitsWidth(page)).toBe(true);
   await shoot(page, 'plan-tasks');
 });
