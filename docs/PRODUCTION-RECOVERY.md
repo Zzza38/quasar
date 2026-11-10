@@ -19,6 +19,7 @@ Other releases have gone on top of the recovery since. Each one is a branch that
 3. `release/logo-votes-20261110` at `3a0ff65`, which adds school logo votes (migration 35).
 4. `release/rotation-dates-20261110` at `b4e95cc`, which merges master (the second school day for everyone, PR #82) and adds rotation day dates to the school hub.
 5. `release/grades-20261110`, in the worktree `/home/zion/.cache/quasar-grades-release`, which adds Classes → Grades to the `schoology-connect` beta.
+6. `release/classes-board-20261110`, in the worktree `/home/zion/.cache/quasar-classes-board-release`, which merges `t3/classes-page-five-mockups`: the Classes page as one board (class list beside one week of the timetable) for the public `classes-board` beta. Its merge keeps the Grades tab: the board replaces only the Timetable tab's cards and stacked weeks.
 
 `/home/zion/.cache/quasar-LIVE-SOURCE.txt` names the build that is live and the worktree it came from. Every session that deploys rewrites it, so read it first: several sessions deployed within an hour on November 10, and the live build changed three times while the Grades release was being built.
 
