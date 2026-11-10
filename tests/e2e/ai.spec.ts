@@ -243,7 +243,7 @@ test('ai-tasks beta: the AI merges a sure duplicate, keeps a maybe for review, a
   await expect(page.getByText('possible duplicate it wasn’t sure enough to merge')).toBeVisible();
   // One copy is left, with the class and notes from the other.
   await expect(page.getByRole('button', { name: /^Edit chapter 5 homework/i })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Review' }).first().click();
+  await page.getByRole('status').filter({ hasText: 'AI merged' }).getByRole('button', { name: 'Review', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Duplicates' });
   const history = sheet.getByRole('list', { name: 'Merge history' });
   await expect(history.getByText('AI automatically merged 2 tasks', { exact: true })).toBeVisible();
