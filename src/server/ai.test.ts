@@ -70,9 +70,9 @@ describe('AI task helpers', () => {
       task('t3', 'Worksheet'),
     ] });
     expect(result.suggestions).toEqual([
-      { id: 't1', classId: spanish, priority: 'high', reason: 'Quiz, due soon', sure: true },
+      { id: 't1', classId: spanish, priority: 'high', workLocation: 'in-class', reason: 'Quiz, due soon', sure: true },
       // An unknown class becomes "no class", which is never "sure"; an unknown priority falls back to normal.
-      { id: 't2', classId: null, priority: 'normal', reason: 'x', sure: false },
+      { id: 't2', classId: null, priority: 'normal', workLocation: 'in-class', reason: 'x', sure: false },
       // A class the AI isn't sure of is a guess, and a guess is dropped.
       { id: 't3', classId: null, priority: 'normal', reason: 'Maybe Biology', sure: false },
     ]);
@@ -96,6 +96,17 @@ describe('AI task helpers', () => {
     f.db.prepare("UPDATE entities SET data=? WHERE owner_id=? AND id='personal'").run(JSON.stringify(emptyPersonalSchedule()), f.student);
     await expect(f.ai.sort(f.student, { tasks: [task('t1', 'Quiz')] })).rejects.toThrow('Add your classes first');
     expect(f.fetcher).not.toHaveBeenCalled();
+  });
+
+  it('remembers an inconclusive sort across calls and service instances, then rechecks changed content', async () => {
+    const f = fixture({ fetcher: vi.fn<AiFetch>().mockImplementation(async () => reply({ tasks: [] })) });
+    const input = { tasks: [task('t1', 'Worksheet')] };
+    for (let count = 0; count < 5; count++) expect(await f.ai.sort(f.student, input)).toEqual({ suggestions: [] });
+    const reloaded = new AiService(f.service, { config: server, fetcher: f.fetcher, inBeta: () => true });
+    expect(await reloaded.sort(f.student, input)).toEqual({ suggestions: [] });
+    expect(f.fetcher).toHaveBeenCalledTimes(1);
+    await reloaded.sort(f.student, { tasks: [task('t1', 'Worksheet', { notes: 'Complete 10 questions at home' })] });
+    expect(f.fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('limits the server’s model per day and per hour, before sending', async () => {
@@ -176,6 +187,17 @@ describe('AI task helpers', () => {
     expect(() => interpretSort('not json', [task('t1', 'Quiz')], emptyPersonalSchedule())).toThrow('unexpected format');
   });
 
+  it('reads work-location labels independently of class confidence and rejects invented labels', () => {
+    const results = interpretSort(JSON.stringify({ tasks: [
+      { id: 't1', classId: null, priority: 'normal', workLocation: 'in-class', sure: false },
+      { id: 't2', classId: null, priority: 'normal', workLocation: 'out-of-class', sure: false },
+      { id: 't3', classId: null, priority: 'normal', workLocation: 'wherever', sure: false },
+    ] }), [task('t1', 'In Class Writing'), task('t2', 'Finish the lab notebook'), task('t3', 'Worksheet')], emptyPersonalSchedule());
+    expect(results[0]).toMatchObject({ workLocation: 'in-class', classId: null });
+    expect(results[1]).toMatchObject({ workLocation: 'out-of-class' });
+    expect(results[2]).not.toHaveProperty('workLocation');
+  });
+
   it('runs the owner, and only the owner, on the ChatGPT plan through Codex', async () => {
     expect(ownerCodexConfig({})).toBeNull();
     expect(ownerCodexConfig({ AI_OWNER_CODEX_HOME: '/home/q/.config/quasar-codex' })).toMatchObject({ home: '/home/q/.config/quasar-codex', model: 'gpt-6-luna', reasoning: 'low' });
@@ -186,7 +208,7 @@ describe('AI task helpers', () => {
     // The owner's daily free quota is used up, but the ChatGPT plan isn't counted against it.
     for (let i = 0; i < AI_SORT_DAILY_LIMIT; i++) owner.service.audit(owner.student, 'ai.sort', null, { own: 0 }, new Date(Date.now() - 2 * 3_600_000).toISOString());
     const result = await owner.ai.sort(owner.student, { tasks: [task('t1', 'Quiz Unidad 1')] });
-    expect(result.suggestions).toEqual([{ id: 't1', classId: spanish, priority: 'high', reason: 'Quiz', sure: true }]);
+    expect(result.suggestions).toEqual([{ id: 't1', classId: spanish, priority: 'high', workLocation: 'in-class', reason: 'Quiz', sure: true }]);
     expect(owner.fetcher).not.toHaveBeenCalled();
     const [config, prompt, schema, deadline] = runCodex.mock.calls[0];
     expect(config).toBe(codex);

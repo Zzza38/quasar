@@ -20,6 +20,25 @@ export function schoologyItemKey(task: { notes?: string; imported?: { url?: stri
   return null;
 }
 
+/** Assignment links live in calendar metadata or in Schoology's description footer on older/API imports. */
+export function schoologyItemUrl(task: { notes?: string; imported?: { url?: string | null } | null }, taskId?: string | null): string | null {
+  const assignmentId = /^sgy_(\d{1,20})$/.exec(taskId ?? '')?.[1];
+  const fallback = assignmentId ? `https://app.schoology.com/assignment/${assignmentId}` : null;
+  const sourceLinks = [...(task.notes ?? '').matchAll(/(?:^|\n)\s*-?\s*Link:\s*(https?:\/\/[^\s<>"']+)/gi)].map(match => match[1]);
+  const candidates = [task.imported?.url ?? '', ...sourceLinks, fallback ?? '', ...(task.notes?.match(/https?:\/\/[^\s<>"']+/gi) ?? [])];
+  for (const candidate of candidates) {
+    try {
+      const url = new URL(candidate.replace(/[).,;!?]+$/, ''));
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      if (url.hostname !== 'schoology.com' && !url.hostname.endsWith('.schoology.com')) continue;
+      if (!/^\/(assignment|event)\/\d{1,20}(?:\/|$)/i.test(url.pathname)) continue;
+      url.protocol = 'https:';
+      return url.toString();
+    } catch { /* A malformed link is not an assignment URL. */ }
+  }
+  return null;
+}
+
 /** "Algebra II B", "Spanish 2 A block", "Biology - Section 3" without the trailing section label. */
 const SECTION_SUFFIX = /(?:\s+|\s*[-–:(]\s*)(?:[A-Z]|[A-Z\d]{1,2}\s+block|block\s+[A-Z\d]{1,2}|(?:section|sec\.?|period|per\.?)\s*[A-Z\d]{1,3})\)?$/i;
 const stripSection = (title: string) => title.replace(SECTION_SUFFIX, '').trim();

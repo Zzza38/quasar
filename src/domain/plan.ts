@@ -89,7 +89,7 @@ export function formatLoad(minutes: number): string {
   return hours ? `${hours} h${rest ? ` ${rest} m` : ''}` : `${rest} m`;
 }
 
-export type CrunchTask = { id: string; title: string; dueDate: string | null; completed: boolean };
+export type CrunchTask = { id: string; title: string; dueDate: string | null; completed: boolean; workLocation?: 'in-class' | 'out-of-class' };
 export type Crunch = { date: string; minutes: number; taskId: string; title: string; startDate: string };
 
 /**
@@ -100,7 +100,7 @@ export function crunchDays(tasks: CrunchTask[], minutesOf: (id: string) => numbe
   const load = new Map<string, Array<{ task: CrunchTask; minutes: number }>>();
   for (const task of tasks) {
     const minutes = minutesOf(task.id);
-    if (task.completed || !task.dueDate || minutes === undefined) continue;
+    if (task.completed || task.workLocation === 'in-class' || !task.dueDate || minutes === undefined) continue;
     const offset = daysBetween(today, task.dueDate);
     if (offset < 0 || offset >= days) continue;
     load.set(task.dueDate, [...(load.get(task.dueDate) ?? []), { task, minutes }]);

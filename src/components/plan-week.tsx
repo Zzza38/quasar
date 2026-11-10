@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { AI_BETA } from '@/domain/ai';
-import { PLAN_DAYS, PLAN_LOOKAHEAD_DAYS, PLAN_TASKS_MAX, crunchDays, crunchMessage, isMissed, type PlanBlock } from '@/domain/plan';
+import { workLocationOf } from '@/domain/task-work';
+import { PLAN_DAYS, PLAN_LOOKAHEAD_DAYS, PLAN_TASKS_MAX, crunchDays, formatLoad, isMissed, type PlanBlock } from '@/domain/plan';
 import { addDays, daysBetween, formatDate, formatMinutes, formatRange, relativeDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { clockTime, sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
@@ -62,7 +63,7 @@ const estimateKey = (item: TaskItem) => `${item.id}\0${item.task.title}\0${item.
 
 /** Open tasks due in the next two weeks, soonest first: the ones worth an estimate. */
 export function estimateCandidates(items: TaskItem[], today: string): TaskItem[] {
-  return sortByDue(items.filter((item) => !item.task.completed && item.task.dueDate)).filter((item) => {
+  return sortByDue(items.filter((item) => !item.task.completed && item.task.dueDate && workLocationOf(item.task) !== 'in-class')).filter((item) => {
     const days = daysBetween(today, item.task.dueDate!);
     return days >= 0 && days <= PLAN_LOOKAHEAD_DAYS;
   });
@@ -104,23 +105,41 @@ function useEstimates(state: AppState, enabled: boolean) {
 export function EstimateChip({ item }: { item: TaskItem }) {
   const { estimates } = useStore();
   const minutes = estimates.get(estimateKey(item));
-  if (!minutes || item.task.completed) return null;
+  if (!minutes || item.task.completed || workLocationOf(item.task) === 'in-class') return null;
   return <span className="inline-flex items-center gap-1" title="Time estimate from AI"><Icon name="clock" size={11} strokeWidth={2.4} />~{formatMinutes(minutes)}</span>;
 }
 
-/** "Wednesday looks heavy: 3 h 20 m. Start “Essay” Monday." for the next heavy days, on Today and Tasks. */
+/** Busy due dates, their estimated workload, and an earlier starting point for the largest task. */
 export function CrunchNotice({ state }: { state: AppState }) {
   const status = useAiReady();
   const { minutesOf, candidates } = useEstimates(state, !!status && state.online);
+  const [expanded, setExpanded] = useState<string[]>([]);
   if (!status) return null;
   const byId = new Map(candidates.map((item) => [item.id, item]));
   const crunches = crunchDays(candidates.map(({ id, task }) => ({ id, title: task.title, dueDate: task.dueDate, completed: task.completed })), (id) => { const item = byId.get(id); return item ? minutesOf(item) : undefined; }, state.today).slice(0, 2);
   if (crunches.length === 0) return null;
-  return <div role="status" aria-label="Heavy days" className="flex items-start gap-2.5 rounded-2xl bg-muted/70 px-3.5 py-3 text-[13.5px] leading-snug text-foreground/85 ring-1 ring-inset ring-foreground/[0.04]">
-    <Icon name="clock" size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
-    <div className="grid gap-1">{crunches.map((crunch) => <p key={crunch.date}>{crunchMessage(crunch, state.today)}</p>)}
-      <Hint>Estimated by AI from your tasks due that day.</Hint></div>
-  </div>;
+  return <section role="status" aria-label="Heavy days" className="grid gap-1 rounded-xl border bg-card px-4 py-2">
+    <h3 className="py-1 text-sm font-semibold">Workload ahead</h3>
+    <ul className="divide-y">{crunches.map(crunch => {
+      const tasks = candidates.filter(item => item.task.dueDate === crunch.date);
+      const estimated = tasks.filter(item => minutesOf(item) !== undefined).length;
+      const open = expanded.includes(crunch.date);
+      return <li key={crunch.date} className="grid min-w-0 gap-2 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <span className="text-sm font-medium">{relativeDate(crunch.date, state.today, { weekday: 'long' })}</span>
+          <Button size="sm" variant="link" className="h-auto min-w-0 gap-2 px-0 py-1" aria-expanded={open} aria-controls={`workload-${crunch.date}`} onClick={() => setExpanded(current => open ? current.filter(date => date !== crunch.date) : [...current, crunch.date])}>
+            <span className="font-normal text-muted-foreground">{estimated} {estimated === 1 ? 'estimate' : 'estimates'}</span><span className="font-semibold tabular-nums">~{formatLoad(crunch.minutes)}</span><Icon name="chevronDown" className={open ? 'rotate-180' : undefined} size={14} />
+          </Button>
+        </div>
+        {open && <ul id={`workload-${crunch.date}`} className="grid min-w-0 gap-1 border-t pt-2" aria-label={`Task estimates for ${crunch.date}`}>{tasks.map(item => <li key={item.id}>
+          <Button variant="link" size="sm" className="h-auto w-full min-w-0 justify-between gap-3 whitespace-normal px-0 py-1 text-left text-foreground" onClick={() => state.navigate('tasks', { edit: item.id })}>
+            <span className="min-w-0 break-words">{item.task.title}</span><span className="shrink-0 text-xs font-normal text-muted-foreground">{minutesOf(item) === undefined ? 'No estimate' : `~${formatLoad(minutesOf(item)!)}`}</span>
+          </Button>
+        </li>)}</ul>}
+      </li>;
+    })}</ul>
+    <Hint className="pb-1">In-class work is excluded. Tasks without enough detail stay unestimated.</Hint>
+  </section>;
 }
 
 /* ---------- Plan my week ---------- */

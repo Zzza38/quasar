@@ -109,6 +109,38 @@ describe('Connect Schoology', () => {
     expect(header(fetcher, 'oauth/access_token')).toContain('oauth_token="req-token"');
   });
 
+  it('offers recovery only for the account with an unexpired pending connection', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { db, student, schoology } = fixture();
+    const other = randomUUID();
+    db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)')
+      .run(other, other, `${other}@example.com`, 'Other', 'Other Student', new Date().toISOString());
+    expect(schoology.status(student)).toMatchObject({ pendingConnection: false });
+    await schoology.start(student);
+    expect(schoology.status(student)).toMatchObject({ pendingConnection: true });
+    expect(schoology.status(other)).toMatchObject({ pendingConnection: false });
+    expect(JSON.stringify(schoology.status(student))).not.toContain('req-token');
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    expect(schoology.status(student)).toMatchObject({ pendingConnection: false });
+    await expect(schoology.finish(student, {})).rejects.toThrow('expired');
+  });
+
+  it.each([401, 503])('can finish the same connection after Schoology initially returns %i', async (status) => {
+    let approved = false;
+    const fetcher = schoologyServer({
+      'oauth/access_token': () => approved
+        ? form('oauth_token=acc-token&oauth_token_secret=acc-secret')
+        : new Response('', { status }),
+    });
+    const { student, schoology } = fixture({ fetcher });
+    await schoology.start(student);
+    await expect(schoology.finish(student, {})).rejects.toThrow('try Finish connecting again');
+    expect(schoology.status(student)).toMatchObject({ pendingConnection: true, connected: null });
+    approved = true;
+    await expect(schoology.finish(student, {})).resolves.toMatchObject({ name: 'Sam Student' });
+    expect(schoology.status(student)).toMatchObject({ pendingConnection: false, connected: { name: 'Sam Student' } });
+  });
+
   it('names graded sections missing from the section list, without disconnecting on a refused lookup', async () => {
     const withSiblings = { section: [...grades.section,
       { section_id: '33', final_grade: [{ grade: 100 }], period: [] },

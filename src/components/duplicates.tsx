@@ -5,13 +5,14 @@ import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { AI_BETA, AI_DEDUP_RECENT_DAYS } from '@/domain/ai';
 import type { Task } from '@/domain/task';
 import { MERGE_MAX, mergeTasks, pickKeep } from '@/domain/task-merge';
-import { addDays, chatTime, classColor, relativeDate } from '@/lib/format';
+import { addDays, chatTime, classColor, formatTime, relativeDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
 import { useBeta } from './betas';
 import { Icon } from './icon';
 import { Button, Callout, ColorDot, Hint, Input, Modal, Segmented, Select } from './primitives';
 import { Checkbox } from './ui/checkbox';
+import { MergeTaskDetails } from './merge-task-details';
 
 /**
  * Tasks → Duplicates (src/server/merges.ts): merge tasks by hand (everyone), let the AI find duplicates (ai-tasks
@@ -145,7 +146,7 @@ export function DuplicatesSheet({ state, tab: initialTab, onClose }: { state: Ap
   // Groups whose tasks are all still here: a task merged or deleted since drops its group.
   const live = groups.filter((group) => group.ids.every((id) => byId.has(id)));
   return <Modal open onClose={onClose} busy={pending !== null} wide title="Duplicates"
-    description="Merging keeps one task and folds the others into it: their class, notes, checklist steps and completion move over. Undo it any time under History."
+    description="Merge copies of the same assignment into one task. Notes and checklist steps are combined. History shows the original copies and lets you undo a merge."
     footer={<Button variant="ghost" className="ml-auto" onClick={onClose}>Done</Button>}>
     <Segmented label="Duplicates" value={tab} onChange={setTab} options={[{ value: 'find', label: 'Find' }, { value: 'history', label: `History${history?.length ? ` · ${history.length}` : ''}` }]} />
     {note && <Callout tone="success" icon="check" role="status">{note}</Callout>}
@@ -164,15 +165,52 @@ export function DuplicatesSheet({ state, tab: initialTab, onClose }: { state: Ap
       <ManualMerge state={state} items={items} pending={pending} onMerge={(keepId, ids) => merge('manual', keepId, ids)} />
     </div>}
     {tab === 'history' && (history === null ? <Hint>Loading…</Hint> : history.length === 0 ? <Hint>No merges yet.</Hint>
-      : <ul className="grid gap-1.5" aria-label="Merge history">{history.map((entry) => <li key={entry.id} className="flex items-start gap-3 rounded-2xl bg-muted/60 px-3.5 py-3 ring-1 ring-inset ring-foreground/[0.04]">
-        <Icon name={entry.source === 'ai' ? 'sparkle' : 'layers'} size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
-        <div className={cn('grid min-w-0 flex-1 gap-0.5', entry.undoneAt && 'text-muted-foreground')}>
-          <span className="text-[14px] font-semibold leading-snug">{entry.removed.map((removed) => `“${removed.title}”`).join(', ')} <span className="font-normal text-muted-foreground">into</span> “{entry.kept.title}”</span>
-          <Hint>{entry.source === 'ai' ? 'AI' : 'You'} · {chatTime(entry.createdAt, state.timeZone, state.now)}{entry.reason ? ` · ${entry.reason}` : ''}{entry.undoneAt ? ' · Undone' : ''}</Hint>
-        </div>
-        {!entry.undoneAt && <Button size="sm" variant="ghost" icon="refresh" busy={pending === `undo-${entry.id}`} disabled={!state.online || pending !== null} onClick={() => void undo(entry)}>Undo<span className="sr-only">: {entry.kept.title}</span></Button>}
-      </li>)}</ul>)}
+      : <ul className="grid gap-3" aria-label="Merge history">{history.map(entry => <MergeHistoryItem key={entry.id} entry={entry} state={state} pending={pending} onUndo={() => void undo(entry)} />)}</ul>)}
   </Modal>;
+}
+
+const originLabel = (task: Pick<MergeEntry['kept'], 'origin'>) => task.origin === 'calendar' ? 'Calendar import' : task.origin === 'schoology' ? 'Schoology import' : 'Quasar task';
+
+function MergeHistoryItem({ entry, state, pending, onUndo }: { entry: MergeEntry; state: AppState; pending: string | null; onUndo: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return <li className="grid min-w-0 gap-4 rounded-2xl bg-muted/60 p-4 ring-1 ring-inset ring-foreground/[0.04]">
+    <div className="flex items-start gap-3">
+      <Icon name={entry.source === 'ai' ? 'sparkle' : 'layers'} size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span className="text-[14px] font-semibold leading-snug">{entry.source === 'ai' ? 'AI automatically merged' : 'You merged'} {entry.removed.length + 1} tasks</span>
+        <Hint>{chatTime(entry.createdAt, state.timeZone, state.now)}{entry.undoneAt ? ' · Undone' : ''}</Hint>
+      </div>
+      {!entry.undoneAt && <Button size="sm" variant="ghost" icon="refresh" busy={pending === `undo-${entry.id}`} disabled={!state.online || pending !== null} onClick={onUndo}>Undo<span className="sr-only">: {entry.kept.title}</span></Button>}
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <HistoryTask label="Kept" task={entry.kept} state={state} />
+      {entry.removed.map(task => <HistoryTask key={task.id} label="Removed duplicate" task={task} state={state} />)}
+    </div>
+    {entry.reason && <div className="grid gap-0.5">
+      <span className="text-xs font-semibold">{entry.source === 'ai' ? 'Why AI merged them' : 'Reason for merging'}</span>
+      <Hint className="break-words">{entry.reason}</Hint>
+    </div>}
+    <Button size="sm" variant="ghost" className="justify-self-start" aria-expanded={expanded} aria-controls={`merge-details-${entry.id}`} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide full details' : 'View full details'}</Button>
+    {expanded && <div id={`merge-details-${entry.id}`} className="grid min-w-0 gap-4 border-t pt-4">
+      <div className="grid gap-1"><h3 className="text-sm font-bold">Current task</h3><Hint>Includes any edits made after this merge. Changed fields are compared with the original kept copy.</Hint></div>
+      {entry.current ? <MergeTaskDetails label="Current kept task" task={entry.current.details} origin={originLabel(entry.current)} state={state} previous={entry.kept.details} /> : <Hint>The kept task has since been deleted.</Hint>}
+      <div className="grid gap-1"><h3 className="text-sm font-bold">Before the merge</h3><Hint>The original copies, exactly as they were saved.</Hint></div>
+      <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
+        <MergeTaskDetails label="Original kept copy" task={entry.kept.details} origin={originLabel(entry.kept)} state={state} />
+        {entry.removed.map((task, index) => <MergeTaskDetails key={task.id} label={`Original removed copy${entry.removed.length > 1 ? ` ${index + 1}` : ''}`} task={task.details} origin={originLabel(task)} state={state} />)}
+      </div>
+    </div>}
+  </li>;
+}
+
+function HistoryTask({ label, task, state }: { label: string; task: MergeEntry['removed'][number]; state: AppState }) {
+  const cls = state.personal.classes.find(entry => entry.id === task.classId);
+  const origin = task.origin === 'calendar' ? 'Calendar import' : task.origin === 'schoology' ? 'Schoology import' : 'Quasar task';
+  return <div className="grid min-w-0 gap-0.5">
+    <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+    <span className="break-words text-[14px] font-semibold leading-snug">{task.title}</span>
+    <Hint className="break-words">{origin} · {cls?.name ?? (task.classId ? 'Class no longer available' : 'No class')} · {task.dueDate ? `Due ${relativeDate(task.dueDate, state.today)}${task.dueTime ? ` at ${formatTime(task.dueTime)}` : ''}` : 'No due date'}</Hint>
+  </div>;
 }
 
 function TaskLine({ item, state }: { item: TaskItem; state: AppState }) {

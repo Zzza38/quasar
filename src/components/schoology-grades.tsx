@@ -73,6 +73,22 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     setStatus(await api.schoology.status.query().catch(() => null));
   };
 
+  const finish = useCallback(async (oauthToken?: string) => {
+    setPending('finish'); setError('');
+    try {
+      setGrades(await api.schoology.finish.mutate({ accountId, oauthToken }));
+      // Bring in assignments and classes right away instead of waiting for the next pass.
+      await api.schoology.sync.mutate({ accountId, force: true })
+        .then(({ changed }) => changed > 0 && state.refresh(), () => undefined);
+      await loadSections();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setStatus(await api.schoology.status.query().catch(() => null));
+      setPending(null);
+    }
+  }, [accountId, state, loadSections]);
+
   useEffect(() => {
     if (!beta || returned) return;
     void api.schoology.status.query().then((next) => { setStatus(next); if (next.beta && next.connected) void loadGrades(); }, () => setStatus(null));
@@ -83,15 +99,8 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
     if (!beta || !returned || handled.current) return;
     handled.current = true;
     state.navigate('classes', undefined, { replace: true });
-    setPending('finish'); setError('');
-    api.schoology.finish.mutate({ accountId, oauthToken: returnedToken })
-      .then((next) => setGrades(next), (err) => setError(errorMessage(err)))
-      .then(() => api.schoology.status.query().then(setStatus, () => undefined))
-      // Bring in assignments and classes right away instead of waiting for the next pass.
-      .then(() => api.schoology.sync.mutate({ accountId, force: true }).then(({ changed }) => changed > 0 && state.refresh(), () => undefined))
-      .then(() => loadSections())
-      .finally(() => setPending(null));
-  }, [beta, returned, returnedToken, accountId, state, loadSections]);
+    void finish(returnedToken);
+  }, [beta, returned, returnedToken, state, finish]);
 
   if (!beta) return null;
   const connect = async () => {
@@ -132,6 +141,10 @@ export function SchoologyGradesPanel({ state }: { state: AppState }) {
       </div>
     </div>
     {status?.beta && !status.available && <Hint>Connecting Schoology isn’t set up on this server yet.</Hint>}
+    {status?.beta && status.pendingConnection && <div className="grid gap-2 rounded-lg bg-card px-3 py-3">
+      <Hint>If you approved Quasar but Schoology stayed blank, finish connecting here. Approval expires 15 minutes after you start.</Hint>
+      <Button size="sm" busy={pending === 'finish'} disabled={!state.online || pending !== null} onClick={() => void finish()}>Finish connecting</Button>
+    </div>}
     {connected && <div className="grid gap-3 rounded-lg bg-card px-3 py-3">
       <Toggle checked={connected.importAssignments} disabled={!state.online || pending !== null} onChange={(value) => void setting({ importAssignments: value })}
         label="Add Schoology assignments to Tasks" description="Assignments due from two weeks ago on, plus ones with no due date. Anything your calendar link already brings in isn’t added twice." />

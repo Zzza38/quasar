@@ -25,9 +25,15 @@ export const mergeSchema = z.object({
 export const mergeIdSchema = z.object({ id: z.uuid() });
 export const notDuplicatesSchema = z.object({ ids: z.array(z.string().min(1).max(100)).min(2).max(MERGE_MAX) });
 
+export type MergeTaskSnapshot = {
+  id: string; title: string; classId: string | null; dueDate: string | null; dueTime: string | null;
+  origin: 'calendar' | 'schoology' | 'quasar';
+  details: Task | null;
+};
 export type MergeEntry = {
   id: string; source: 'ai' | 'manual'; reason: string; createdAt: string; undoneAt: string | null;
-  kept: { id: string; title: string; exists: boolean }; removed: Array<{ id: string; title: string }>;
+  kept: MergeTaskSnapshot & { exists: boolean }; removed: MergeTaskSnapshot[];
+  current: MergeTaskSnapshot | null;
 };
 type MergeRow = { id: string; source: 'ai' | 'manual'; reason: string; kept_id: string; kept_before: string; kept_version: number; removed: string; created_at: string; undone_at: string | null };
 
@@ -130,13 +136,23 @@ export class MergeService {
   }
 
   private entry(userId: string, row: MergeRow): MergeEntry {
-    const title = (entity: Entity) => typeof entity.data.title === 'string' ? entity.data.title : 'Untitled task';
+    // Use the saved originals so later edits do not rewrite what the history says was merged.
+    const snapshot = (entity: Entity): MergeTaskSnapshot => ({
+      id: entity.id,
+      title: typeof entity.data.title === 'string' ? entity.data.title : 'Untitled task',
+      classId: typeof entity.data.classId === 'string' ? entity.data.classId : null,
+      dueDate: typeof entity.data.dueDate === 'string' ? entity.data.dueDate : null,
+      dueTime: typeof entity.data.dueTime === 'string' ? entity.data.dueTime : null,
+      origin: entity.data.imported ? 'calendar' : entity.id.startsWith('sgy_') ? 'schoology' : 'quasar',
+      details: taskSchema.safeParse(entity.data).data ?? null,
+    });
     const kept = readEntity(this.db, userId, row.kept_id);
     const keptBefore = JSON.parse(row.kept_before) as Entity;
     return {
       id: row.id, source: row.source, reason: row.reason, createdAt: row.created_at, undoneAt: row.undone_at,
-      kept: { id: row.kept_id, title: kept && !kept.deleted ? title(kept) : title(keptBefore), exists: !!kept && !kept.deleted },
-      removed: (JSON.parse(row.removed) as Entity[]).map((entity) => ({ id: entity.id, title: title(entity) })),
+      kept: { ...snapshot(keptBefore), exists: !!kept && !kept.deleted },
+      removed: (JSON.parse(row.removed) as Entity[]).map(snapshot),
+      current: kept && !kept.deleted ? snapshot(kept) : null,
     };
   }
 }

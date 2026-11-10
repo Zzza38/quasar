@@ -70,6 +70,27 @@ describe('Merging tasks', () => {
     expect(() => f.merges.merge(f.student, { keepId: 'a', removeIds: ['nope'] })).toThrow('deleted or changed');
     expect(() => f.merges.merge(f.student, { keepId: 'a', removeIds: ['a'] })).toThrow('once');
   });
+
+  it('distinguishes same-title copies in history and keeps their original details after edits', () => {
+    const f = fixture();
+    f.put('ical_1', { title: 'Popcorn Lab', dueDate: '2026-11-03', dueTime: '14:00', imported: imported('lab') });
+    const steps = [{ id: randomUUID(), title: 'Record every measurement', completed: true }];
+    f.put('sgy_123', { title: 'Popcorn Lab', classId: bio, dueDate: '2026-11-04', notes: 'Keep the full lab instructions.\nInclude all observations.', priority: 'high', subtasks: steps,
+      reminder: { minutesBefore: 60, timeZone: 'America/New_York' } });
+    f.merges.merge(f.student, { keepId: 'ical_1', removeIds: ['sgy_123'], reason: 'Same lab assignment' }, 'ai');
+    f.put('ical_1', { title: 'Edited later', dueDate: '2026-11-10' }, 3);
+    const [entry] = f.merges.history(f.student);
+    expect(entry).toMatchObject({
+      source: 'ai', reason: 'Same lab assignment',
+      kept: { title: 'Popcorn Lab', origin: 'calendar', classId: null, dueDate: '2026-11-03', dueTime: '14:00', exists: true },
+      removed: [{ title: 'Popcorn Lab', origin: 'schoology', classId: bio, dueDate: '2026-11-04', dueTime: null,
+        details: { notes: 'Keep the full lab instructions.\nInclude all observations.', priority: 'high', subtasks: steps, reminder: { minutesBefore: 60, timeZone: 'America/New_York' } } }],
+      current: { title: 'Edited later', details: { title: 'Edited later', dueDate: '2026-11-10' } },
+    });
+    expect(entry.kept.details?.imported?.uid).toBe('lab');
+    f.db.prepare('UPDATE entities SET deleted=1 WHERE owner_id=? AND id=?').run(f.student, 'ical_1');
+    expect(f.merges.history(f.student)[0].current).toBeNull();
+  });
 });
 
 describe('AI duplicate check', () => {

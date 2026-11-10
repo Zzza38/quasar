@@ -4,14 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { AI_BETA, AI_CLASSIFY_MAX, AI_PLUS_BREAKDOWN_DAILY_LIMIT, AI_PLUS_SORT_DAILY_LIMIT, AI_PROVIDER_IDS, AI_PROVIDERS, AI_SORT_MAX, type AiProvider } from '@/domain/ai';
 import type { Task } from '@/domain/task';
-import { browserTimeZone, classColor, formatDate, instantParts } from '@/lib/format';
+import { browserTimeZone, formatDate, instantParts } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { sortByDue, taskItems, type AppState, type TaskItem } from './app-state';
 import { useBeta, useBetaAccount } from './betas';
 import { Icon } from './icon';
-import { ParentSummarySettings } from './parent-summary';
-import { Button, Callout, ColorDot, Field, Hint, Input, Modal, Select, Spacer } from './primitives';
-import { Checkbox } from './ui/checkbox';
+import { Button, Callout, Field, Hint, Input, Modal, Select, Spacer } from './primitives';
 
 /**
  * AI task helpers behind the `ai-tasks` beta (src/server/ai.ts): "Sort with AI" on Tasks, "Break it down" in the
@@ -76,12 +74,15 @@ function useAiStatus(enabled: boolean) {
 
 /** Open tasks nobody has prioritized yet: calendar imports, and quick adds the student never opened. */
 export function sortCandidates(items: TaskItem[]): TaskItem[] {
-  return sortByDue(items.filter((item) => !item.task.completed && item.task.priority === undefined));
+  return sortByDue(items.filter((item) => !item.task.completed && (item.task.priority === undefined || item.task.workLocation === undefined)));
 }
 
+export const sortAttemptKey = (accountId: string, item: TaskItem) => JSON.stringify([accountId, item.id, item.task.title, item.task.notes, item.task.dueDate, item.task.dueTime]);
+
 /** What a suggestion would change on a task: the class only when the task has none, the priority only when unset. */
-export function applySuggestion(task: Task, suggestion: Pick<Suggestion, 'classId' | 'priority'>): Task {
-  return { ...task, classId: task.classId ?? suggestion.classId, priority: task.priority ?? suggestion.priority };
+export function applySuggestion(task: Task, suggestion: Pick<Suggestion, 'classId' | 'priority' | 'workLocation'>): Task {
+  return { ...task, classId: task.classId ?? suggestion.classId, priority: task.priority ?? suggestion.priority,
+    ...(!task.workLocation && suggestion.workLocation ? { workLocation: suggestion.workLocation, workLocationSource: 'ai' as const } : {}) };
 }
 
 /**
@@ -103,22 +104,23 @@ export function AiAutoSort({ state }: { state: AppState }) {
   const { attempted, running } = useAutoSortState();
   const latest = useRef(state);
   latest.current = state;
-  const pending = useMemo(() => sortCandidates(taskItems(state.snapshot.entities)).filter((item) => !attempted.has(item.id)), [state.snapshot.entities, attempted]);
-  const key = pending.map((item) => item.id).join(',');
+  const pending = useMemo(() => sortCandidates(taskItems(state.snapshot.entities)).filter((item) => !attempted.has(sortAttemptKey(state.context.user.id, item))), [state.snapshot.entities, attempted, state.context.user.id]);
+  const key = pending.map(item => sortAttemptKey(state.context.user.id, item)).join(',');
   const enabled = beta && !!status?.beta && status.available && state.online;
   useEffect(() => {
     if (!enabled || !key || running) return;
     const timer = setTimeout(() => void (async () => {
       const batch = pending.slice(0, AI_SORT_MAX);
-      setAutoSort({ attempted: new Set([...autoSort.attempted, ...batch.map((item) => item.id)]), running: batch.length, error: '' });
+      setAutoSort({ attempted: new Set([...autoSort.attempted, ...batch.map(item => sortAttemptKey(latest.current.context.user.id, item))]), running: batch.length, error: '' });
       try {
         const { suggestions } = await api.ai.sort.mutate({ accountId: latest.current.context.user.id, tasks: batch.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime, classId: task.classId, priority: task.priority ?? null })) });
         // Read each task again: the student may have edited it while the AI was thinking.
         const current = new Map(taskItems(latest.current.snapshot.entities).map((item) => [item.id, item.task]));
         for (const entry of suggestions) {
           const task = current.get(entry.id);
-          if (!task || task.priority !== undefined) continue;
-          await latest.current.saveTask(entry.id, applySuggestion(task, entry));
+          if (!task || (task.priority !== undefined && task.workLocation !== undefined)) continue;
+          const next = applySuggestion(task, entry);
+          if (JSON.stringify(next) !== JSON.stringify(task)) await latest.current.saveTask(entry.id, next);
         }
         setAutoSort({ running: 0 });
       } catch (err) { setAutoSort({ running: 0, error: errorMessage(err) }); }
@@ -135,9 +137,7 @@ export function AiTasksBanner({ state, items }: { state: AppState; items: TaskIt
   const beta = useBeta(AI_BETA);
   const { attempted, running, error } = useAutoSortState();
   // Only what auto-sort already tried and left; anything newer is about to be sorted automatically.
-  const candidates = useMemo(() => sortCandidates(items).filter((item) => attempted.has(item.id) || !state.online), [items, attempted, state.online]);
-  const [sorting, setSorting] = useState(false);
-  const [done, setDone] = useState('');
+  const candidates = useMemo(() => sortCandidates(items).filter((item) => attempted.has(sortAttemptKey(state.context.user.id, item)) || !state.online), [items, attempted, state.online, state.context.user.id]);
   const connected = useOpenRouterReturn(state, beta);
   const billing = state.params.get('billing');
   const [billingNote] = useState(billing);
@@ -150,83 +150,13 @@ export function AiTasksBanner({ state, items }: { state: AppState; items: TaskIt
       actions={<Button size="sm" variant="ghost" onClick={() => setBillingShown(false)}>Dismiss</Button>}>
       {billingNote === 'success' ? 'Thanks for getting Plus. Your higher AI limit turns on as soon as Stripe confirms the payment, usually within a few seconds.' : 'Checkout was cancelled. Nothing was charged.'}
     </Callout>}
-    {running > 0 && <Callout tone="neutral" icon="sparkle" role="status">Sorting {running} new {running === 1 ? 'task' : 'tasks'} with AI…</Callout>}
+    {running > 0 && <Hint role="status">Labeling {running} {running === 1 ? 'task' : 'tasks'}…</Hint>}
     {error && !running && <Callout tone="warning" icon="alert" role="alert" actions={<Button size="sm" variant="ghost" onClick={() => setAutoSort({ error: '' })}>Dismiss</Button>}>Couldn’t sort new tasks automatically. {error}</Callout>}
-    {done && <Callout tone="success" icon="check" role="status" actions={<Button size="sm" variant="ghost" onClick={() => setDone('')}>Dismiss</Button>}>{done}</Callout>}
-    {candidates.length > 0 && !sorting && !running && <Callout tone="neutral" icon="sparkle" title={`${candidates.length} ${candidates.length === 1 ? 'task has' : 'tasks have'} no priority yet`}
-      actions={<Button size="sm" variant="primary" icon="sparkle" disabled={!state.online} onClick={() => { setDone(''); setSorting(true); }}>Sort with AI</Button>}>
-      AI suggests a class and a priority for each one. You check them before anything changes.{!state.online && ' Connect to the internet to use it.'}
-    </Callout>}
-    {sorting && <AiSortSheet state={state} candidates={candidates.slice(0, AI_SORT_MAX)} onClose={(count) => { setSorting(false); if (count) setDone(`Sorted ${count} ${count === 1 ? 'task' : 'tasks'}.`); }} />}
+    {candidates.length > 0 && !running && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span className="text-muted-foreground">{candidates.length === 1 ? '1 task needs your label' : `${candidates.length} tasks need your labels`}</span>
+      <Button size="sm" variant="ghost" onClick={() => state.navigate('tasks', { edit: candidates[0].id })}>Review {candidates.length === 1 ? 'task' : 'labels'}</Button>
+    </div>}
   </>;
-}
-
-function AiSortSheet({ state, candidates, onClose }: { state: AppState; candidates: TaskItem[]; onClose: (applied: number) => void }) {
-  const accountId = state.context.user.id;
-  const { status } = useAiStatus(true);
-  const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [error, setError] = useState('');
-  const [applying, setApplying] = useState(false);
-  const started = useRef(false);
-  const run = useCallback(async () => {
-    setError(''); setSuggestions(null);
-    try {
-      const result = await api.ai.sort.mutate({ accountId, tasks: candidates.map(({ id, task }) => ({ id, title: task.title, notes: task.notes, dueDate: task.dueDate, dueTime: task.dueTime, classId: task.classId, priority: task.priority ?? null })) });
-      setSuggestions(result.suggestions);
-      // The server sends a class only when the AI is sure, so every row starts ticked.
-      setChecked(new Set(result.suggestions.map((entry) => entry.id)));
-    } catch (err) { setError(errorMessage(err)); }
-  }, [accountId, candidates]);
-  useEffect(() => { if (!started.current) { started.current = true; void run(); } }, [run]);
-  const byId = new Map(candidates.map((item) => [item.id, item]));
-  const rows = (suggestions ?? []).filter((entry) => byId.has(entry.id));
-  const classes = new Map(state.personal.classes.map((entry) => [entry.id, entry]));
-  const apply = async () => {
-    setApplying(true); setError('');
-    let applied = 0;
-    try {
-      // Read each task again: it may have changed (or synced) while the sheet was open.
-      const latest = new Map(taskItems(state.snapshot.entities).map((item) => [item.id, item.task]));
-      for (const entry of rows) {
-        const task = latest.get(entry.id);
-        if (!checked.has(entry.id) || !task) continue;
-        await state.saveTask(entry.id, applySuggestion(task, entry));
-        applied += 1;
-      }
-      onClose(applied);
-    } catch (err) { setError(errorMessage(err)); setApplying(false); }
-  };
-  const source = status?.beta ? status.own ? `Runs on your ${status.own.providerName} ${status.own.via === 'openrouter' ? 'account' : 'key'}.` : status.chatgpt ? 'Runs on your ChatGPT plan.' : status.server ? `${Math.max(0, status.quota.sort.limit - status.quota.sort.used)} of ${status.quota.sort.limit} free sorts left today.` : '' : '';
-  return <Modal open onClose={() => onClose(0)} busy={applying} wide title="Sort with AI"
-    description={`${candidates.length} ${candidates.length === 1 ? 'task' : 'tasks'} with no priority, soonest due first. ${source}`}
-    footer={<><Button variant="ghost" disabled={applying} onClick={() => onClose(0)}>Cancel</Button><Spacer />{error && !suggestions ? <Button variant="primary" icon="refresh" onClick={() => void run()}>Try again</Button>
-      : <Button variant="primary" busy={applying} disabled={!suggestions || checked.size === 0} onClick={() => void apply()}>Apply {checked.size || ''}</Button>}</>}>
-    {!suggestions && !error && <div className="flex items-center gap-2.5 py-6 text-sm text-muted-foreground" role="status"><Icon name="spinner" className="animate-spin" />Reading your assignments…</div>}
-    {suggestions && rows.length === 0 && <Callout tone="neutral" icon="info">The AI didn’t return anything for these tasks. Try again in a minute.</Callout>}
-    {rows.length > 0 && <ul className="grid gap-1.5" aria-label="Suggestions">{rows.map((entry) => {
-      const item = byId.get(entry.id)!;
-      const keptClass = item.task.classId ? classes.get(item.task.classId) : undefined;
-      const cls = keptClass ?? (entry.classId ? classes.get(entry.classId) : undefined);
-      const id = `ai-row-${entry.id}`;
-      return <li key={entry.id} className="flex items-start gap-3 rounded-2xl bg-muted/60 px-3.5 py-3 ring-1 ring-inset ring-foreground/[0.04]">
-        <Checkbox id={id} className="mt-0.5 size-5 rounded-full [&_svg]:size-3.5" checked={checked.has(entry.id)} disabled={applying}
-          onCheckedChange={(value) => setChecked((current) => { const next = new Set(current); if (value === true) next.add(entry.id); else next.delete(entry.id); return next; })} />
-        <label htmlFor={id} className="grid min-w-0 flex-1 cursor-pointer gap-1">
-          <span className="line-clamp-2 text-[14px] font-semibold leading-snug">{item.task.title}</span>
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px]">
-            <span className={cn('inline-flex items-center gap-1.5 font-semibold', !cls && 'text-muted-foreground')}>
-              {cls && <ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />}{cls ? cls.name : 'No class found'}
-            </span>
-            <PriorityLabel priority={entry.priority} className="font-semibold" />
-          </span>
-          {entry.reason && <span className="text-[12.5px] text-muted-foreground">{entry.reason}</span>}
-        </label>
-      </li>;
-    })}</ul>}
-    {suggestions && rows.length > 0 && <Hint>Ticked rows get the class (only if they have none) and the priority. The AI leaves the class out when nothing says which one. You can change anything later.</Hint>}
-    {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
-  </Modal>;
 }
 
 /** "Break it down" in the task sheet's checklist: adds the AI's steps to the draft, which the student saves or edits. */
@@ -316,7 +246,6 @@ export function AiSettings() {
       </div>
     </div>
     <PlusBlock online={online} accountId={account.accountId} onChanged={reload} />
-    <ParentSummarySettings online={online} accountId={account.accountId} />
     <Hint>Sorting and Break it down send task titles, notes, due dates and your class names to the AI provider. Saved keys are encrypted and never shown again.</Hint>
     {error && <Hint tone="danger" role="alert">{error}</Hint>}
     {!online && <Hint>Connect to the internet to change AI settings.</Hint>}
@@ -332,7 +261,6 @@ const PLUS_FEATURES: Array<[string, string]> = [
   ['Photo to tasks', 'Snap the board, a syllabus or a handout, and its assignments become tasks.'],
   ['Study sets', 'Flashcards and a practice quiz for a test, made from your notes or study guide.'],
   ['Crunch warnings', 'How long each task should take, and a heads-up before a heavy night.'],
-  ['A weekly summary for a parent', 'A private link to your week. You choose what it shows.'],
   ['More AI every day', `${AI_PLUS_SORT_DAILY_LIMIT} sorts and ${AI_PLUS_BREAKDOWN_DAILY_LIMIT} breakdowns a day.`],
 ];
 

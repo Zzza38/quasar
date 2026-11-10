@@ -39,8 +39,8 @@ test.beforeAll(async () => {
         : system.includes('"steps"')
         ? { steps: ['Review the vocabulary list', 'Practice present-tense endings', 'Take the practice quiz'] }
         : { tasks: ids.filter(({ id, title }) => { const first = !seen.has(id); seen.add(id); return !(title.startsWith('Mystery') && first); }).map(({ id, title }) => title.startsWith('Quiz')
-          ? { id, classId: spanish, priority: 'high', reason: 'Spanish quiz', sure: true }
-          : { id, classId: biology, priority: 'normal', reason: 'Lab', sure: false }) };
+          ? { id, classId: spanish, priority: 'high', workLocation: 'in-class', reason: 'Spanish quiz', sure: true }
+          : { id, classId: biology, priority: 'normal', workLocation: 'out-of-class', reason: 'Lab', sure: false }) };
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
     });
@@ -70,8 +70,8 @@ function seed() {
       return taskId;
     };
     const quiz = task('Quiz Unidad 1 presente de indicativo'), lab = task('Lab 2'), mystery = task('Mystery worksheet');
-    task('Already sorted', { priority: 'normal' });
-    task('Extra credit puzzle', { priority: 'low' });
+    task('Already sorted', { priority: 'normal', workLocation: 'out-of-class' });
+    task('Extra credit puzzle', { priority: 'low', workLocation: 'out-of-class' });
     db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(AI_BETA, id, new Date().toISOString());
     return { id, quiz, lab, mystery };
   } finally { db.close(); }
@@ -87,7 +87,7 @@ async function signedIn(browser: Browser, id: string): Promise<Page> {
   return hydrating(await context.newPage());
 }
 
-test('ai-tasks beta: new tasks are sorted automatically, leftovers go through Sort with AI, and Break it down fills the checklist', async ({ browser }) => {
+test('ai-tasks beta: new tasks are sorted automatically, unclear labels are reviewed directly, and Break it down fills the checklist', async ({ browser }) => {
   test.setTimeout(120_000);
   const f = seed();
   const page = await signedIn(browser, f.id);
@@ -103,20 +103,16 @@ test('ai-tasks beta: new tasks are sorted automatically, leftovers go through So
   await expect.poll(() => stored(f.lab)).toMatchObject({ classId: null, priority: 'normal' });
   await expect(page.getByRole('listitem').filter({ hasText: 'Lab 2' }).getByText('Normal priority')).toBeVisible();
 
-  // The task the AI skipped waits for the manual sheet. The AI only guessed its class, so the sheet offers none.
-  await expect(page.getByText('1 task has no priority yet')).toBeVisible();
-  await page.getByRole('button', { name: 'Sort with AI' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Sort with AI' });
-  await expect(sheet.getByText(/free sorts left today/)).toBeVisible();
-  const suggestions = sheet.getByRole('list', { name: 'Suggestions' });
-  const mysteryRow = suggestions.getByRole('listitem').filter({ hasText: 'Mystery worksheet' });
-  await expect(mysteryRow.getByText('No class found')).toBeVisible();
-  await expect(suggestions.getByText(/Biology/)).toHaveCount(0);
-  await expect(mysteryRow.getByRole('checkbox')).toBeChecked();
-  await page.screenshot({ path: test.info().outputPath('sort-sheet.png') });
-  await sheet.getByRole('button', { name: 'Apply 1' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Sorted 1 task.' })).toBeVisible();
-  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: null, priority: 'normal' });
+  // An inconclusive answer opens the task editor instead of asking the same AI question again.
+  await expect(page.getByText('1 task needs your label')).toBeVisible();
+  await page.getByRole('button', { name: 'Review task', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Edit task', exact: true });
+  await review.getByRole('combobox', { name: 'Work happens' }).click();
+  await page.getByRole('option', { name: 'Out of class', exact: true }).click();
+  await review.getByRole('combobox', { name: 'Priority' }).click();
+  await page.getByRole('option', { name: 'Normal', exact: true }).click();
+  await review.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: null, priority: 'normal', workLocation: 'out-of-class' });
 
   // A task added in the app is sorted a moment later, with no button.
   await page.getByLabel('New task').fill('Quiz on chapter 4');
@@ -250,7 +246,15 @@ test('ai-tasks beta: the AI merges a sure duplicate, keeps a maybe for review, a
   await page.getByRole('button', { name: 'Review' }).first().click();
   const sheet = page.getByRole('dialog', { name: 'Duplicates' });
   const history = sheet.getByRole('list', { name: 'Merge history' });
-  await expect(history.getByText(/^AI · .* · Same homework$/)).toBeVisible();
+  await expect(history.getByText('AI automatically merged 2 tasks', { exact: true })).toBeVisible();
+  await expect(history.getByText('Kept', { exact: true })).toBeVisible();
+  await expect(history.getByText('Removed duplicate', { exact: true })).toBeVisible();
+  await expect(history.getByText('Why AI merged them', { exact: true })).toBeVisible();
+  await expect(history.getByText('Same homework', { exact: true })).toBeVisible();
+  await history.getByRole('button', { name: 'View full details', exact: true }).click();
+  await expect(history.getByRole('region', { name: 'Current kept task' })).toContainText('Odd problems only');
+  await expect(history.getByRole('region', { name: 'Original kept copy' })).toBeVisible();
+  await expect(history.getByRole('region', { name: 'Original removed copy' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('duplicates-history.png') });
   await history.getByRole('button', { name: /^Undo/ }).click();
   await expect(sheet.getByText('Put back 1 task.')).toBeVisible();

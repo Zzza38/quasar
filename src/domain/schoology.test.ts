@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignmentTask, matchSectionClass, schoologyItemKey, turnedIn } from './schoology';
+import { assignmentTask, matchSectionClass, schoologyItemKey, schoologyItemUrl, turnedIn } from './schoology';
 
 const classes = [
   { id: 'english', name: 'Foundations in Literature: Inquiry and Analysis' },
@@ -15,6 +15,23 @@ describe('schoologyItemKey', () => {
     expect(schoologyItemKey({ notes: 'Read ch. 4\n - Link: http://fa.schoology.com/event/123', imported: { url: null } })).toBe('event:123');
     expect(schoologyItemKey({ notes: 'https://docs.example/assignment/5', imported: null })).toBeNull();
     expect(schoologyItemKey({ notes: '' })).toBeNull();
+  });
+});
+
+describe('schoologyItemUrl', () => {
+  it('opens calendar metadata, description-only imports, and direct API imports', () => {
+    expect(schoologyItemUrl({ imported: { url: 'https://fa.schoology.com/assignment/123' } })).toBe('https://fa.schoology.com/assignment/123');
+    expect(schoologyItemUrl({ imported: { url: null }, notes: 'Read chapter 4\n - Link: http://fa.schoology.com/assignment/456' })).toBe('https://fa.schoology.com/assignment/456');
+    expect(schoologyItemUrl({ notes: 'See (https://fa.schoology.com/event/789).' })).toBe('https://fa.schoology.com/event/789');
+    expect(schoologyItemUrl({ notes: '' }, 'sgy_123')).toBe('https://app.schoology.com/assignment/123');
+    expect(schoologyItemUrl({ notes: 'Review https://fa.schoology.com/assignment/10\n - Link: https://fa.schoology.com/assignment/456' })).toBe('https://fa.schoology.com/assignment/456');
+    expect(schoologyItemUrl({ notes: 'Review https://fa.schoology.com/assignment/10' }, 'sgy_123')).toBe('https://app.schoology.com/assignment/123');
+  });
+  it('rejects lookalike hosts, credentials, invalid item paths, and unrelated task ids', () => {
+    for (const url of ['https://evil.schoology.com.example/assignment/123', 'https://notschoology.com/assignment/123', 'https://user:secret@schoology.com/assignment/123', 'javascript:alert(1)', 'https://fa.schoology.com/assignment/123oops']) {
+      expect(schoologyItemUrl({ imported: { url } })).toBeNull();
+    }
+    expect(schoologyItemUrl({ notes: '' }, 'other_123')).toBeNull();
   });
 });
 

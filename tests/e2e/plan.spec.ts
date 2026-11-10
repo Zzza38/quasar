@@ -92,9 +92,9 @@ function seed() {
       return taskId;
     };
     // Wednesday-ish (three days on) is heavy: the essay and the lab report are due together.
-    const test = task('Unit 4 Test', day(4), { classId: biology, dueTime: '08:00' });
-    const essay = task('Essay on Macbeth', day(3), { classId: english, priority: 'high' });
-    task('Lab report', day(3), { classId: biology });
+    const test = task('Study for Unit 4 Test', day(4), { classId: biology, dueTime: '08:00' });
+    const essay = task('Essay on Macbeth', day(3), { classId: english, priority: 'high', notes: 'Write 1000 words.' });
+    task('Lab report', day(3), { classId: biology, notes: 'Write 500 words.' });
     task('Vocab worksheet', day(1));
     db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(AI_BETA, id, new Date().toISOString());
     return { id, test, essay, freeToday };
@@ -133,7 +133,10 @@ test('ai-tasks beta: Plan my week puts study blocks in free periods, and a heavy
 
   // Estimates come in on their own; the essay and the lab report are due the same day.
   const heavy = page.getByRole('status', { name: 'Heavy days' });
-  await expect(heavy).toContainText(`${weekday(day(3))} looks heavy: 3 h 20 m. Start “Essay on Macbeth” today.`, { timeout: 20_000 });
+  await expect(heavy.getByText('Workload ahead', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(heavy.getByText('~3 h 20 m', { exact: true })).toBeVisible();
+  await heavy.getByRole('button', { expanded: false }).first().click();
+  await expect(heavy.getByRole('button', { name: 'Essay on Macbeth', exact: true })).toBeVisible();
 
   // Billing isn't set up here, so the button carries no Plus tag.
   await plan.getByRole('button', { name: 'Plan my week', exact: true }).click();

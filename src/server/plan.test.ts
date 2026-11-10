@@ -98,6 +98,7 @@ describe('plan slots', () => {
     expect(crunchMessage({ ...crunches[0], startDate: MONDAY }, MONDAY)).toMatch(/Start “Essay draft” today\.$/);
     expect(formatLoad(45)).toBe('45 m');
     expect(crunchDays(tasks, (id) => (id === 'essay' ? 100 : undefined), MONDAY)).toEqual([]);
+    expect(crunchDays(tasks.map(task => ({ ...task, workLocation: 'in-class' as const })), id => minutes[id], MONDAY)).toEqual([]);
   });
 });
 
@@ -105,7 +106,7 @@ describe('Plan my week', () => {
   it('places blocks only in offered slots before the due date, and drops the rest', async () => {
     const fetcher = vi.fn<AiFetch>();
     const f = fixture({ fetcher });
-    const test = f.addTask('Unit 4 Test', { dueDate: '2026-11-05', dueTime: '08:00', classId: bio, notes: 'Chapters 3-4 - Link: http://fa.schoology.com/a/1' });
+    const test = f.addTask('Study for Unit 4 Test', { dueDate: '2026-11-05', dueTime: '08:00', classId: bio, notes: 'Chapters 3-4 - Link: http://fa.schoology.com/a/1' });
     const essay = f.addTask('Essay on Macbeth', { dueDate: '2026-11-04', priority: 'high' });
     f.addTask('Done already', { dueDate: '2026-11-03', completed: true });
     f.addTask('Next month', { dueDate: '2026-12-20' });
@@ -136,7 +137,7 @@ describe('Plan my week', () => {
     expect(prompt).toContain(`slot "${freeB}"`);
     expect(prompt).not.toContain(`slot "${classA}"`);
     expect(prompt).not.toContain('2026-11-07');
-    expect(prompt).toContain('"Unit 4 Test" (Biology; due 2026-11-05 at 08:00');
+    expect(prompt).toContain('"Study for Unit 4 Test" (Biology; due 2026-11-05 at 08:00');
     expect(prompt).not.toContain('schoology.com');
     expect(prompt).not.toContain('Done already');
     expect(prompt).not.toContain('Next month');
@@ -150,7 +151,7 @@ describe('Plan my week', () => {
     const { createHash } = await import('node:crypto');
     const hash = createHash('sha256').update('Pop check on cells\0').digest('base64url').slice(0, 22);
     f.db.prepare('INSERT INTO ai_task_kinds(owner_id,task_id,content_hash,kind,classified_at) VALUES(?,?,?,?,?)').run(f.student, quiz, hash, 'quiz', NOW.toISOString());
-    f.db.prepare('INSERT INTO ai_task_estimates(owner_id,task_id,content_hash,minutes,estimated_at) VALUES(?,?,?,?,?)').run(f.student, quiz, hash, 40, NOW.toISOString());
+    f.db.prepare('INSERT INTO ai_task_estimates(owner_id,task_id,content_hash,minutes,estimated_at) VALUES(?,?,?,?,?)').run(f.student, quiz, `v2:${hash}`, 40, NOW.toISOString());
     await f.plan.make(f.student);
     expect(sent(f.fetcher).messages[1].content).toContain('quiz; estimate 40 min');
   });
@@ -158,7 +159,7 @@ describe('Plan my week', () => {
   it('replans planned and missed blocks, keeps done and skipped ones, and marks blocks', async () => {
     const fetcher = vi.fn<AiFetch>();
     const f = fixture({ fetcher });
-    const test = f.addTask('Unit 4 Test', { dueDate: '2026-11-06' });
+    const test = f.addTask('Study for Unit 4 Test', { dueDate: '2026-11-06' });
     const insert = f.db.prepare(`INSERT INTO ai_plan_blocks(owner_id,id,date,start,end,slot_kind,slot_label,task_id,title,kind,minutes,status,created_at,updated_at) VALUES(?,?,?,?,?,'after','After school',?,?,'review',30,?,?,?)`);
     insert.run(f.student, 'done-1', '2026-10-30', '15:00', '15:30', test, 'Read ch. 3', 'done', NOW.toISOString(), NOW.toISOString());
     insert.run(f.student, 'missed-1', '2026-10-30', '15:30', '16:00', test, 'Flashcards ch. 3', 'planned', NOW.toISOString(), NOW.toISOString());
@@ -200,13 +201,30 @@ describe('Plan my week', () => {
     await expect(outside.plan.estimate(outside.student, { tasks: [{ id: 'x', title: 'Essay', notes: '', classId: null, dueDate: null }] })).rejects.toThrow('beta');
 
     const f = fixture({ billing: true, plus: false });
-    f.addTask('Unit 4 Test', { dueDate: '2026-11-06' });
+    f.addTask('Study for Unit 4 Test', { dueDate: '2026-11-06' });
     for (let used = 0; used < AI_PLAN_DAILY_LIMIT; used += 1) await f.plan.make(f.student);
     await expect(f.plan.make(f.student)).rejects.toThrow(`You’ve used today’s ${AI_PLAN_DAILY_LIMIT} free week plans. Try again tomorrow, get Plus, or add your own API key in Account.`);
   });
 });
 
 describe('time estimates', () => {
+  it('clears stale guesses for generic homework and class tests without making up new numbers', async () => {
+    const f = fixture();
+    const tasks = [{ id: 'hw', title: '3.2 & 3.3 HW', notes: '', classId: bio, dueDate: '2026-11-10' }, { id: 'test', title: 'Unit 3 Test', notes: '', classId: bio, dueDate: '2026-11-10' }];
+    f.db.prepare('INSERT INTO ai_task_estimates(owner_id,task_id,content_hash,minutes,estimated_at) VALUES(?,?,?,?,?)').run(f.student, 'hw', 'old-policy', 40, new Date().toISOString());
+    expect(await f.plan.estimate(f.student, { tasks })).toEqual({ minutes: {} });
+    expect(await f.plan.estimate(f.student, { tasks })).toEqual({ minutes: {} });
+    expect(f.fetcher).not.toHaveBeenCalled();
+    expect(f.db.prepare('SELECT minutes FROM ai_task_estimates WHERE owner_id=? AND task_id=?').get(f.student, 'hw')).toEqual({ minutes: 0 });
+  });
+  it('remembers when the model cannot estimate even a task with a stated scope', async () => {
+    const fetcher = vi.fn<AiFetch>().mockResolvedValue(reply({ tasks: [{ id: 'essay', minutes: null }] }));
+    const f = fixture({ fetcher });
+    const tasks = [{ id: 'essay', title: 'Essay', notes: '1000 words on a topic still to be assigned', classId: bio, dueDate: '2026-11-10' }];
+    expect(await f.plan.estimate(f.student, { tasks })).toEqual({ minutes: {} });
+    expect(await f.plan.estimate(f.student, { tasks })).toEqual({ minutes: {} });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it('asks only about new or edited tasks, and rounds to five minutes', async () => {
     const fetcher = vi.fn<AiFetch>().mockImplementation(async (_url, init) => {
       const prompt = (JSON.parse(String(init.body)) as { messages: Array<{ content: string }> }).messages[1].content;

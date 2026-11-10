@@ -140,7 +140,9 @@ export class SchoologyService {
   private async tokenFrom(response: Response, what: string): Promise<Token> {
     if (!response.ok) {
       console.error(`[schoology] ${what} returned HTTP ${response.status}`);
-      fail(response.status === 401 ? 'BAD_REQUEST' : 'SERVICE_UNAVAILABLE', 'Schoology didn’t accept the connection. Start it again from Classes.');
+      fail(response.status === 401 ? 'BAD_REQUEST' : 'SERVICE_UNAVAILABLE', what === 'access_token'
+        ? 'Schoology didn’t finish the connection. Make sure you approved Quasar, then try Finish connecting again.'
+        : 'Schoology didn’t accept the connection. Start it again from Classes.');
     }
     const body = new URLSearchParams(await response.text());
     const token = body.get('oauth_token'), secret = body.get('oauth_token_secret');
@@ -164,9 +166,10 @@ export class SchoologyService {
     this.service.user(userId);
     if (!this.inBeta(userId)) return { beta: false as const };
     const row = this.connection(userId);
+    const pending = this.db.prepare('SELECT created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { created_at: string } | undefined;
     // Grade what-ifs are a Plus feature; the tag shows only while billing is on and the member isn't Plus.
     const plus = this.options.plus?.(userId) ?? { billing: false, member: false };
-    return { beta: true as const, available: this.config() !== null, plusLocked: plus.billing && !plus.member, connected: row ? {
+    return { beta: true as const, available: this.config() !== null, pendingConnection: !!pending && Date.now() - Date.parse(pending.created_at) <= SCHOOLOGY_STATE_MS, plusLocked: plus.billing && !plus.member, connected: row ? {
       name: row.name, connectedAt: row.connected_at, syncedAt: row.synced_at, importAssignments: row.import_assignments === 1, autoComplete: row.auto_complete === 1,
     } : null };
   }
@@ -204,11 +207,16 @@ export class SchoologyService {
     this.requireBeta(userId);
     const input = schoologyFinishSchema.parse(raw);
     const row = this.db.prepare('SELECT request_token, secret_encrypted, created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { request_token: string; secret_encrypted: string; created_at: string } | undefined;
-    this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
-    if (!row || (input.oauthToken !== undefined && row.request_token !== input.oauthToken) || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.');
+    if (!row || (input.oauthToken !== undefined && row.request_token !== input.oauthToken) || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) {
+      this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=?').run(userId);
+      fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.');
+    }
     let requestSecret: string;
     try { requestSecret = decrypt(row!.secret_encrypted, this.secret()); } catch { return fail('BAD_REQUEST', 'That Schoology connection expired. Start it again from Classes.'); }
     const access = await this.tokenFrom(await this.call(`${API}/oauth/access_token`, { token: row!.request_token, secret: requestSecret }), 'access_token');
+    // A premature finish or a temporary Schoology failure must not discard the request token.
+    // Match the token too, so an older response cannot erase a connection started in another tab.
+    this.db.prepare('DELETE FROM schoology_oauth_states WHERE user_id=? AND request_token=?').run(userId, row!.request_token);
     const me = await this.json(userId, 'users/me', access) as { uid?: unknown; id?: unknown; name_display?: unknown; name_first?: unknown; name_last?: unknown };
     const uid = String(me.uid ?? me.id ?? '');
     if (!/^\d+$/.test(uid)) fail('SERVICE_UNAVAILABLE', 'Schoology didn’t say who you are. Try again.');

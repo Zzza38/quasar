@@ -16,6 +16,8 @@ import { Icon } from '../icon';
 import { AI_BETA } from '@/domain/ai';
 import { PriorityLabel } from '../ai-tasks';
 import { EstimateChip, PlanToday } from '../plan-week';
+import { TaskWorkLabel } from '../task-work';
+import { schoologyItemUrl } from '@/domain/schoology';
 import { MemberAvatar } from '../member-avatar';
 import { LunchDay } from '../lunch-menu';
 import { DateAdjustmentSheet } from '../overrides';
@@ -505,12 +507,14 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
   const keyboardRef = useRef(false);
   const metaId = useId();
   const { task } = item;
+  const schoologyUrl = schoologyItemUrl(task, item.id);
+  const sourceUrl = schoologyUrl ?? task.imported?.url;
   const cls = state.personal.classes.find((entry) => entry.id === task.classId);
   const overdue = isOverdue(task, state.today, clockTime(state.now, state.timeZone));
   const dueToday = task.dueDate === state.today && !overdue;
   // The ai-tasks beta sets a priority on every task, so it shows all three as a meter (normal included).
   const showBars = useBeta(AI_BETA);
-  const hasMeta = badge || task.dueDate || cls || task.notes || task.priority || task.subtasks?.length || task.recurrence || task.imported || task.reminder;
+  const hasMeta = badge || task.dueDate || cls || task.notes || task.priority || task.workLocation || task.subtasks?.length || task.recurrence || task.imported || task.reminder;
   return <li className={cn('group/task flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-muted/70', centered ? 'items-center' : 'items-start')}>
     <Checkbox className="size-[22px] rounded-full border-2 border-control-border shadow-none transition-colors hover:border-primary data-checked:border-primary [&_svg]:size-3.5" checked={task.completed} aria-label={`Mark ${task.title} ${task.completed ? 'incomplete' : 'complete'}`} data-task-check={item.id}
       onKeyDown={() => { keyboardRef.current = true; }} onPointerDown={() => { keyboardRef.current = false; }} onCheckedChange={async (checked) => {
@@ -529,6 +533,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
           {cls && <span className="inline-flex items-center gap-1.5"><ColorDot color={classColor(cls.id, 'class', cls.color).dot} size={8} />{cls.name}</span>}
           {task.priority && showBars && <PriorityLabel priority={task.priority} />}
           {showBars && <EstimateChip item={item} />}
+          {showBars && <TaskWorkLabel task={task} state={state} />}
           {task.priority && !showBars && task.priority !== 'normal' && <span className={cn('inline-flex items-center gap-1', task.priority === 'high' && 'font-bold text-destructive')}><Icon name={task.priority === 'high' ? 'arrowUp' : 'arrowDown'} size={11} strokeWidth={2.6} />{task.priority === 'high' ? 'High priority' : 'Low priority'}</span>}
           {!!task.subtasks?.length && <span className="inline-flex items-center gap-1"><Icon name="tasks" size={11} strokeWidth={2.4} />{task.subtasks.filter(entry => entry.completed).length}/{task.subtasks.length} checklist</span>}
           {task.recurrence && <span className="inline-flex items-center gap-1"><Icon name="refresh" size={11} strokeWidth={2.4} />Repeats {task.recurrence.frequency}</span>}
@@ -539,6 +544,6 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
       </button>
       {error && <Hint tone="danger" role="alert">{error}</Hint>}
     </div>
-    {task.imported?.url && <a href={task.imported.url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'shrink-0 text-muted-foreground')} aria-label={`Open link for ${task.title}`} title="Open link"><Icon name="externalLink" /></a>}
+    {sourceUrl && <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'shrink-0 text-muted-foreground')} aria-label={schoologyUrl ? `Open in Schoology: ${task.title}` : `Open link for ${task.title}`} title={schoologyUrl ? 'Open in Schoology' : 'Open link'}><Icon name="externalLink" /></a>}
   </li>;
 }

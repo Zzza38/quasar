@@ -31,6 +31,10 @@ export function mergeTasks(keep: Task, others: Task[]): Task {
   const merged: Task = { ...keep, ...(keep.subtasks ? { subtasks: [...keep.subtasks] } : {}) };
   for (const other of others) {
     merged.classId ??= other.classId;
+    if (!merged.workLocation && other.workLocation) {
+      merged.workLocation = other.workLocation;
+      if (other.workLocationSource) merged.workLocationSource = other.workLocationSource;
+    }
     if (other.priority && (!merged.priority || PRIORITY_RANK[other.priority] > PRIORITY_RANK[merged.priority])) merged.priority = other.priority;
     if (!merged.dueDate && other.dueDate) Object.assign(merged, { dueDate: other.dueDate, dueTime: other.dueTime });
     if (!merged.reminder && other.reminder && merged.dueDate) merged.reminder = other.reminder;

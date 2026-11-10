@@ -4,7 +4,9 @@ import { type CSSProperties, useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '@/client/api';
 import { FIRST_DATE, LAST_DATE } from '@/domain/schedule';
 import { taskSchema, type Task } from '@/domain/task';
-import { addDays, classColor, formatDate, formatTime, formatTimeZone, reminderLabel } from '@/lib/format';
+import { taskClassPeriods, workLocationOf } from '@/domain/task-work';
+import { schoologyItemUrl } from '@/domain/schoology';
+import { addDays, classColor, formatDate, formatRange, formatTime, formatTimeZone, reminderLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AppState, TaskItem } from '../app-state';
 import { clockTime, isOverdue, sortByDue, taskItems } from '../app-state';
@@ -159,7 +161,7 @@ export function TasksView({ state }: { state: AppState }) {
       </CardContent>
     </Card>}
     {duplicates && <DuplicatesSheet state={state} tab={duplicates} onClose={() => setDuplicates(null)} />}
-    <TaskSheet key={editing ?? 'closed'} open={editing !== null} onClose={() => setEditing(null)} initial={editing === 'new' ? emptyTask : current?.task ?? null} current={editing === 'new' ? undefined : current?.task ?? null} classes={state.personal.classes} today={state.today} timeZone={state.timeZone} taskId={editing && editing !== 'new' ? editing : null}
+    <TaskSheet key={editing ?? 'closed'} open={editing !== null} onClose={() => setEditing(null)} initial={editing === 'new' ? emptyTask : current?.task ?? null} current={editing === 'new' ? undefined : current?.task ?? null} classes={state.personal.classes} today={state.today} timeZone={state.timeZone} workState={state} taskId={editing && editing !== 'new' ? editing : null}
       onSave={async (task) => { await state.saveTask(editing === 'new' || !editing ? crypto.randomUUID() : editing, task); setEditing(null); }}
       onDelete={editing && editing !== 'new' ? async () => { await state.saveTask(editing, null); setEditing(null); } : undefined} />
   </div>;
@@ -177,9 +179,12 @@ function FormGroup({ title, children }: { title: string; children: React.ReactNo
   </div>;
 }
 
-export function TaskSheet({ open, onClose, initial, current, classes, today, timeZone, onSave, onDelete, taskId = null }: { open: boolean; onClose: () => void; initial: Task | null; current?: Task | null; classes: Array<{ id: string; name: string; color?: string }>; today: string; timeZone: string; onSave: (task: Task) => Promise<void>; onDelete?: () => Promise<void>; taskId?: string | null }) {
+export function TaskSheet({ open, onClose, initial, current, classes, today, timeZone, workState, onSave, onDelete, taskId = null }: { open: boolean; onClose: () => void; initial: Task | null; current?: Task | null; classes: Array<{ id: string; name: string; color?: string }>; today: string; timeZone: string; workState: Pick<AppState, 'schedule' | 'personal'>; onSave: (task: Task) => Promise<void>; onDelete?: () => Promise<void>; taskId?: string | null }) {
+  const workBeta = useBeta(AI_BETA);
   const [original, setOriginal] = useState<Task>(initial ?? emptyTask);
   const [draft, setDraft] = useState<Task>(original);
+  const schoologyUrl = schoologyItemUrl(draft, taskId);
+  const classPeriods = taskClassPeriods(draft, workState.schedule, workState.personal);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const serialized = JSON.stringify(current);
@@ -220,7 +225,19 @@ export function TaskSheet({ open, onClose, initial, current, classes, today, tim
         <Field label="Class" htmlFor="task-class"><Select id="task-class" value={draft.classId ?? ''} onChange={(event) => setDraft({ ...draft, classId: event.target.value || null })}><option value="">No class</option>{classes.map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}{draft.classId && !classes.some((cls) => cls.id === draft.classId) && <option value={draft.classId}>Removed class</option>}</Select></Field>
         <Field label="Priority" htmlFor="task-priority"><Select id="task-priority" value={draft.priority ?? 'normal'} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Task['priority'] })}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></Select></Field>
       </div>
-      {draft.imported && <Callout tone="neutral" icon="calendar" actions={draft.imported.url ? <a href={draft.imported.url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}><Icon name="externalLink" />Open link</a> : undefined}>Imported calendar event{draft.imported.sourceRemoved ? ' · Removed from its source; your task is kept.' : '. Calendar updates keep your completion and checklist.'}</Callout>}
+      {workBeta && <Field label="Work happens" htmlFor="task-work-location" hint={draft.workLocationSource === 'ai' ? 'Labeled by AI. You can change it.' : 'AI labels new tasks when it can tell. Your choice takes priority.'}>
+        <Select id="task-work-location" value={workLocationOf(draft) ?? ''} onChange={event => {
+          const { workLocation: _location, workLocationSource: _source, ...rest } = draft;
+          setDraft(event.target.value ? { ...rest, workLocation: event.target.value as Task['workLocation'], workLocationSource: 'manual' } : rest);
+        }}>
+          <option value="">Not labeled yet</option><option value="in-class">In class</option><option value="out-of-class">Out of class</option>
+        </Select>
+        {workLocationOf(draft) === 'in-class' && <Hint>{classPeriods.length
+          ? `Class time: ${classPeriods.map(period => `${period.label}, ${formatRange(period.start, period.end)}`).join('; ')}. Follows your timetable; the due time is the submission deadline.`
+          : !draft.classId || !draft.dueDate ? 'Choose a class and due date to link its period.' : 'This class has no scheduled period on that date.'}</Hint>}
+      </Field>}
+      {draft.imported && <Callout tone="neutral" icon="calendar" actions={(schoologyUrl ?? draft.imported.url) ? <a href={(schoologyUrl ?? draft.imported.url)!} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}><Icon name="externalLink" />{schoologyUrl ? 'Open in Schoology' : 'Open link'}</a> : undefined}>Imported calendar event{draft.imported.sourceRemoved ? ' · Removed from its source; your task is kept.' : '. Calendar updates keep your completion and checklist.'}</Callout>}
+      {!draft.imported && schoologyUrl && <a href={schoologyUrl} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'justify-self-start')}><Icon name="externalLink" />Open in Schoology</a>}
       <fieldset className="grid gap-2 rounded-2xl bg-muted/60 p-4 ring-1 ring-inset ring-foreground/[0.04]"><legend className="sr-only">Checklist</legend>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2"><div className="grid min-w-0 gap-1"><Eyebrow>Checklist{draft.subtasks?.length ? ` · ${draft.subtasks.filter((entry) => entry.completed).length}/${draft.subtasks.length}` : ''}</Eyebrow>
           {!draft.subtasks?.length && <Hint>Break the task into steps you can tick off.</Hint>}</div>

@@ -877,6 +877,12 @@ function migrate(db: Db): void {
   addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('schoology_items', 'submitted', 'INTEGER NOT NULL DEFAULT 0');
+  // Both successful labels and inconclusive answers survive reloads; unchanged tasks do not spend another sort.
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_sort_checks (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL, content_hash TEXT NOT NULL, suggestion TEXT NOT NULL, checked_at TEXT NOT NULL,
+    PRIMARY KEY(owner_id, task_id)
+  )`);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {
