@@ -157,7 +157,8 @@ export function rulerWindow(values: (number | null)[]): { lo: number; hi: number
   const min = Math.min(...marks, 100), max = Math.max(...marks, 0);
   const lo = min >= 79 ? 76 : Math.max(0, Math.floor((min - 3) / 5) * 5);
   const hi = Math.max(100, Math.ceil(max));
-  const inside = LETTER_CUTOFFS.filter(entry => entry.percent > lo && entry.percent < hi).reverse();
+  // A cutoff right at either end would have its label hang off the track.
+  const inside = LETTER_CUTOFFS.filter(entry => { const at = rulerPosition(entry.percent, lo, hi); return at >= 6 && at <= 96; }).reverse();
   // A wide range has no room for every plus and minus: keep the whole letters.
   const ticks = hi - lo <= 26 ? inside : inside.filter(entry => /^[A-D]$/.test(entry.letter));
   return { lo, hi, ticks };

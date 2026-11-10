@@ -43,12 +43,14 @@ const TASK_FIELDS = ['title', 'dueDate', 'dueTime', 'notes'] as const;
 export const schoologySettingsSchema = z.object({ importAssignments: z.boolean().optional(), autoComplete: z.boolean().optional() });
 export const schoologySyncSchema = z.object({ force: z.boolean().optional() });
 export const gradeDetailSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/) });
-/** `force` is the Refresh button: it may reread Schoology a minute after the last read instead of waiting out the cache. */
+/** `force` is the Refresh button: it rereads Schoology unless the last read is under GRADEBOOK_FORCE_MS old. */
 export const gradebookSchema = z.object({ force: z.boolean().optional() });
 /** A member's goal for one Schoology class; `goal: null` clears it. `plan` is left as saved when it isn't sent. */
 export const gradeGoalInputSchema = z.object({ sectionId: z.string().regex(/^\d{1,20}$/), goal: gradeGoalSchema.nullable(), plan: planTargetSchema.nullable().optional() });
 /** How long one read of a member's gradebook answers Classes → Grades before Schoology is asked again. */
 export const GRADEBOOK_FRESH_MS = 5 * 60_000;
+/** The shortest gap between two rereads the Refresh button can cause, so tapping it repeatedly is one read. */
+export const GRADEBOOK_FORCE_MS = 10_000;
 /** Sections read per gradebook, and how many assignment lists are read at once. */
 const GRADEBOOK_SECTIONS = 20;
 const GRADEBOOK_PARALLEL = 4;
@@ -387,7 +389,7 @@ export class SchoologyService {
     const { done, reading } = this.gradebooks;
     const hit = done.get(userId);
     const age = hit ? this.now().getTime() - hit.at : Infinity;
-    if (hit && hit.uid === row.schoology_uid && age >= 0 && age < (force ? FORCED_SYNC_MS : GRADEBOOK_FRESH_MS)) return hit;
+    if (hit && hit.uid === row.schoology_uid && age >= 0 && age < (force ? GRADEBOOK_FORCE_MS : GRADEBOOK_FRESH_MS)) return hit;
     const running = reading.get(userId);
     if (running) return running;
     const read = this.readGradebook(userId, row, this.token(userId, row)).then(book => {

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ClassGrades, GradeItem } from '@/domain/grade-math';
 import type { SavedGoal } from '@/domain/grade-goals';
-import { GradesBoard, Ruler, gradeClasses } from './grades';
+import { GradesBoard, Ruler, goalOptions, gradeClasses } from './grades';
+import { selectModel } from './primitives';
 
 const item = (id: string, title: string, categoryId: string, earned: number | null, max: number, due: string, extra: Partial<GradeItem> = {}): GradeItem =>
   ({ id, title, categoryId, earned, max, exception: null, pending: false, due, ...extra });
@@ -39,8 +40,8 @@ describe('the goal ruler', () => {
     const html = renderToStaticMarkup(createElement(Ruler, { color: '#16a34a', now: 92.79, goal: 93 }));
     expect(html).toContain('aria-label="Now 92.79%, goal 93.0%"');
     const percents = [...html.matchAll(/data-ruler="percent" class="([^"]*)"[^>]*>([^<]+)</g)], letters = [...html.matchAll(/data-ruler="letter" class="([^"]*)"[^>]*>([^<]+)</g)];
-    expect(percents.map(match => match[2])).toEqual(['77%', '80%', '83%', '87%', '90%', '93%']);
-    expect(letters.map(match => match[2])).toEqual(['C+', 'B-', 'B', 'B+', 'A-', 'A']);
+    expect(percents.map(match => match[2])).toEqual(['80%', '83%', '87%', '90%', '93%']);
+    expect(letters.map(match => match[2])).toEqual(['B-', 'B', 'B+', 'A-', 'A']);
     // The track sits at top-9 (36px): percent labels are pinned to the top edge, letters under the track.
     for (const match of percents) expect(match[1]).toContain('top-0');
     for (const match of letters) expect(match[1]).toContain('top-[52px]');
@@ -57,6 +58,16 @@ describe('the goal ruler', () => {
   });
 });
 
+describe('the goal picker on a card', () => {
+  it('hands Select real options: every letter with its cutoff, then Custom', () => {
+    // Select reads <option> children directly; options wrapped in a component would leave the picker blank.
+    const letters = selectModel(goalOptions({ kind: 'letter', letter: 'A' })).items;
+    expect(letters.map(item => [item.value, item.label])).toEqual([['A', 'A · 93%'], ['A-', 'A- · 90%'], ['B+', 'B+ · 87%'], ['B', 'B · 83%'], ['B-', 'B- · 80%'],
+      ['C+', 'C+ · 77%'], ['C', 'C · 73%'], ['C-', 'C- · 70%'], ['D', 'D · 65%'], ['custom', 'Custom percentage…']]);
+    expect(selectModel(goalOptions({ kind: 'percent', percent: 94.5 })).items.at(-1)).toMatchObject({ value: 'custom', label: 'Custom · 94.5%' });
+  });
+});
+
 describe('the grades overview', () => {
   it('shows each class with Schoology\'s grade, a ruler and the score the next work needs', () => {
     const html = board({ '11': { goal: { kind: 'letter', letter: 'A' }, plan: null } }, null);
@@ -67,6 +78,7 @@ describe('the grades overview', () => {
     expect(page).toContain('92.79%');
     expect(page).toMatch(/To reach A, get \d+\/100 or better on Unit 4 Test: Cell energy · due Nov 14/);
     expect(page).toContain('6 graded · 3 coming up');
+    expect(html).toContain('aria-label="Goal for AP Biology"');
     // No saved goal: the plan starts from the letter the member has, and missing work is called out.
     expect(page).toMatch(/To stay at B-, get \d+\/100 or better on Unit 3 Test/);
     expect(page).toContain('1 missing · 1 coming up');
@@ -88,6 +100,9 @@ describe('a selected class', () => {
     expect(html).toContain('aria-current="true"');
     expect(page).toContain('All classes3 classes');
     expect(page).toContain('A · 0.2 to go');
+    // Precalculus has no saved goal, so the rail doesn't claim one is met.
+    expect(page).toContain('PrecalculusNo goal set');
+    expect(page).not.toContain('at goal');
     expect(page).toContain('Nothing graded yet');
     expect(page).toContain('Ms. Okafor · Room 214 · 6 graded · 3 coming up');
     for (const category of ['Tests50%', 'Labs30%', 'Homework20%']) expect(page).toContain(category);

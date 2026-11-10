@@ -173,7 +173,7 @@ describe('the goal ruler', () => {
   it('keeps the usual 76 to 100 view with every cutoff from B- to A', () => {
     const { lo, hi, ticks } = rulerWindow([92.79, 93, null]);
     expect([lo, hi]).toEqual([76, 100]);
-    expect(ticks).toEqual([{ letter: 'C+', percent: 77 }, { letter: 'B-', percent: 80 }, { letter: 'B', percent: 83 }, { letter: 'B+', percent: 87 }, { letter: 'A-', percent: 90 }, { letter: 'A', percent: 93 }]);
+    expect(ticks).toEqual([{ letter: 'B-', percent: 80 }, { letter: 'B', percent: 83 }, { letter: 'B+', percent: 87 }, { letter: 'A-', percent: 90 }, { letter: 'A', percent: 93 }]);
     expect(rulerPosition(76, lo, hi)).toBe(0);
     expect(rulerPosition(88, lo, hi)).toBe(50);
     expect(rulerPosition(120, lo, hi)).toBe(100);

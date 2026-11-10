@@ -17,6 +17,8 @@ import { SCHOOLOGY_BETA } from '../../src/domain/schoology';
  * SCHOOLOGY_API_URL here). The gradebook is made up: no student's grades are in this file.
  */
 const MOCK_PORT = 3197;
+/** Refresh rereads Schoology only when the last read is this old (GRADEBOOK_FORCE_MS, plus a margin). */
+const REFRESH_GAP_MS = 10_500;
 let mock: Server;
 /** What the stand-in does with grade reads, and how many it has answered. */
 const school = { grades: 'ok' as 'ok' | 'down' | 'refused', reads: 0, approved: false };
@@ -125,6 +127,8 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(process.env.GRADES_SHOTS, `${name}.png`), fullPage: true });
 }
 const cards = (page: Page) => page.getByRole('list', { name: 'Grades by class' });
+/** The app's own alerts; Next keeps an empty route announcer with the same role. */
+const alerts = (page: Page) => page.locator('[role="alert"]:not(#__next-route-announcer__)');
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
 test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wide screen', async ({ browser }) => {
@@ -151,7 +155,7 @@ test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wid
   await choose(page.getByRole('combobox', { name: 'Goal for AP Biology' }), 'A · 93%');
   await expect.poll(() => goalRow(id, '11')).toEqual({ goal: { kind: 'letter', letter: 'A' }, plan: null });
   await expect(biology).toContainText(/To reach A, get \d+\/100 or better on Unit 4 Test: Cell energy/);
-  await expect(page.getByText('0 of 1 goal met')).toBeVisible();
+  await expect(page.getByText('0 of 1 goal met').filter({ visible: true })).toBeVisible();
 
   // The class: switcher rail, gradebook, goal and what-if.
   await page.getByRole('button', { name: 'Open AP Biology grades' }).click();
@@ -159,6 +163,8 @@ test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wid
   const rail = page.getByRole('navigation', { name: 'Classes with grades' });
   const detail = page.getByRole('region', { name: 'AP Biology grades' });
   await expect(rail.getByRole('button', { name: /AP Biology/ })).toHaveAttribute('aria-current', 'true');
+  await expect(rail.getByRole('button', { name: /AP Biology/ })).toContainText('A · 0.2 to go');
+  await expect(rail.getByRole('button', { name: /Precalculus/ })).toContainText('No goal set');
   await expect(detail.getByRole('list', { name: 'Categories' })).toContainText('Tests');
   await expect(detail.getByRole('list', { name: 'Coming up' }).getByRole('listitem')).toHaveCount(3);
   await expect(detail.getByRole('list', { name: 'Graded' }).getByRole('listitem')).toHaveCount(6);
@@ -175,6 +181,8 @@ test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wid
   await expect.poll(() => goalRow(id, '11')).toEqual({ goal: { kind: 'percent', percent: 94.5 }, plan: null });
   await expect(goal.getByRole('img')).toHaveAttribute('aria-label', 'Now 92.79%, goal 94.5%');
   await expect(goal).toContainText('Custom · 94.5%');
+  const [typeBox, percentBox] = await Promise.all([goal.getByRole('combobox', { name: 'Goal type' }).boundingBox(), percent.boundingBox()]);
+  expect(typeBox!.x + typeBox!.width).toBeLessThanOrEqual(percentBox!.x);
   await expect(goal.getByRole('status').filter({ hasText: '94.5%' })).toContainText('94.5% is out of reach on Unit 4 Test: Cell energy alone');
   await expect(rail.getByRole('button', { name: /AP Biology/ })).toContainText('94.5% · 1.7 to go');
   // Something that isn't a percent is refused on the spot and never reaches the server.
@@ -222,7 +230,7 @@ test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wid
   // Back to every class; settings are one step away and still hold the import switches.
   await page.getByRole('button', { name: 'All classes' }).click();
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
-  await expect(page.getByText('0 of 1 goal met')).toBeVisible();
+  await expect(page.getByText('0 of 1 goal met').filter({ visible: true })).toBeVisible();
   await page.getByRole('button', { name: 'Schoology settings' }).click();
   const settings = page.getByRole('dialog', { name: 'Schoology settings' });
   await expect(settings).toContainText('Connected as Jordan Rivera');
@@ -242,7 +250,7 @@ test('schoology-connect beta: the same class on a phone, in a sheet with a class
   const page = await signedIn(browser, id, true);
   await page.goto('/classes?tab=grades');
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
-  await expect(cards(page).getByRole('listitem').filter({ hasText: 'Precalculus' })).toContainText(/To stay at B, get \d+\/100 or better on Unit 3 Test: Trig/);
+  await expect(cards(page).getByRole('listitem').filter({ hasText: 'Precalculus' })).toContainText(/To stay at B-, get \d+\/100 or better on Unit 3 Test: Trig/);
   await noOverflow(page);
   await shot(page, '5-mobile-overview');
 
@@ -298,11 +306,11 @@ test('schoology-connect beta: connecting, the finish-connecting recovery, errors
   // Came back by hand from the blank page: "Finish connecting" is offered. Schoology hasn't approved yet, so it says so and keeps the offer.
   await page.goto('/classes?tab=grades');
   await page.getByRole('button', { name: 'Finish connecting' }).click();
-  await expect(page.getByRole('alert')).toContainText('Make sure you approved Quasar, then try Finish connecting again.');
+  await expect(alerts(page)).toContainText('Make sure you approved Quasar, then try Finish connecting again.');
   school.approved = true;
   await page.getByRole('button', { name: 'Finish connecting' }).click();
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(alerts(page)).toHaveCount(0);
 
   // Disconnect from settings, then the ordinary round trip through Schoology's return address.
   await page.getByRole('button', { name: 'Schoology settings' }).click();
@@ -316,24 +324,26 @@ test('schoology-connect beta: connecting, the finish-connecting recovery, errors
 
   // Schoology is down: the last grades stay on screen with the error, and Try again recovers.
   school.grades = 'down';
+  await page.waitForTimeout(REFRESH_GAP_MS);
   await page.getByRole('button', { name: 'Refresh grades' }).click();
-  await expect(page.getByRole('alert')).toContainText('Schoology didn’t answer. Try again in a minute. Showing the grades from the last check.');
+  await expect(alerts(page)).toContainText('Schoology didn’t answer. Try again in a minute. Showing the grades from the last check.');
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
   school.grades = 'ok';
-  await page.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await alerts(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(alerts(page)).toHaveCount(0);
 
   // Schoology refuses the saved token: the connection is dropped and the student is asked to connect again.
   school.grades = 'refused';
+  await page.waitForTimeout(REFRESH_GAP_MS);
   await page.getByRole('button', { name: 'Refresh grades' }).click();
-  await expect(page.getByRole('alert')).toContainText('Schoology no longer lets Quasar in. Connect it again.');
+  await expect(alerts(page)).toContainText('Schoology no longer lets Quasar in. Connect it again.');
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();
   await expect(cards(page)).toHaveCount(0);
 });
 
 test('outside the schoology-connect beta Classes has no Grades tab, and joining the public beta adds it', async ({ browser }) => {
   const id = seed({ beta: false, connected: false });
-  const page = await signedIn(browser, id);
+  const page = await signedIn(browser, id, true);
   await page.goto('/classes?tab=grades');
   await expect(page.getByRole('list', { name: 'Your classes' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Grades', exact: true })).toHaveCount(0);

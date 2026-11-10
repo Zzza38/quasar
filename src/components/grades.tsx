@@ -144,13 +144,14 @@ export function PlanLine({ cls, scenario = {}, today, flat }: { cls: GradeClass;
 }
 
 const goalValue = (goal: GradeGoal) => goal.kind === 'letter' ? goal.letter : 'custom';
-/** Letter choices plus "Custom"; picking Custom on a card opens the class, where the percent is typed. */
-function GoalOptions({ goal }: { goal: GradeGoal | null }) {
-  return <>
-    {LETTER_CUTOFFS.map(entry => <option key={entry.letter} value={entry.letter}>{entry.letter} · {entry.percent}%</option>)}
-    <option value="custom">{goal?.kind === 'percent' ? `Custom · ${goal.percent}%` : 'Custom percentage…'}</option>
-  </>;
-}
+/**
+ * Letter choices plus "Custom"; picking Custom on a card opens the class, where the percent is typed. Called, not
+ * rendered: Select reads its <option> children directly and would not look inside a component.
+ */
+export const goalOptions = (goal: GradeGoal | null) => <>
+  {LETTER_CUTOFFS.map(entry => <option key={entry.letter} value={entry.letter}>{`${entry.letter} · ${entry.percent}%`}</option>)}
+  <option value="custom">{goal?.kind === 'percent' ? `Custom · ${goal.percent}%` : 'Custom percentage…'}</option>
+</>;
 
 type CardActions = { onOpen: (id: string) => void; onGoal: (id: string, change: { goal?: GradeGoal | null; plan?: PlanTarget | null }, wait?: number) => void; online: boolean };
 
@@ -180,7 +181,7 @@ export function GradeCard({ cls, today, onOpen, onGoal, online }: { cls: GradeCl
       <Icon name="flag" size={13} className="shrink-0 text-muted-foreground" />
       <Select small aria-label={`Goal for ${cls.title}`} className="h-[30px] w-auto min-w-[104px] font-bold" disabled={!online} value={goalValue(cls.goal)}
         onChange={(event) => { if (event.target.value === 'custom') onOpen(cls.id); else onGoal(cls.id, { goal: { kind: 'letter', letter: event.target.value } }); }}>
-        <GoalOptions goal={cls.goal} />
+        {goalOptions(cls.goal)}
       </Select>
       <span className="flex-1" />
       <span className="whitespace-nowrap text-muted-foreground">{tally}</span>
@@ -308,20 +309,20 @@ function GoalBox({ cls, scenario, projected, today, onGoal, online, goalNote }: 
       <span className="flex-1" />
       <span className="inline-flex h-[30px] items-center rounded-[10px] border bg-card px-2.5 text-[12.5px] font-bold whitespace-nowrap tabular-nums dark:border-input">{goal.kind === 'percent' ? `Custom · ${goal.percent}%` : `${goal.letter} · ${target}%`}</span>
     </div>
-    <div className="grid grid-cols-2 gap-2.5">
-      <Field label="Goal type" htmlFor={`${id}-type`}>
+    <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-2.5">
+      <Field label="Goal type" htmlFor={`${id}-type`} className="min-w-0">
         <Select id={`${id}-type`} small disabled={!online} value={goal.kind} onChange={(event) => setKind(event.target.value)}>
           <option value="letter">Letter grade</option>
           <option value="percent">Custom percentage</option>
         </Select>
       </Field>
-      {goal.kind === 'letter' ? <Field label="Letter" htmlFor={`${id}-letter`}>
+      {goal.kind === 'letter' ? <Field label="Letter" htmlFor={`${id}-letter`} className="min-w-0">
         <Select id={`${id}-letter`} small disabled={!online} value={goal.letter} onChange={(event) => onGoal({ goal: { kind: 'letter', letter: event.target.value } })}>
-          {LETTER_CUTOFFS.map(entry => <option key={entry.letter} value={entry.letter}>{entry.letter} · {entry.percent}%</option>)}
+          {LETTER_CUTOFFS.map(entry => <option key={entry.letter} value={entry.letter}>{`${entry.letter} · ${entry.percent}%`}</option>)}
         </Select>
-      </Field> : <Field label="Target percentage" htmlFor={`${id}-percent`} error={draftInvalid ? 'Type a number from 0 to 100.' : undefined}>
-        <span className="flex items-center gap-1.5">
-          <Input id={`${id}-percent`} small inputMode="decimal" autoComplete="off" disabled={!online} value={draft} className="tabular-nums"
+      </Field> : <Field label="Target percentage" htmlFor={`${id}-percent`} className="min-w-0" error={draftInvalid ? 'Type a number from 0 to 100.' : undefined}>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Input id={`${id}-percent`} small inputMode="decimal" autoComplete="off" disabled={!online} value={draft} className="min-w-0 tabular-nums"
             onChange={(event) => { setDraft(event.target.value); const percent = parseGoalPercent(event.target.value); if (percent !== null) onGoal({ goal: { kind: 'percent', percent } }, 600); }} />
           <span className="text-xs text-muted-foreground">%</span>
         </span>
@@ -348,7 +349,7 @@ function GoalBox({ cls, scenario, projected, today, onGoal, online, goalNote }: 
       {cls.plan?.kind === 'extra' && <div className="grid grid-cols-2 gap-2.5">
         <Field label="Category" htmlFor={`${id}-category`}>
           <Select id={`${id}-category`} small disabled={!online} value={cls.plan.categoryId} onChange={(event) => onGoal({ plan: { kind: 'extra', categoryId: event.target.value, max: parseScore(extraMax) || 100 } })}>
-            {categories.map(entry => <option key={entry.id} value={entry.id}>{entry.title}{entry.weight > 0 ? ` (${points(entry.weight)}%)` : ''}</option>)}
+            {categories.map(entry => <option key={entry.id} value={entry.id}>{`${entry.title}${entry.weight > 0 ? ` (${points(entry.weight)}%)` : ''}`}</option>)}
           </Select>
         </Field>
         <Field label="Worth (points)" htmlFor={`${id}-max`}>
@@ -461,7 +462,8 @@ function Rail({ classes, selected, onSelect, onBack }: { classes: GradeClass[]; 
         <span className="grid min-w-0 flex-1 leading-[1.3]">
           <strong className="truncate text-[13.5px]">{cls.title}</strong>
           {cls.goal && cls.target !== null && cls.now !== null ? <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap text-muted-foreground">
-            <Icon name={met ? 'check' : 'flag'} size={12} className={met ? 'text-success' : undefined} />{goalLabel(cls.goal)} · {met ? 'at goal' : `${points(Math.round((cls.target - cls.now) * 10) / 10)} to go`}
+            {/* Only a goal the member chose is reported as met or not. */}
+            {cls.goalSaved ? <><Icon name={met ? 'check' : 'flag'} size={12} className={met ? 'text-success' : undefined} />{goalLabel(cls.goal)} · {met ? 'at goal' : `${points(Math.round((cls.target - cls.now) * 10) / 10)} to go`}</> : 'No goal set'}
             {cls.counts.missing > 0 && <i className="size-[7px] shrink-0 rounded-full bg-destructive" title={`${cls.counts.missing} missing`} />}
           </span> : <span className="text-xs text-muted-foreground">{cls.gradeText ?? 'Nothing graded yet'}</span>}
         </span>

@@ -10,7 +10,7 @@ import { encrypt } from './calendar';
 import { openDatabase, type Db } from './db';
 import { writeEntity } from './entities';
 import { appRouter } from './router';
-import { GRADEBOOK_FRESH_MS, SchoologyService, schoologyConfig, type GradebookCache, type SchoologyConfig, type SchoologyFetch } from './schoology';
+import { GRADEBOOK_FORCE_MS, GRADEBOOK_FRESH_MS, SchoologyService, schoologyConfig, type GradebookCache, type SchoologyConfig, type SchoologyFetch } from './schoology';
 import { Service } from './service';
 
 /**
@@ -90,18 +90,18 @@ describe('the gradebook read', () => {
     expect((await schoology.gradebook(sam)).classes.map(entry => entry.classId)).toEqual(['bio', 'art']);
   });
 
-  it('answers from memory for five minutes, lets Refresh reread after one, and never writes grades to the database', async () => {
+  it('answers from memory for five minutes, lets Refresh reread after ten seconds, and never writes grades to the database', async () => {
     const { db, schoology, member, fetcher, clock } = world();
     const sam = member('4242');
     const tablesBefore = (db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get() as { n: number }).n;
     await schoology.gradebook(sam);
     await schoology.gradebook(sam);
     expect(calls(fetcher, 'users/4242/grades')).toBe(1);
-    // Refresh inside the first minute is answered from the same read.
-    clock.at = new Date(clock.at.getTime() + 30_000);
+    // Refresh tapped again right away is answered from the same read.
+    clock.at = new Date(clock.at.getTime() + GRADEBOOK_FORCE_MS - 1);
     await schoology.gradebook(sam, { force: true });
     expect(calls(fetcher, 'users/4242/grades')).toBe(1);
-    clock.at = new Date(clock.at.getTime() + 45_000);
+    clock.at = new Date(clock.at.getTime() + 1);
     expect((await schoology.gradebook(sam, { force: true })).checkedAt).toBe(clock.at.toISOString());
     expect(calls(fetcher, 'users/4242/grades')).toBe(2);
     clock.at = new Date(clock.at.getTime() + GRADEBOOK_FRESH_MS - 1);
