@@ -110,9 +110,9 @@ test('ai-tasks beta: new tasks are sorted automatically, unclear labels are revi
   await review.getByRole('combobox', { name: 'Work happens' }).click();
   await page.getByRole('option', { name: 'Out of class', exact: true }).click();
   await review.getByRole('combobox', { name: 'Priority' }).click();
-  await page.getByRole('option', { name: 'Normal', exact: true }).click();
+  await page.getByRole('option', { name: 'High', exact: true }).click();
   await review.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: null, priority: 'normal', workLocation: 'out-of-class' });
+  await expect.poll(() => stored(f.mystery)).toMatchObject({ classId: null, priority: 'high', workLocation: 'out-of-class' });
 
   // A task added in the app is sorted a moment later, with no button.
   await page.getByLabel('New task').fill('Quiz on chapter 4');
