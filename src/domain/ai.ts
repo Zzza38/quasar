@@ -6,7 +6,7 @@ import { z } from 'zod';
  * server's own model with a daily quota. Only these base URLs are ever called with a member's key: a member can't
  * point the server at an address of their choosing.
  */
-export const AI_BETA = 'ai-tasks';
+export const AI_BETA = 'ai-tools';
 
 export const AI_PROVIDERS = {
   openai: { name: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-6-luna', keysPage: 'https://platform.openai.com/api-keys', json: true },

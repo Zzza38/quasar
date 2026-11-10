@@ -1,19 +1,22 @@
-# Sidebar count badge mockups
+# Mockups
 
-Five replacements for the bright filled pill on the sidebar's Tasks, People and Messages counts.
-(The countdown hover mockups that used to live here are in git history.)
+One current set. Older rounds (School page, phone Messages entry, sidebar count badges, countdown hover, classmates popup, landing) are in git history.
 
-Open `nav-badge.html` for all five side by side, or `nav-badge.html?v=1` through `?v=5` for one:
+## Lunch menu redesign
 
-| `v` | Direction |
-| --- | --------- |
-| 1 | Quiet number: the digits alone, dim, brighter on hover. |
-| 2 | Soft chip: the selected row's tint with a flat 1px ring. |
-| 3 | Neutral chip: a grey chip that blends into the sidebar. |
-| 4 | Inline: the count follows the label ("Tasks · 17"). |
-| 5 | Dot: a small dot; the number shows on hover. |
+The Lunch menu section of the redesigned School page. The owner picked the week list (one row per day previewing a dish from each station; tap a row for the full menu) and asked for the inside of an open day to be redesigned, so this set is five ways to draw that inside. Every one is drawn from the generic menu shape (days, each with notes and stations, each station with dishes), and never assumes which station is the main one or what the stations are called.
 
-The Messages row is drawn in its hover state in every column.
+Open `lunch.html?v=1` through `?v=5`. Add `&view=phones` for three phone frames side by side, one per sample school, or `&d=fa`, `&d=fw` or `&d=edge` to pick the school in the desktop view.
+
+| `v` | Inside an open day |
+| --- | ------------------ |
+| 1 | Lead dish: each station's first dish as a headline, the rest as one quieter line. |
+| 2 | Station tiles: each station is a small tile, packed in columns. |
+| 3 | Dish chips: every dish is a chip under its station. |
+| 4 | Menu card: the station name with a rule beside it, dishes listed under it. |
+| 5 | Ruled table: station on the left, dishes on the right, a hairline between stations. |
+
+The sample menus are the week of November 9, 2026: Friends Academy (`fa`, real), a Fort Worth ISD high school (`fw`, real), and a made-up worst case (`edge`: a day with no station names, a nine-station day with a long dish name, a note-only day, an empty day and a weekend day).
 
 ## Serving
 

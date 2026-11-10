@@ -100,6 +100,35 @@ describe('openDatabase migrations', () => {
     } finally { db.close(); }
   });
 
+  it('widens older visibility resets to the school kind, keeping rows and the block triggers', () => {
+    const path = tempPath();
+    const old = openDatabase(path);
+    old.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('a','a','a@example.com','now'),('b','b','b@example.com','now')");
+    old.exec(`
+      DROP TRIGGER blocks_chat_insert; DROP TRIGGER blocks_chat_delete;
+      DROP TRIGGER blocks_school_chat_insert; DROP TRIGGER blocks_school_chat_delete;
+      DROP TABLE chat_visibility_resets;
+      CREATE TABLE chat_visibility_resets (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('global','group')),
+        scope TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(user_id, kind, scope)
+      );
+      INSERT INTO chat_visibility_resets VALUES('a','global','global',3);
+      DELETE FROM schema_migrations WHERE version=30;
+    `);
+    old.close();
+    const db = openDatabase(path);
+    try {
+      expect(db.prepare('SELECT * FROM chat_visibility_resets').all()).toEqual([{ user_id: 'a', kind: 'global', scope: 'global', revision: 3 }]);
+      db.prepare("INSERT INTO chat_visibility_resets VALUES('a','school','s1',1)").run();
+      const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='blocks' ORDER BY name").all() as { name: string }[]).map(row => row.name);
+      expect(triggers).toEqual(['blocks_chat_delete', 'blocks_chat_insert', 'blocks_school_chat_delete', 'blocks_school_chat_insert']);
+      db.prepare("INSERT INTO blocks(blocker_id,blocked_id,created_at) VALUES('a','b','now')").run();
+      expect(db.prepare("SELECT revision FROM chat_visibility_resets WHERE user_id='a' AND kind='global'").get()).toEqual({ revision: 1 });
+      expect(db.prepare('SELECT version FROM schema_migrations WHERE version=30').get()).toEqual({ version: 30 });
+    } finally { db.close(); }
+  });
+
   it('repairs tasks an older build saved with a date outside 1900-2199 as a new version', () => {
     const path = tempPath();
     const setup = openDatabase(path);
