@@ -17,9 +17,10 @@ Other releases have gone on top of the recovery since. Each one is a branch that
 1. `recovery/ai-schoology-20261110` at `6454125`, the recovery described above.
 2. `release/now-split-20261110` at `d992222`, which adds the second-school-day release and the `now-card-split` beta.
 3. `release/logo-votes-20261110` at `3a0ff65`, which adds school logo votes (migration 35).
-4. `release/grades-20261110`, in the worktree `/home/zion/.cache/quasar-grades-release`, which adds Classes → Grades to the `schoology-connect` beta.
+4. `release/rotation-dates-20261110` at `b4e95cc`, which merges master (the second school day for everyone, PR #82) and adds rotation day dates to the school hub.
+5. `release/grades-20261110`, in the worktree `/home/zion/.cache/quasar-grades-release`, which adds Classes → Grades to the `schoology-connect` beta.
 
-`/home/zion/.cache/quasar-LIVE-SOURCE.txt` names the build that is live and the worktree it came from. Every session that deploys rewrites it, so read it first: several sessions deployed within an hour on November 10 and the live build changed while others were still building.
+`/home/zion/.cache/quasar-LIVE-SOURCE.txt` names the build that is live and the worktree it came from. Every session that deploys rewrites it, so read it first: several sessions deployed within an hour on November 10, and the live build changed three times while the Grades release was being built.
 
 ## Classes → Grades, November 10, 2026
 
