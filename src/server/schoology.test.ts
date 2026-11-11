@@ -49,6 +49,19 @@ const header = (fetcher: Mock<SchoologyFetch>, path: string) => {
 };
 
 describe('Connect Schoology', () => {
+  it('reports the current connection only for its workspace account', async () => {
+    const f = fixture();
+    const other = fixture();
+    const service = new Service(f.db, 'owner@example.com');
+    expect(service.workspace(f.student).schoologyConnected).toBe(false);
+    await f.schoology.start(f.student);
+    await f.schoology.finish(f.student, { oauthToken: 'req-token' });
+    expect(service.workspace(f.student).schoologyConnected).toBe(true);
+    expect(new Service(other.db, 'owner@example.com').workspace(other.student).schoologyConnected).toBe(false);
+    f.schoology.disconnect(f.student);
+    expect(service.workspace(f.student).schoologyConnected).toBe(false);
+  });
+
   it('reads its settings and signs requests with PLAINTEXT', () => {
     expect(schoologyConfig({})).toBeNull();
     expect(schoologyConfig({ SCHOOLOGY_CONSUMER_KEY: 'k', SCHOOLOGY_CONSUMER_SECRET: 's' })).toEqual({ key: 'k', secret: 's', host: 'app.schoology.com' });
