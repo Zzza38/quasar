@@ -90,7 +90,7 @@ describe('received browser snapshots', () => {
   it('caps thread history and rejects malformed nested message data', () => {
     const value = { peer: { id: 'p', displayName: 'Peer', fullName: null, avatar: null, verified: true }, room: null, group: null, pause: null,
       receipts: [{ id: 'p', displayName: 'Peer', avatar: null, deliveredSeq: 1, readSeq: 1, typing: true }], hasEarlier: false, muted: false,
-      messages: Array.from({ length: 110 }, (_, seq) => ({ id: `m${seq}`, seq, revision: seq, fromMe: false, body: 'received', createdAt: '2026-11-13T00:00:00Z', deletedBy: null, original: null, removed: null, replyTo: null, reactions: [] })),
+      messages: Array.from({ length: 110 }, (_, seq) => ({ id: `m${seq}`, seq, revision: seq, fromMe: false, body: 'received', createdAt: '2026-11-13T00:00:00Z', deletedBy: null, original: null, removed: null, replyTo: null, reactions: [], reactors: [], mentions: [], editedAt: null, editedFrom: null, editedBySender: false })),
     };
     const capped = threadSnapshot(value);
     expect(capped.messages).toHaveLength(100); expect(capped.messages[0].seq).toBe(10);
