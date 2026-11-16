@@ -14,6 +14,7 @@ import { ClassNameInput, useClassDirectory, type DirectoryEntry } from './class-
 import { isPdf, readPdf, MAX_PDF_TEXT } from './pdf-pages';
 import { ScheduleSourceGuide } from './schedule-sources';
 import { platformNames, type GuideSet } from '@/domain/setup-guides';
+import { useBeta } from './betas';
 
 type ScanRow = RouterOutput['scan']['schedule']['rows'][number];
 type ScanProgress = NonNullable<RouterOutput['scan']['progress']>;
@@ -273,6 +274,8 @@ export function ScanScheduleSheet({ open, onClose, accountId, schoolId, online, 
   open: boolean; onClose: () => void; accountId: string; schoolId: string; online: boolean; schedule: Schedule; personal: PersonalSchedule; disabled?: boolean; onSave: (next: PersonalSchedule) => Promise<void>; onConnectFeed?: () => void; guides?: GuideSet;
 }) {
   const { directory, error: directoryError, reload } = useClassDirectory(schoolId, open && online);
+  // Beta scan-days (SCAN_DAYS_BETA in src/server/scan.ts): a period shared by two classes keeps Add off until it is fixed.
+  const blockClashes = useBeta('scan-days');
   const entries = (directory?.classes ?? []).filter(entry => !personal.grade || entry.grades.includes(personal.grade));
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -409,12 +412,13 @@ export function ScanScheduleSheet({ open, onClose, accountId, schoolId, online, 
   const replacements = rows ? replacedClasses(personal, rows) : [];
   const cleared = rows ? clearedClasses(personal, rows, free) : [];
   const claimed = new Set(ready.flatMap(row => row.periodIds));
+  const clashing = blockClashes && clashes.some(list => list.length > 0);
 
   if (savedNotice) return <Modal open={open} onClose={onClose} title="Classes added" footer={<Button variant="primary" onClick={onClose}>Done</Button>}><Callout tone="success" role="status">{savedNotice}</Callout></Modal>;
 
   return <Modal open={open} onClose={onClose} dirty={rows !== null} busy={pending} wide title="Import your schedule" description={`Upload the schedule PDF from ${platformNames('schedule', guides) || 'your school portal'}, a screenshot, or photos of a printed copy. Check what was read, then add the classes to your timetable.`}
     footer={<><Button variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button><Spacer />
-      {rows ? <Button variant="primary" icon="plus" busy={pending} disabled={disabled || !online || !directory || unresolved || (ready.length === 0 && freeing.length === 0)} onClick={() => void save()}>{ready.length === 0 && freeing.length > 0 ? `Save ${freeing.length} free ${freeing.length === 1 ? 'period' : 'periods'}` : `Add ${ready.length} ${ready.length === 1 ? 'class' : 'classes'}`}</Button>
+      {rows ? <Button variant="primary" icon="plus" busy={pending} disabled={disabled || !online || !directory || unresolved || clashing || (ready.length === 0 && freeing.length === 0)} onClick={() => void save()}>{ready.length === 0 && freeing.length > 0 ? `Save ${freeing.length} free ${freeing.length === 1 ? 'period' : 'periods'}` : `Add ${ready.length} ${ready.length === 1 ? 'class' : 'classes'}`}</Button>
         : <Button variant="primary" icon="sparkle" busy={pending} disabled={!online || photos.length === 0} onClick={() => void scan()}>Read schedule</Button>}</>}>
     <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/*" className="sr-only" tabIndex={-1} aria-hidden="true" multiple aria-label="Choose a schedule PDF or picture" onChange={choose} />
     <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" aria-label="Take a timetable photo" onChange={choose} />
@@ -457,6 +461,7 @@ export function ScanScheduleSheet({ open, onClose, accountId, schoolId, online, 
           : !rows && <Hint>Ready. Tap Read schedule.</Hint>}
         {notes.map(note => <Callout key={note} tone="info" icon="info">{note}</Callout>)}
         {rows && rows.length > 0 && <>
+          {clashing && <Callout tone="warning" icon="alert" role="status">Some periods are picked for two classes. Only one class fits in a period, so fix the rows marked below before adding them.</Callout>}
           <Hint>{rows.length} {rows.length === 1 ? 'class was' : 'classes were'} found. Fix anything that was misread, pick every period each class meets in, and untick what you do not take.</Hint>
           <ul className="grid gap-3" aria-label="Classes read from the photo">
             {rows.map((row, index) => {
