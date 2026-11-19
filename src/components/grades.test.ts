@@ -40,8 +40,8 @@ describe('the goal ruler', () => {
     const html = renderToStaticMarkup(createElement(Ruler, { color: '#16a34a', now: 92.79, goal: 93 }));
     expect(html).toContain('aria-label="Now 92.79%, goal 93.0%"');
     const percents = [...html.matchAll(/data-ruler="percent" class="([^"]*)"[^>]*>([^<]+)</g)], letters = [...html.matchAll(/data-ruler="letter" class="([^"]*)"[^>]*>([^<]+)</g)];
-    expect(percents.map(match => match[2])).toEqual(['80%', '83%', '87%', '90%', '93%']);
-    expect(letters.map(match => match[2])).toEqual(['B-', 'B', 'B+', 'A-', 'A']);
+    expect(percents.map(match => match[2])).toEqual(['80%', '83%', '87%', '90%', '93%', '97%']);
+    expect(letters.map(match => match[2])).toEqual(['B-', 'B', 'B+', 'A-', 'A', 'A+']);
     // The track sits at top-9 (36px): percent labels are pinned to the top edge, letters under the track.
     for (const match of percents) expect(match[1]).toContain('top-0');
     for (const match of letters) expect(match[1]).toContain('top-[52px]');
@@ -62,7 +62,7 @@ describe('the goal picker on a card', () => {
   it('hands Select real options: every letter with its cutoff, then Custom', () => {
     // Select reads <option> children directly; options wrapped in a component would leave the picker blank.
     const letters = selectModel(goalOptions({ kind: 'letter', letter: 'A' })).items;
-    expect(letters.map(item => [item.value, item.label])).toEqual([['A', 'A · 93%'], ['A-', 'A- · 90%'], ['B+', 'B+ · 87%'], ['B', 'B · 83%'], ['B-', 'B- · 80%'],
+    expect(letters.map(item => [item.value, item.label])).toEqual([['A+', 'A+ · 97%'], ['A', 'A · 93%'], ['A-', 'A- · 90%'], ['B+', 'B+ · 87%'], ['B', 'B · 83%'], ['B-', 'B- · 80%'],
       ['C+', 'C+ · 77%'], ['C', 'C · 73%'], ['C-', 'C- · 70%'], ['D', 'D · 65%'], ['custom', 'Custom percentage…']]);
     expect(selectModel(goalOptions({ kind: 'percent', percent: 94.5 })).items.at(-1)).toMatchObject({ value: 'custom', label: 'Custom · 94.5%' });
   });
