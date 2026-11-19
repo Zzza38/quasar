@@ -5,7 +5,7 @@ import { errorMessage } from '@/client/api';
 import { FIRST_DATE, LAST_DATE } from '@/domain/schedule';
 import { taskSchema, type Task } from '@/domain/task';
 import { taskClassPeriods, workLocationOf } from '@/domain/task-work';
-import { schoologyItemUrl } from '@/domain/schoology';
+import { schoologyItemUrl, schoologyOpenUrl } from '@/domain/schoology';
 import { addDays, classColor, formatDate, formatRange, formatTime, formatTimeZone, reminderLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AppState, TaskItem } from '../app-state';
@@ -183,7 +183,8 @@ export function TaskSheet({ open, onClose, initial, current, classes, today, tim
   const workBeta = useBeta(AI_BETA);
   const [original, setOriginal] = useState<Task>(initial ?? emptyTask);
   const [draft, setDraft] = useState<Task>(original);
-  const schoologyUrl = schoologyItemUrl(draft, taskId);
+  const itemUrl = schoologyItemUrl(draft, taskId);
+  const schoologyUrl = itemUrl ? schoologyOpenUrl(itemUrl) : null;
   const classPeriods = taskClassPeriods(draft, workState.schedule, workState.personal);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');

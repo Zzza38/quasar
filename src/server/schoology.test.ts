@@ -476,3 +476,47 @@ describe('grade what-ifs', () => {
     expect(status({ billing: false, member: false })).toMatchObject({ plusLocked: false });
   });
 });
+
+describe('Schoology item school selection', () => {
+  it.each([
+    ['2561907883', 'Friends Academy', 'fa.schoology.com'],
+    ['4831636925', 'Delaware Valley Friends School', 'dvfriends.schoology.com'],
+  ])('uses the connected account school %s and keeps both item types', async (schoolId, title, host) => {
+    const fetcher = schoologyServer({
+      'users/4242': () => json({ uid: 4242, school_id: schoolId }),
+      [`schools/${schoolId}`]: () => json({ id: schoolId, title }),
+      '/register/ajax/school': () => json([
+        { id: '6398211', title, login_type: 'schoology' },
+        { id: schoolId, title, domain: host, login_type: 'external_accounts' },
+      ]),
+    });
+    const f = fixture({ fetcher });
+    await f.schoology.start(f.student);
+    await f.schoology.finish(f.student, { oauthToken: 'req-token' });
+    for (const type of ['assignment', 'event']) {
+      expect(await f.schoology.openItem(f.student, `/${type}/123`, 'app.schoology.com')).toBe(`https://${host}/${type}/123`);
+    }
+    const publicCalls = fetcher.mock.calls.filter(([url]) => url.includes('/register/ajax/school'));
+    expect(publicCalls).toHaveLength(2);
+    expect(publicCalls.every(([, init]) => !('Authorization' in (init.headers as Record<string, string>)) && init.redirect === 'error')).toBe(true);
+  });
+
+  it('keeps the source link when disconnected or the profile cannot identify the school', async () => {
+    const f = fixture();
+    expect(await f.schoology.openItem(f.student, '/event/123', 'app.schoology.com')).toBe('https://app.schoology.com/event/123');
+    await f.schoology.start(f.student);
+    await f.schoology.finish(f.student, { oauthToken: 'req-token' });
+    expect(await f.schoology.openItem(f.student, '/assignment/123', 'fa.schoology.com')).toBe('https://fa.schoology.com/assignment/123');
+  });
+
+  it.each([
+    ['/login?destination=https://evil.example', 'app.schoology.com'],
+    ['//evil.example/assignment/123', 'app.schoology.com'],
+    ['/assignment/123', 'schoology.com.evil.example'],
+    ['/assignment/123', 'fa.schoology.com:443'],
+    ['/assignment/123?destination=evil', 'fa.schoology.com'],
+  ])('rejects untrusted destinations %s %s', async (item, host) => {
+    const f = fixture();
+    await expect(f.schoology.openItem(f.student, item, host)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+});

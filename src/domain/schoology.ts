@@ -40,6 +40,23 @@ export function schoologyItemUrl(task: { notes?: string; imported?: { url?: stri
   return null;
 }
 
+/** Resolve the connected account's school on the server before opening an item. */
+export function schoologyOpenUrl(url: string): string {
+  const item = new URL(url);
+  if (!/^\/(assignment|event)\/\d{1,20}\/?$/.test(item.pathname)) return url;
+  return `/api/schoology/open?item=${encodeURIComponent(item.pathname)}&host=${encodeURIComponent(item.hostname)}`;
+}
+
+/** Only Schoology-owned school hosts from the directory may replace the generic app host. */
+export function schoologySchoolHost(rows: unknown, schoolId: string): string | null {
+  if (!Array.isArray(rows) || !/^\d{1,20}$/.test(schoolId)) return null;
+  const matches = rows.filter(row => row && String(row.id) === schoolId);
+  if (matches.length !== 1) return null;
+  const row = matches[0];
+  if (row.login_type === 'schoology' || typeof row.domain !== 'string') return null;
+  return /^(?!app\.)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)schoology\.com$/.test(row.domain) ? row.domain : null;
+}
+
 /** "Algebra II B", "Spanish 2 A block", "Biology - Section 3" without the trailing section label. */
 const SECTION_SUFFIX = /(?:\s+|\s*[-–:(]\s*)(?:[A-Z]|[A-Z\d]{1,2}\s+block|block\s+[A-Z\d]{1,2}|(?:section|sec\.?|period|per\.?)\s*[A-Z\d]{1,3})\)?$/i;
 const stripSection = (title: string) => title.replace(SECTION_SUFFIX, '').trim();

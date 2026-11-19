@@ -20,7 +20,7 @@ import { AI_BETA } from '@/domain/ai';
 import { PriorityLabel } from '../ai-tasks';
 import { EstimateChip, PlanToday } from '../plan-week';
 import { TaskWorkLabel } from '../task-work';
-import { schoologyItemUrl } from '@/domain/schoology';
+import { schoologyItemUrl, schoologyOpenUrl } from '@/domain/schoology';
 import { MemberAvatar } from '../member-avatar';
 import { LunchDay } from '../lunch-menu';
 import { DateAdjustmentSheet } from '../overrides';
@@ -633,7 +633,7 @@ export function TaskRow({ item, state, showDate = true, centered = false, onComp
   const metaId = useId();
   const { task } = item;
   const schoologyUrl = schoologyItemUrl(task, item.id);
-  const sourceUrl = schoologyUrl ?? taskLink(task);
+  const sourceUrl = schoologyUrl ? schoologyOpenUrl(schoologyUrl) : taskLink(task);
   const cls = state.personal.classes.find((entry) => entry.id === task.classId);
   const overdue = isOverdue(task, state.today, clockTime(state.now, state.timeZone));
   const dueToday = task.dueDate === state.today && !overdue;

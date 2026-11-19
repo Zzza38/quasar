@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventTask, assignmentTask, matchSectionClass, schoologyItemKey, schoologyItemUrl, turnedIn } from './schoology';
+import { schoologySchoolHost, schoologyOpenUrl, eventTask, assignmentTask, matchSectionClass, schoologyItemKey, schoologyItemUrl, turnedIn } from './schoology';
 
 const classes = [
   { id: 'english', name: 'Foundations in Literature: Inquiry and Analysis' },
@@ -100,4 +100,21 @@ it('filters event dates and honors all-day and custom Schoology links', () => {
   expect(eventTask(event, '2026-10-30')).toMatchObject({ dueDate: '2026-11-02', dueTime: null, notes: ' - Link: https://fa.schoology.com/event/12' });
   for (const start of ['2026-02-30', '2026-11-02 25:30:00', '2026-09-01 10:00:00', '2028-01-01 10:00:00']) expect(eventTask({ ...event, start }, '2026-10-30')).toBeNull();
   expect(eventTask({ ...event, published: 0 }, '2026-10-30')).toBeNull();
+});
+
+describe('school login metadata', () => {
+  it('matches the exact school ID and refuses ambiguous or untrusted domains', () => {
+    expect(schoologySchoolHost([
+      { id: 6398211, domain: 'wrong.schoology.com', login_type: 'external_accounts' },
+      { id: 2561907883, domain: 'fa.schoology.com', login_type: 'external_accounts' },
+    ], '2561907883')).toBe('fa.schoology.com');
+    for (const domain of ['evil.example', 'fa.schoology.com.evil.example', 'https://fa.schoology.com', 'fa.schoology.com/path', 'fa.schoology.com:443', 'app.schoology.com']) {
+      expect(schoologySchoolHost([{ id: '1', domain, login_type: 'external_accounts' }], '1')).toBeNull();
+    }
+    expect(schoologySchoolHost([{ id: '1', domain: 'fa.schoology.com', login_type: 'schoology' }], '1')).toBeNull();
+    expect(schoologySchoolHost([{ id: '1' }, { id: '1' }], '1')).toBeNull();
+  });
+  it('sends only an item path and host to the authenticated resolver', () => {
+    expect(schoologyOpenUrl('https://app.schoology.com/event/123?destination=https://evil.example')).toBe('/api/schoology/open?item=%2Fevent%2F123&host=app.schoology.com');
+  });
 });

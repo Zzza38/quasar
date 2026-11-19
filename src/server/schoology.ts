@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { personalScheduleSchema } from '@/domain/schedule';
-import { SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, eventTask, type SchoologyEvent, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
+import { schoologySchoolHost, SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, eventTask, type SchoologyEvent, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
 import { stampCompletion, taskSchema } from '@/domain/task';
 import { classGradesFromSchoology, type ClassGrades } from '@/domain/grade-math';
 import { gradeGoalSchema, planTargetSchema, type GradeGoal, type PlanTarget, type SavedGoal } from '@/domain/grade-goals';
@@ -203,6 +203,46 @@ export class SchoologyService {
     return { beta: true as const, available: this.config() !== null, pendingConnection: !!pending && Date.now() - Date.parse(pending.created_at) <= SCHOOLOGY_STATE_MS, plusLocked: plus.billing && !plus.member, connected: row ? {
       name: row.name, connectedAt: row.connected_at, syncedAt: row.synced_at, importAssignments: row.import_assignments === 1, autoComplete: row.auto_complete === 1,
     } : null };
+  }
+
+  /** Read the actual connected school's ID, never infer it from the Quasar school or a similar name. */
+  async openItem(userId: string, item: string, sourceHost: string): Promise<string> {
+    this.service.user(userId);
+    if (!/^\/(assignment|event)\/\d{1,20}\/?$/.test(item)
+      || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)?schoology\.com$/.test(sourceHost)) {
+      fail('BAD_REQUEST', 'Invalid Schoology item.');
+    }
+    const fallback = `https://${sourceHost}${item}`;
+    const row = this.connection(userId);
+    if (!row || !this.inBeta(userId) || !this.config()) return fallback;
+    try {
+      const token = this.token(userId, row);
+      const readMetadata = async (path: string): Promise<unknown> => {
+        const response = await (this.options.fetcher ?? fetch)(`${this.api}/${path}`, {
+          headers: { Authorization: schoologyAuthorization(this.requireConfig(), token), Accept: 'application/json' },
+          redirect: 'error', signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) throw new Error('Schoology metadata unavailable');
+        return response.json();
+      };
+      const profile = await readMetadata(`users/${row.schoology_uid}`) as { school_id?: unknown };
+      const schoolId = String(profile.school_id ?? '');
+      if (!/^\d{1,20}$/.test(schoolId)) return fallback;
+      const school = await readMetadata(`schools/${schoolId}`) as { title?: unknown };
+      if (typeof school.title !== 'string' || !school.title.trim()) return fallback;
+      const directory = new URL('https://app.schoology.com/register/ajax/school');
+      directory.search = new URLSearchParams({ jq: school.title.slice(0, 30), limit: '40' }).toString();
+      // Public directory calls must never receive the account's OAuth credentials or follow redirects.
+      const response = await (this.options.fetcher ?? fetch)(directory.toString(), {
+        headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+        redirect: 'error', signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) return fallback;
+      const host = schoologySchoolHost(await response.json(), schoolId);
+      const current = this.connection(userId);
+      if (current?.token_encrypted !== row.token_encrypted || current?.schoology_uid !== row.schoology_uid) return fallback;
+      return host ? `https://${host}${item}` : fallback;
+    } catch { return fallback; }
   }
 
   /** The two switches in the Schoology panel: add assignments as tasks, and check tasks off when they're turned in. */
