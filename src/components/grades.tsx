@@ -312,7 +312,7 @@ function GoalBox({ cls, scenario, projected, today, onGoal, online, goalNote }: 
       <span className="inline-flex h-[30px] items-center rounded-[10px] border bg-card px-2.5 text-[12.5px] font-bold whitespace-nowrap tabular-nums dark:border-input">{goal.kind === 'percent' ? `Custom · ${goal.percent}%` : `${goal.letter} · ${target}%`}</span>
     </div>
     <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-2.5">
-      <Field label="Goal type" htmlFor={`${id}-type`} className="min-w-0">
+      <Field label="Goal type" htmlFor={`${id}-type`} className="min-w-0 grid-cols-[minmax(0,1fr)]">
         <Select id={`${id}-type`} small disabled={!online} value={goal.kind} onChange={(event) => setKind(event.target.value)}>
           <option value="letter">Letter grade</option>
           <option value="percent">Custom percentage</option>
@@ -514,12 +514,11 @@ export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode })
   const mobile = useIsMobile();
   const [storedBook, setBook] = useState<Book | null>(() => !disconnected && cacheReady ? readGradeCache(accountId) : null);
   const [goals, setGoals] = useState<Goals>(() => !disconnected && cacheReady ? readGradeCache(accountId)?.goals ?? {} : {});
-  const book = !disconnected && bookAccount.current === accountId ? storedBook : null;
   useEffect(() => {
-    bookAccount.current = accountId; const cached = readGradeCache(accountId);
+    bookAccount.current = accountId; const cached = disconnected ? null : readGradeCache(accountId);
     setBook(cached); setGoals(cached?.goals ?? {}); confirmed.current = cached?.goals ?? {}; shown.current = cached?.goals ?? {};
     unsent.current.clear(); for (const timer of timers.current.values()) window.clearTimeout(timer); timers.current.clear();
-  }, [accountId]);
+  }, [accountId, disconnected]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [goalError, setGoalError] = useState('');
@@ -533,6 +532,8 @@ export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode })
   const loadRef = useRef<(force?: boolean) => Promise<void>>(async () => undefined);
   const connection = useSchoologyConnection(state, () => void loadRef.current(true));
   const reloadStatus = connection.reload;
+  const canShowBook = connection.status ? connection.connected !== null : !disconnected;
+  const book = canShowBook && bookAccount.current === accountId ? storedBook : null;
 
   useEffect(() => watchReceivedInvalidation(() => { if (!readGradeCache(accountId)) setBook(null); }), [accountId]);
   const load = useCallback(async (force = false) => {

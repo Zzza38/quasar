@@ -47,7 +47,7 @@ export function ClassesView({ state }: { state: AppState }) {
   const { locked, voting } = schoolLocks(state.context.school);
   // Classes has two tabs: the timetable, and Grades (src/components/grades.tsx).
   // Schoology sends a member back to /classes?schoology=return, which belongs to Grades.
-  const tab: 'timetable' | 'grades' = (state.params.get('tab') === 'grades' || state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return') ? 'grades' : 'timetable';
+  const tab: 'timetable' | 'grades' = state.params.get('tab') === 'grades' || state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return' ? 'grades' : 'timetable';
   const tabs = <Segmented label="Classes view" value={tab} onChange={(next) => state.navigate('classes', next === 'grades' ? { tab: 'grades' } : undefined)}
     options={[{ value: 'timetable', label: 'Timetable' }, { value: 'grades', label: 'Grades' }]} />;
   const [resetOpen, setResetOpen] = useState(false);
@@ -131,17 +131,15 @@ export function ClassesView({ state }: { state: AppState }) {
       await state.savePersonal({ ...personal, classes: [...personal.classes, ...added] });
     }} />}
     {tab === 'grades' ? <GradesTab state={state} tabs={tabs} /> : <>
-    {tabs}
-    {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
-    {!state.personalValid && <Callout tone="warning" icon="alert">Your saved personal schedule could not be read. Retry sync before editing.</Callout>}
-    <ScheduleFeedPanel state={state} />
-
+      {tabs}
+      {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
+      {!state.personalValid && <Callout tone="warning" icon="alert">Your saved personal schedule could not be read. Retry sync before editing.</Callout>}
+      <ScheduleFeedPanel state={state} />
       <ClassesBoard state={state} schedule={schedule} school={school} personal={personal} editing={editing === 'new' ? null : editing} onEdit={setEditing} onMounted={boardMounted} onSchoolCorrection={correctSchool}
         placement={(cls) => { const periods = knownPeriods.filter((period) => personal.assignments[period.id] === cls.id); return { placed: periods.length > 0, days: new Set(periods.flatMap((period) => meets.get(period.id) ?? [])).size }; }}
         editor={(cls) => <ClassSheet key={cls.id} inline schoolId={state.context.school.id} online={state.online} personal={personal} open onClose={() => setEditing(null)} initial={cls} current={current} usedIds={personal.classes.map((entry) => entry.id)} onSave={saveClass} onDelete={removeCurrent} />}
         actions={<><Button size="sm" icon="search" onClick={() => setDirectoryOpen(true)}>Browse classes</Button>{importButton}</>}
         adjustments={adjustments} notices={staleNotice} />
-
     </>}
 
     <ClassSheet key={editing ?? 'closed'} schoolId={state.context.school.id} online={state.online} personal={personal} open={editing !== null && (editing === 'new' || !listShown)} onClose={() => setEditing(null)} initial={editing === 'new' ? { id: '', name: '', room: '', teacher: '' } : current} current={editing === 'new' ? undefined : current} usedIds={personal.classes.map((cls) => cls.id)}
