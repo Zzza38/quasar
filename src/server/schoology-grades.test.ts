@@ -172,9 +172,9 @@ describe('saved grade goals', () => {
     const sam = member('4242');
     expect(await schoology.setGoal(sam, { sectionId: '11', goal: { kind: 'percent', percent: 94.5 } })).toEqual({ sectionId: '11', goal: { kind: 'percent', percent: 94.5 }, plan: null });
     expect((await schoology.gradebook(sam)).goals).toEqual({ '11': { goal: { kind: 'percent', percent: 94.5 }, plan: null } });
-    await schoology.setGoal(sam, { sectionId: '22', goal: { kind: 'letter', letter: 'B+' } });
+    await schoology.setGoal(sam, { sectionId: '22', goal: { kind: 'letter', letter: 'A+' } });
     await schoology.setGoal(sam, { sectionId: '11', goal: { kind: 'percent', percent: 89.999 } });
-    expect((await schoology.gradebook(sam)).goals).toEqual({ '11': { goal: { kind: 'percent', percent: 90 }, plan: null }, '22': { goal: { kind: 'letter', letter: 'B+' }, plan: null } });
+    expect((await schoology.gradebook(sam)).goals).toEqual({ '11': { goal: { kind: 'percent', percent: 90 }, plan: null }, '22': { goal: { kind: 'letter', letter: 'A+' }, plan: null } });
     for (const percent of [0, 100, 0.01, 99.99]) expect((await schoology.setGoal(sam, { sectionId: '11', goal: { kind: 'percent', percent } })).goal).toEqual({ kind: 'percent', percent });
     expect(rows().map(row => [row.user_id, row.section_id])).toEqual([[sam, '11'], [sam, '22']]);
   });
@@ -182,7 +182,7 @@ describe('saved grade goals', () => {
   it('refuses a goal outside 0 to 100, an unknown letter, and anything that isn\'t a goal', async () => {
     const { schoology, member, rows } = world();
     const sam = member('4242');
-    for (const goal of [{ kind: 'percent', percent: 100.01 }, { kind: 'percent', percent: -1 }, { kind: 'percent', percent: Number.NaN }, { kind: 'percent', percent: '94.5' }, { kind: 'letter', letter: 'A+' }, { kind: 'letter' }, 'A', 94.5]) {
+    for (const goal of [{ kind: 'percent', percent: 100.01 }, { kind: 'percent', percent: -1 }, { kind: 'percent', percent: Number.NaN }, { kind: 'percent', percent: '94.5' }, { kind: 'letter', letter: 'A++' }, { kind: 'letter' }, 'A', 94.5]) {
       await expect(schoology.setGoal(sam, { sectionId: '11', goal: goal as never }), JSON.stringify(goal)).rejects.toThrow();
     }
     await expect(schoology.setGoal(sam, { sectionId: '11; DROP TABLE users', goal: { kind: 'letter', letter: 'A' } })).rejects.toThrow();

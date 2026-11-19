@@ -179,6 +179,7 @@ export function affectsGrade(cls: ClassGrades, calibration: Calibration, id: str
 
 /** Common US cutoffs for letter targets. Schools differ, so the student can type a percent instead. */
 export const LETTER_CUTOFFS: { letter: string; percent: number }[] = [
+  { letter: 'A+', percent: 97 },
   { letter: 'A', percent: 93 }, { letter: 'A-', percent: 90 }, { letter: 'B+', percent: 87 }, { letter: 'B', percent: 83 }, { letter: 'B-', percent: 80 },
   { letter: 'C+', percent: 77 }, { letter: 'C', percent: 73 }, { letter: 'C-', percent: 70 }, { letter: 'D', percent: 65 },
 ];

@@ -33,8 +33,9 @@ describe('a custom percentage goal', () => {
     expect(gradeGoalSchema.parse({ kind: 'percent', percent: 87.126 })).toEqual({ kind: 'percent', percent: 87.13 });
     expect(gradeGoalSchema.parse({ kind: 'percent', percent: 0 })).toEqual({ kind: 'percent', percent: 0 });
     expect(gradeGoalSchema.parse({ kind: 'letter', letter: 'A-' })).toEqual({ kind: 'letter', letter: 'A-' });
+    expect(gradeGoalSchema.parse({ kind: 'letter', letter: 'A+' })).toEqual({ kind: 'letter', letter: 'A+' });
     for (const bad of [{ kind: 'percent', percent: 100.01 }, { kind: 'percent', percent: -0.1 }, { kind: 'percent', percent: Number.NaN }, { kind: 'percent', percent: Infinity },
-      { kind: 'percent', percent: '94.5' }, { kind: 'letter', letter: 'A+' }, { kind: 'letter', letter: '' }, { kind: 'gpa', value: 4 }, { kind: 'percent' }]) {
+      { kind: 'percent', percent: '94.5' }, { kind: 'letter', letter: 'A++' }, { kind: 'letter', letter: '' }, { kind: 'gpa', value: 4 }, { kind: 'percent' }]) {
       expect(gradeGoalSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
     expect(planTargetSchema.safeParse({ kind: 'item', id: '104' }).success).toBe(true);
@@ -45,6 +46,7 @@ describe('a custom percentage goal', () => {
   it('is one number everywhere it is used', () => {
     expect(goalPercent({ kind: 'percent', percent: 94.5 })).toBe(94.5);
     expect(goalPercent({ kind: 'letter', letter: 'A' })).toBe(93);
+    expect(goalPercent({ kind: 'letter', letter: 'A+' })).toBe(97);
     expect(goalPercent({ kind: 'letter', letter: 'B+' })).toBe(87);
     expect(goalLabel({ kind: 'percent', percent: 94.5 })).toBe('94.5%');
     expect(goalLabel({ kind: 'percent', percent: 90 })).toBe('90%');
@@ -60,7 +62,9 @@ describe('letters and formatting', () => {
     expect(letterFor(65)).toBe('D');
     expect(letterFor(64.9)).toBeNull();
     expect(letterFor(null)).toBeNull();
-    expect(letterFor(104)).toBe('A');
+    expect(letterFor(96.99)).toBe('A');
+    expect(letterFor(97)).toBe('A+');
+    expect(letterFor(104)).toBe('A+');
   });
   it('starts a member without a saved goal at the letter they already have', () => {
     expect(defaultGoal(92.79)).toEqual({ kind: 'letter', letter: 'A-' });
@@ -173,7 +177,7 @@ describe('the goal ruler', () => {
   it('keeps the usual 76 to 100 view with every cutoff from B- to A', () => {
     const { lo, hi, ticks } = rulerWindow([92.79, 93, null]);
     expect([lo, hi]).toEqual([76, 100]);
-    expect(ticks).toEqual([{ letter: 'B-', percent: 80 }, { letter: 'B', percent: 83 }, { letter: 'B+', percent: 87 }, { letter: 'A-', percent: 90 }, { letter: 'A', percent: 93 }]);
+    expect(ticks).toEqual([{ letter: 'B-', percent: 80 }, { letter: 'B', percent: 83 }, { letter: 'B+', percent: 87 }, { letter: 'A-', percent: 90 }, { letter: 'A', percent: 93 }, { letter: 'A+', percent: 97 }]);
     expect(rulerPosition(76, lo, hi)).toBe(0);
     expect(rulerPosition(88, lo, hi)).toBe(50);
     expect(rulerPosition(120, lo, hi)).toBe(100);
