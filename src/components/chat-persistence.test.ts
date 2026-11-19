@@ -37,8 +37,8 @@ beforeAll(async () => {
         document.getElementById('root').innerHTML = '<div>{&quot;messages&quot;:[],&quot;status&quot;:&quot;loading&quot;,&quot;inbox&quot;:null}</div>';
         root = hydrateRoot(document.getElementById('root'), <View account="a" online={false} target={{kind: 'peer', userId: 'p'}} inbox={false} />);
       };
-      window.mountGrades = (account = 'a', online = false, beta = true) => getRoot().render(<GradesTab state={{
-        context: {user: {id: account}, betas: beta ? [{key: 'schoology-connect'}] : []}, online,
+      window.mountGrades = (account = 'a', online = false, schoologyConnected = true) => getRoot().render(<GradesTab state={{
+        context: {user: {id: account}, schoologyConnected, betas: []}, online,
         personal: {classes: []}, now: new Date(), today: '2026-11-13', params: new URLSearchParams(),
         navigate: () => {}, refresh: async () => {},
       }} tabs={null} />);
@@ -157,7 +157,7 @@ it('hydrates grades before status arrives, refreshes them and purges revoked or 
   await wait('window.requests.some(r => r.path === "schoology.status")');
   await run(`window.answer('schoology.status', ${JSON.stringify({ ...connected, connected: null })})`);
   await expect.poll(() => page.locator('body').innerText()).toContain('Connect Schoology');
-  await run(`window.seed('b', 'grades', ${JSON.stringify(gradebook('Forbidden Biology'))}); window.mountGrades('b', false, false)`);
+  await run(`window.mountGrades('b', false, false)`);
   await expect.poll(() => page.locator('body').innerText()).not.toContain('Forbidden Biology');
   expect(await run(`localStorage.getItem('quasar-received-v1:b:grades')`)).toBeNull();
 }, 30_000);

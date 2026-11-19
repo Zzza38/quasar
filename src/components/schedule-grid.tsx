@@ -34,7 +34,7 @@ export type PaletteEntry = {
 };
 
 /**
- * The Classes page board (beta `classes-board`): the caller draws the classes beside the timetable in place
+ * The Classes page board: the caller draws the classes beside the timetable in place
  * of the palette, one rotation week shows at a time behind a small map of each week, and a period that neighbouring
  * days have at the same time (lunch, advisory) is drawn as one band across them.
  */

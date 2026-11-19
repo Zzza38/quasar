@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { scheduledPeriodIds } from '@/domain/period-status';
 import { effectiveSchedule, type PersonalSchedule, type Schedule } from '@/domain/schedule';
 import { cn } from '@/lib/utils';
-import { SCHOOLOGY_BETA } from '@/domain/schoology';
 import type { WorkspaceContext } from './app-state';
 import type { AppState } from './app-state';
 import { Icon, type IconName } from './icon';
@@ -27,8 +26,8 @@ export function tickedStep(completed: boolean, ticked: boolean, skip: boolean): 
 }
 
 /** Account-scoped server state, never a persisted manual completion. */
-export function homeworkCalendarConnected(context: Pick<WorkspaceContext, 'subscriptions' | 'betas'> & { schoologyConnected?: boolean }): boolean {
-  return (context.subscriptions ?? []).length > 0 || (context.schoologyConnected === true && context.betas.some(beta => beta.key === SCHOOLOGY_BETA));
+export function homeworkCalendarConnected(context: Pick<WorkspaceContext, 'subscriptions'> & { schoologyConnected?: boolean }): boolean {
+  return (context.subscriptions ?? []).length > 0 || context.schoologyConnected === true;
 }
 
 /** Fired by the checklist and handled by the shell, which owns the account sheet. */

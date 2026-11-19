@@ -34,13 +34,13 @@ function schoologyServer(overrides: Partial<Record<string, (url: string) => Resp
   });
 }
 
-function fixture(options: { inBeta?: boolean; fetcher?: Mock<SchoologyFetch>; config?: SchoologyConfig | null; now?: () => Date } = {}) {
+function fixture(options: { fetcher?: Mock<SchoologyFetch>; config?: SchoologyConfig | null; now?: () => Date } = {}) {
   const db = openDatabase(':memory:'); databases.push(db);
   const service = new Service(db, 'owner@example.com');
   const id = randomUUID();
   db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'Student', 'Student Name', new Date().toISOString());
   const fetcher = options.fetcher ?? schoologyServer();
-  const schoology = new SchoologyService(service, { config: options.config === undefined ? config : options.config, fetcher, secret: SECRET, inBeta: () => options.inBeta ?? true, origin: 'https://quasar.example', now: options.now });
+  const schoology = new SchoologyService(service, { config: options.config === undefined ? config : options.config, fetcher, secret: SECRET, origin: 'https://quasar.example', now: options.now });
   return { db, student: id, schoology, fetcher };
 }
 const header = (fetcher: Mock<SchoologyFetch>, path: string) => {
@@ -181,10 +181,7 @@ describe('Connect Schoology', () => {
     expect(schoology.status(student)).toMatchObject({ connected: null });
   });
 
-  it('stays closed outside the beta and without a key', async () => {
-    const outside = fixture({ inBeta: false });
-    expect(outside.schoology.status(outside.student)).toEqual({ beta: false });
-    await expect(outside.schoology.start(outside.student)).rejects.toThrow('beta');
+  it('reports when Schoology is not configured', async () => {
     const unset = fixture({ config: null });
     expect(unset.schoology.status(unset.student)).toMatchObject({ available: false });
     await expect(unset.schoology.start(unset.student)).rejects.toThrow('not set up');
@@ -290,10 +287,7 @@ describe('class tags for imported Schoology tasks', () => {
     expect(() => schoology.setSectionClass(student, { sectionId: '11', classId: 'gone' })).toThrow('removed');
   });
 
-  it('does nothing outside the beta or without a connection', async () => {
-    const outside = fixture({ inBeta: false });
-    expect(await outside.schoology.tagClasses(outside.student)).toEqual({ tagged: 0 });
-    expect(outside.fetcher).not.toHaveBeenCalled();
+  it('does nothing without a connection', async () => {
     const { student, schoology, fetcher } = await connected();
     schoology.disconnect(student);
     expect(await schoology.tagClasses(student)).toEqual({ tagged: 0 });
@@ -469,7 +463,7 @@ describe('grade what-ifs', () => {
     const service = new Service(db, 'owner@example.com');
     const id = randomUUID();
     db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, 'S', 'S', new Date().toISOString());
-    const status = (plus?: { billing: boolean; member: boolean }) => new SchoologyService(service, { config, secret: SECRET, inBeta: () => true, plus: plus && (() => plus) }).status(id);
+    const status = (plus?: { billing: boolean; member: boolean }) => new SchoologyService(service, { config, secret: SECRET, plus: plus && (() => plus) }).status(id);
     expect(status()).toMatchObject({ plusLocked: false });
     expect(status({ billing: true, member: false })).toMatchObject({ plusLocked: true });
     expect(status({ billing: true, member: true })).toMatchObject({ plusLocked: false });

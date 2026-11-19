@@ -291,7 +291,7 @@ export const appRouter = t.router({
     progress: accountScoped.input(studyProgressSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).progress(ctx.userId, input)),
     remove: accountScoped.input(studyTaskSchema).mutation(({ ctx, input }) => { new StudyService(ctx.service).remove(ctx.userId, input.taskId); }),
   }),
-  // "Connect Schoology" behind the schoology-grades beta (src/server/schoology.ts): OAuth, then a live grade summary.
+  // "Connect Schoology" (src/server/schoology.ts): OAuth, then a live grade summary.
   schoology: t.router({
     // Grade what-if is a Plus feature: locked only when billing is set up and the member isn't Plus.
     status: authenticated.query(({ ctx }) => new SchoologyService(ctx.service, { plus: (id) => ({ billing: stripeConfig() !== null, member: new BillingService(ctx.service).isPlus(id) }) }).status(ctx.userId)),

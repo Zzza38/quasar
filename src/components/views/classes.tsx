@@ -1,33 +1,27 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AttentionClassCells } from '../attention-videos';
 import { api, errorMessage } from '@/client/api';
-import { scheduledPeriodIds } from '@/domain/period-status';
-import { classSchema, cycleDaysWithPeriod, displayPeriodLabel, scheduleForGrade, type PersonalSchedule, type Schedule, type StudentClass } from '@/domain/schedule';
-import { classColor, formatDate, formatRoom, slugId, todayIn } from '@/lib/format';
+import { classSchema, cycleDaysWithPeriod, scheduleForGrade, type PersonalSchedule, type Schedule, type StudentClass } from '@/domain/schedule';
+import { classColor, formatDate, slugId, todayIn } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AppState } from '../app-state';
 import { ChangedWhileEditing, type FieldSpec } from '../conflicts';
 import { ComposeProposal, type ProposalSeed } from '../proposals';
 import { SharedEditorSheet, schoolLocks } from './school';
-import { ClassAssignmentGrid } from '../class-assignment-grid';
 import { ClassNameInput, useClassDirectory } from '../class-name-input';
 import { removeClass, useSchoolTimetable } from '../personal-timetable';
 import { Icon } from '../icon';
 import { editSchedule, ScheduleLockButton } from '../schedule-lock';
 import { AdjustmentsList, BellTimeChoice, CycleDayAdjustmentSheet, DateAdjustmentSheet, PrivateScheduleSheet, effectiveSchedule } from '../overrides';
 
-import { Button, Callout, Chip, EmptyState, Field, Hint, Input, Modal, PageHeader, Panel, Section, Segmented, Select, Spacer } from '../primitives';
-import { Card } from '../ui/card';
-import { ClassColorPicker } from '../class-color-picker';
+import { Button, Callout, Field, Hint, Input, Modal, PageHeader, Panel, Segmented, Select, Spacer } from '../primitives';
 import { ClassesBoard, classInitialBackground as initialBackground } from './classes-board';
 import { ColorPicker } from '../ui/color-picker';
 import { SchoolDirectory } from '../school-directory';
 import { ScanScheduleSheet } from '../scan-schedule';
 import { ConnectScheduleFeedSheet, ScheduleFeedPanel } from '../schedule-feed';
-import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
-import { Beta, useBeta } from '../betas';
+import { SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
 import { GradesTab } from '../grades';
 
 const classFields: FieldSpec<Record<string, unknown>>[] = [
@@ -51,11 +45,10 @@ export function ClassesView({ state }: { state: AppState }) {
   const [correction, setCorrection] = useState<(ProposalSeed & { onSaved?: () => void }) | null>(null);
   const correctSchool = (next: Schedule, onSaved?: () => void) => setCorrection({ schedule: next, onSaved });
   const { locked, voting } = schoolLocks(state.context.school);
-  // Classes has two tabs for members of the Schoology beta: the timetable, and Grades (src/components/grades.tsx).
+  // Classes has two tabs: the timetable, and Grades (src/components/grades.tsx).
   // Schoology sends a member back to /classes?schoology=return, which belongs to Grades.
-  const gradesBeta = useBeta(SCHOOLOGY_BETA);
-  const tab: 'timetable' | 'grades' = gradesBeta && (state.params.get('tab') === 'grades' || state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return') ? 'grades' : 'timetable';
-  const tabs = gradesBeta && <Segmented label="Classes view" value={tab} onChange={(next) => state.navigate('classes', next === 'grades' ? { tab: 'grades' } : undefined)}
+  const tab: 'timetable' | 'grades' = (state.params.get('tab') === 'grades' || state.params.get(SCHOOLOGY_RETURN_PARAM) === 'return') ? 'grades' : 'timetable';
+  const tabs = <Segmented label="Classes view" value={tab} onChange={(next) => state.navigate('classes', next === 'grades' ? { tab: 'grades' } : undefined)}
     options={[{ value: 'timetable', label: 'Timetable' }, { value: 'grades', label: 'Grades' }]} />;
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPending, setResetPending] = useState(false);
@@ -89,12 +82,9 @@ export function ClassesView({ state }: { state: AppState }) {
     return map;
   }, [schedule, personal]);
   const knownPeriods = [...schedule.periods, ...school.periods.filter(period => !schedule.periods.some(entry => entry.id === period.id))];
-  const scheduled = scheduledPeriodIds(schedule, personal);
   const stale = Object.keys(personal.assignments).filter((periodId) => !knownPeriods.some((period) => period.id === periodId));
   const run = async (next: PersonalSchedule) => { setError(''); try { await state.savePersonal(next); } catch (err) { setError(errorMessage(err)); } };
   const current = editing && editing !== 'new' ? personal.classes.find((entry) => entry.id === editing) ?? null : null;
-  // Beta `classes-board`: the classes are a list beside the timetable, and a class opens in that list, not in a dialog.
-  const board = useBeta('classes-board');
   const [listShown, setListShown] = useState(false);
   const boardMounted = useCallback((mounted: boolean) => setListShown(mounted), []);
   const saveClass = async (value: StudentClass) => {
@@ -103,13 +93,12 @@ export function ClassesView({ state }: { state: AppState }) {
     setEditing(null);
   };
   const removeCurrent = current ? async () => { await state.savePersonal(removeClass(personal, current.id)); setEditing(null); } : undefined;
-  const importButton = scanEnabled ? <Button size={board ? 'sm' : 'md'} icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import schedule</Button>
-    : !feedConnected && <Button size={board ? 'sm' : 'md'} icon="calendar" disabled={!state.online || !state.personalValid} onClick={() => editSchedule(state, () => setVeracrossOpen(true))}>Connect Veracross</Button>;
+  const importButton = scanEnabled ? <Button size="sm" icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import schedule</Button>
+    : !feedConnected && <Button size="sm" icon="calendar" disabled={!state.online || !state.personalValid} onClick={() => editSchedule(state, () => setVeracrossOpen(true))}>Connect Veracross</Button>;
 
   const staleNotice = stale.length > 0 && <Callout tone="warning" icon="alert" title="Some assignments refer to periods the school removed" actions={<Button size="sm" onClick={() => void run({ ...personal, assignments: Object.fromEntries(Object.entries(personal.assignments).filter(([periodId]) => !stale.includes(periodId))) })}>Clear them</Button>}>
     {stale.map((periodId) => `${personal.classes.find((cls) => cls.id === personal.assignments[periodId])?.name ?? 'Saved class'}, assigned to a period that is no longer listed`).join(', ')}
   </Callout>;
-  // The Adjustments controls, shared by the page and the board.
   const adjustments = <>
     <div className="flex flex-wrap items-end gap-3">
       <Field label="Adjust a date" htmlFor="adjust-date"><div className="flex gap-2"><Input id="adjust-date" small type="date" value={pickDate} min="1900-01-01" max="2199-12-31" onChange={(event) => { if (event.target.value) setPickDate(event.target.value); }} className="max-w-[160px]" /><Button size="sm" onClick={() => editSchedule(state, () => setAdjustDate(pickDate))} disabled={!pickDate}>Open {formatDate(pickDate)}</Button></div></Field>
@@ -134,72 +123,24 @@ export function ClassesView({ state }: { state: AppState }) {
   </>;
 
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-5 animate-in fade-in-0 duration-300">
-    <PageHeader title="Classes" eyebrow="Your timetable" description={tab === 'timetable' && personal.classes.length > 0 ? `${personal.classes.length} ${personal.classes.length === 1 ? 'class' : 'classes'}${board && schedule.cycleDays.length > 1 ? ` · ${schedule.cycleDays.length}-day rotation` : ''}` : undefined}
-      actions={tab === 'grades' ? undefined : <>{board ? <ScheduleLockButton state={state} showLabel size="md" /> : <>{importButton}<Button icon="search" onClick={() => setDirectoryOpen(true)}>Browse school classes</Button></>}<Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add class</Button></>} />
+    <PageHeader title="Classes" eyebrow="Your timetable" description={tab === 'timetable' && personal.classes.length > 0 ? `${personal.classes.length} ${personal.classes.length === 1 ? 'class' : 'classes'}${schedule.cycleDays.length > 1 ? ` · ${schedule.cycleDays.length}-day rotation` : ''}` : undefined}
+      actions={tab === 'grades' ? undefined : <><ScheduleLockButton state={state} showLabel size="md" /><Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add class</Button></>} />
     {directoryOpen && <SchoolDirectory schoolId={state.context.school.id} online={state.online} personal={personal} onClose={() => setDirectoryOpen(false)} onAdd={async (classes) => {
       if (!state.personalValid) throw new Error('Retry sync before changing your saved classes.');
       const added = classes.filter(cls => !personal.classes.some(existing => existing.id === cls.id || existing.directoryId === cls.directoryId));
       await state.savePersonal({ ...personal, classes: [...personal.classes, ...added] });
     }} />}
-    {tab === 'grades' ? <Beta id={SCHOOLOGY_BETA}><GradesTab state={state} tabs={tabs} /></Beta> : <>
+    {tab === 'grades' ? <GradesTab state={state} tabs={tabs} /> : <>
     {tabs}
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
     {!state.personalValid && <Callout tone="warning" icon="alert">Your saved personal schedule could not be read. Retry sync before editing.</Callout>}
     <ScheduleFeedPanel state={state} />
 
-    <Beta id="classes-board" fallback={<>
-    {personal.classes.length === 0 && <Card><EmptyState icon="book" title="No classes yet" action={<div className="flex flex-wrap justify-center gap-2"><Button variant="primary" icon="plus" onClick={() => editSchedule(state, () => setEditing('new'))}>Add your first class</Button><Button icon="search" onClick={() => setDirectoryOpen(true)}>Browse the directory</Button>{scanEnabled && <Button icon="calendar" disabled={!state.online} onClick={() => editSchedule(state, () => setScanOpen(true))}>Import a schedule PDF</Button>}</div>}>Add the classes you take, then drop each one onto its period in the timetable.</EmptyState></Card>}
-    {personal.classes.length > 0 && <ul data-attention-zone="classes-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Your classes">
-      {personal.classes.map((cls) => {
-        const periods = knownPeriods.filter((period) => personal.assignments[period.id] === cls.id);
-        const days = new Set(periods.flatMap((period) => meets.get(period.id) ?? []));
-        const color = classColor(cls.id, 'class', cls.color);
-        // Same surface as <Card>, rendered as a list item so the colour bar sits on the item itself.
-        return <li key={cls.id} className="relative grid grid-cols-[minmax(0,1fr)] content-start gap-3 rounded-2xl border-t-4 bg-card px-4 pt-3.5 pb-4 text-sm text-card-foreground shadow-card ring-1 ring-foreground/[0.06] transition-shadow hover:shadow-float has-[[data-color-picker-open=true]]:border-t-transparent! dark:ring-foreground/[0.09]" style={{ borderTopColor: color.dot }}>
-          <ClassColorPicker cls={cls} disabled={!state.personalValid} onSave={(color) => state.savePersonal({ ...personal, classes: personal.classes.map((entry) => entry.id === cls.id ? { ...entry, color } : entry) })}>{(colorButton) => <>
-          <div className="flex items-start gap-3">
-            <span aria-hidden="true" className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-xl text-[15px] font-extrabold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]" style={{ background: initialBackground(color.dot) }}>{cls.name.trim().slice(0, 1).toUpperCase()}</span>
-            <div className="grid min-w-0 flex-1 gap-1">
-              <strong className="line-clamp-3 text-[16px] leading-snug font-bold tracking-tight break-words" title={cls.name}>{cls.name}</strong>
-              <span className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
-                {(cls.room || cls.teacher) && <Icon name="pin" size={12} strokeWidth={2.2} className="mt-0.5 shrink-0" />}
-                {cls.room || cls.teacher ? <span className="min-w-0 break-words">{[cls.room && formatRoom(cls.room), cls.teacher].filter(Boolean).join(' · ')}</span> : <span className="italic">No room or teacher yet</span>}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center">
-              {colorButton}
-              <Button size="sm" variant="ghost" icon="edit" className="shrink-0" aria-label={`Edit ${cls.name}`} onClick={() => editSchedule(state, () => setEditing(cls.id))}>Edit</Button>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {periods.length === 0 && <Chip tone="warning" icon="alert">Not on your timetable yet</Chip>}
-            {periods.map((period) => <Chip key={period.id} tone="accent">{displayPeriodLabel(period, cls.name)}{!scheduled.has(period.id) ? ' · No times set' : ''}</Chip>)}
-            {days.size > 0 && schedule.cycleDays.length > 1 && <Chip tone="outline">{days.size === schedule.cycleDays.length ? 'Every day' : `${days.size} of ${schedule.cycleDays.length} days`}</Chip>}
-          </div>
-          </>}</ClassColorPicker>
-        </li>;
-      })}
-      <AttentionClassCells count={personal.classes.length} />
-    </ul>}
-
-    {/* overflow-clip: a card that hides its overflow becomes the scrollport of the sticky palette and selection bar, so they would scroll away. */}
-    <Section id="assignments-title" title="Your class timetable" icon="layers" className="overflow-clip" description="Drag a class onto a block, or tap the class and then the block. Drag a block to an empty time to move it.">
-      <Panel className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1"><strong className="text-sm">{personal.scheduleLocked ? 'Schedule locked' : 'Schedule unlocked'}</strong><Hint>{personal.scheduleLocked ? 'Unlock to change classes, assignments, or timetable settings.' : 'Classes, assignments, and timetable settings can be edited.'}</Hint></div>
-        <ScheduleLockButton state={state} showLabel />
-      </Panel>
-      {staleNotice}
-      <ClassAssignmentGrid schedule={schedule} schoolSchedule={school} personal={personal} save={state.savePersonal} disabled={!state.personalValid || !!personal.scheduleLocked} onSchoolCorrection={correctSchool} />
-    </Section>
-
-    <Section id="adjust-title" title="Adjustments" icon="edit" description="Change a single date or a whole rotation day for yourself only.">{adjustments}</Section>
-    </>}>
       <ClassesBoard state={state} schedule={schedule} school={school} personal={personal} editing={editing === 'new' ? null : editing} onEdit={setEditing} onMounted={boardMounted} onSchoolCorrection={correctSchool}
         placement={(cls) => { const periods = knownPeriods.filter((period) => personal.assignments[period.id] === cls.id); return { placed: periods.length > 0, days: new Set(periods.flatMap((period) => meets.get(period.id) ?? [])).size }; }}
         editor={(cls) => <ClassSheet key={cls.id} inline schoolId={state.context.school.id} online={state.online} personal={personal} open onClose={() => setEditing(null)} initial={cls} current={current} usedIds={personal.classes.map((entry) => entry.id)} onSave={saveClass} onDelete={removeCurrent} />}
         actions={<><Button size="sm" icon="search" onClick={() => setDirectoryOpen(true)}>Browse classes</Button>{importButton}</>}
         adjustments={adjustments} notices={staleNotice} />
-    </Beta>
 
     </>}
 

@@ -1750,7 +1750,7 @@ test('school directory selection, personal edits, shared edits and period placem
   await page.goto('/classes');
   await choose(page.getByLabel('Your grade', { exact: true }), 'Grade 9');
   await expect(saved(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Browse school classes' }).click();
+  await page.getByRole('button', { name: 'Browse classes' }).click();
   await dialog(page).getByLabel('Search classes').fill('Dr Example');
   await dialog(page).getByRole('checkbox', { name: 'Select Directory Biology' }).check();
   await dialog(page).getByRole('button', { name: 'Add selected classes (1)' }).click();
@@ -1764,7 +1764,7 @@ test('school directory selection, personal edits, shared edits and period placem
   await dialog(page).getByLabel('Room (optional)').fill('My room');
   await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(saved(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Browse school classes' }).click();
+  await page.getByRole('button', { name: 'Browse classes' }).click();
   await expect(dialog(page).getByRole('checkbox', { name: 'Select Directory Biology' })).toBeDisabled();
   await expect(dialog(page).getByText('Room 204 · Dr Example')).toBeVisible();
   await dialog(page).getByRole('button', { name: 'Edit shared' }).click();

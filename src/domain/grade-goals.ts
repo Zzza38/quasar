@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { LETTER_CUTOFFS, affectsGrade, calibrate, categoryGrades, classGrade, scoreNeeded, type Calibration, type ClassGrades, type NeedResult, type NeedTarget, type Scenario } from './grade-math';
 
 /**
- * Grade goals for Classes → Grades (schoology-connect beta): the goal a member saves per Schoology class, the
+ * Grade goals for Classes → Grades: the goal a member saves per Schoology class, the
  * assignment their plan leans on, and the numbers the goal ruler and the "what you need" line show. Pure; the math
  * itself is src/domain/grade-math.ts, and src/server/schoology.ts stores the goals.
  *

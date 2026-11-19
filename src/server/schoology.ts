@@ -2,18 +2,17 @@ import { randomBytes } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { personalScheduleSchema } from '@/domain/schedule';
-import { schoologySchoolHost, SCHOOLOGY_BETA, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, eventTask, type SchoologyEvent, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
+import { schoologySchoolHost, SCHOOLOGY_IMPORT_PAST_DAYS, SCHOOLOGY_RETURN_PARAM, assignmentMatchKey, assignmentTask, eventTask, type SchoologyEvent, matchSectionClass, schoologyItemKey, turnedIn, type AssignmentFields, type SchoologyAssignment } from '@/domain/schoology';
 import { stampCompletion, taskSchema } from '@/domain/task';
 import { classGradesFromSchoology, type ClassGrades } from '@/domain/grade-math';
 import { gradeGoalSchema, planTargetSchema, type GradeGoal, type PlanTarget, type SavedGoal } from '@/domain/grade-goals';
-import { BetaService } from './betas';
 import { decrypt, encrypt } from './calendar';
 import { readEntity, writeEntity } from './entities';
 import type { Entity } from '@/domain/sync';
 import type { Service } from './service';
 
 /**
- * "Connect Schoology" behind the `schoology-grades` beta: three-legged OAuth 1.0a against Schoology's API v1, then a
+ * "Connect Schoology": three-legged OAuth 1.0a against Schoology's API v1, then a
  * read-only summary of the member's grades. The consumer key is one Schoology API key (SCHOOLOGY_CONSUMER_KEY and
  * SCHOOLOGY_CONSUMER_SECRET); each member approves Quasar on Schoology and we keep only their access token, encrypted
  * like calendar links. Requests are signed with PLAINTEXT, which Schoology accepts over HTTPS.
@@ -130,7 +129,7 @@ export function summarizeGrades(grades: unknown, sections: unknown): SchoologyCl
 export class SchoologyService {
   constructor(
     private readonly service: Service,
-    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; inBeta?: (userId: string) => boolean; origin?: string; now?: () => Date; plus?: PlusCheck; gradebooks?: GradebookCache } = {},
+    private readonly options: { config?: SchoologyConfig | null; fetcher?: SchoologyFetch; secret?: string; origin?: string; now?: () => Date; plus?: PlusCheck; gradebooks?: GradebookCache } = {},
   ) {}
   private now(): Date { return this.options.now ? this.options.now() : new Date(); }
   private get db() { return this.service.db; }
@@ -144,14 +143,6 @@ export class SchoologyService {
     if (secret.length < 32) fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
     return secret;
   }
-  private inBeta(userId: string): boolean {
-    return this.options.inBeta ? this.options.inBeta(userId) : new BetaService(this.service).joined(userId).some(beta => beta.key === SCHOOLOGY_BETA);
-  }
-  private requireBeta(userId: string): void {
-    this.service.user(userId);
-    if (!this.inBeta(userId)) fail('FORBIDDEN', 'Schoology grades are in a beta. Join it in Account to use them.');
-  }
-
   /** Sends a signed request, re-signing on each redirect (users/me answers 303 and a reused nonce is refused). */
   private async call(url: string, token: Token | null): Promise<Response> {
     const config = this.requireConfig();
@@ -195,11 +186,11 @@ export class SchoologyService {
 
   status(userId: string) {
     this.service.user(userId);
-    if (!this.inBeta(userId)) return { beta: false as const };
     const row = this.connection(userId);
     const pending = this.db.prepare('SELECT created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { created_at: string } | undefined;
     // Grade what-ifs are a Plus feature; the tag shows only while billing is on and the member isn't Plus.
     const plus = this.options.plus?.(userId) ?? { billing: false, member: false };
+    // Older clients still read this field. Access no longer depends on beta membership.
     return { beta: true as const, available: this.config() !== null, pendingConnection: !!pending && Date.now() - Date.parse(pending.created_at) <= SCHOOLOGY_STATE_MS, plusLocked: plus.billing && !plus.member, connected: row ? {
       name: row.name, connectedAt: row.connected_at, syncedAt: row.synced_at, importAssignments: row.import_assignments === 1, autoComplete: row.auto_complete === 1,
     } : null };
@@ -214,7 +205,7 @@ export class SchoologyService {
     }
     const fallback = `https://${sourceHost}${item}`;
     const row = this.connection(userId);
-    if (!row || !this.inBeta(userId) || !this.config()) return fallback;
+    if (!row || !this.config()) return fallback;
     try {
       const token = this.token(userId, row);
       const readMetadata = async (path: string): Promise<unknown> => {
@@ -247,7 +238,7 @@ export class SchoologyService {
 
   /** The two switches in the Schoology panel: add assignments as tasks, and check tasks off when they're turned in. */
   setSettings(userId: string, raw: z.input<typeof schoologySettingsSchema>) {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const input = schoologySettingsSchema.parse(raw);
     if (!this.connection(userId)) fail('BAD_REQUEST', 'Connect Schoology first.');
     if (input.importAssignments !== undefined) this.db.prepare('UPDATE schoology_connections SET import_assignments=? WHERE user_id=?').run(Number(input.importAssignments), userId);
@@ -257,7 +248,7 @@ export class SchoologyService {
 
   /** Step one: a request token from Schoology, kept on the server with its secret, and the page where the member approves it. */
   async start(userId: string): Promise<{ url: string }> {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const config = this.requireConfig();
     const origin = (this.options.origin ?? process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
     if (!/^https?:\/\//.test(origin)) fail('PRECONDITION_FAILED', 'Connecting Schoology is not set up on this server.');
@@ -275,7 +266,7 @@ export class SchoologyService {
 
   /** Step two, after Schoology sends the member back: swap the approved request token for an access token and read their grades. */
   async finish(userId: string, raw: z.input<typeof schoologyFinishSchema>) {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const input = schoologyFinishSchema.parse(raw);
     const row = this.db.prepare('SELECT request_token, secret_encrypted, created_at FROM schoology_oauth_states WHERE user_id=?').get(userId) as { request_token: string; secret_encrypted: string; created_at: string } | undefined;
     if (!row || (input.oauthToken !== undefined && row.request_token !== input.oauthToken) || Date.now() - Date.parse(row.created_at) > SCHOOLOGY_STATE_MS) {
@@ -319,7 +310,7 @@ export class SchoologyService {
 
   /** The member's classes with their current grade, read live from Schoology (nothing about grades is stored). */
   async grades(userId: string): Promise<{ name: string; classes: SchoologyClass[] }> {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
     const { grades, sections } = await this.gradesAndSections(userId, row, this.token(userId, row));
     return { name: row.name, classes: summarizeGrades(grades, { section: sections }) };
@@ -360,7 +351,7 @@ export class SchoologyService {
    * section can refuse). Read live; nothing is stored.
    */
   async gradeDetail(userId: string, raw: z.input<typeof gradeDetailSchema>): Promise<ClassGrades> {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const { sectionId } = gradeDetailSchema.parse(raw);
     const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
     const token = this.token(userId, row);
@@ -464,7 +455,7 @@ export class SchoologyService {
    * GRADEBOOK_FRESH_MS, with the member's saved goals (the one thing Quasar stores) read fresh each time.
    */
   async gradebook(userId: string, raw: z.input<typeof gradebookSchema> = {}): Promise<Gradebook> {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const { force } = gradebookSchema.parse(raw);
     const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
     const book = await this.cachedGradebook(userId, row, force === true);
@@ -483,7 +474,7 @@ export class SchoologyService {
    * be in the gradebook Schoology gives this member, and a plan must name work or a category that class really has.
    */
   async setGoal(userId: string, raw: z.input<typeof gradeGoalInputSchema>): Promise<{ sectionId: string } & SavedGoal> {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const input = gradeGoalInputSchema.parse(raw);
     const row = this.connection(userId) ?? fail('BAD_REQUEST', 'Connect Schoology first.');
     const mine = (await this.cachedGradebook(userId, row, false)).classes.find(entry => entry.detail.sectionId === input.sectionId)?.detail
@@ -564,7 +555,7 @@ export class SchoologyService {
    */
   async tagClasses(userId: string): Promise<{ tagged: number }> {
     const row = this.db.prepare('SELECT token_encrypted, schoology_uid, indexed_at FROM schoology_connections WHERE user_id=?').get(userId) as { token_encrypted: string; schoology_uid: string; indexed_at: string | null } | undefined;
-    if (!row || !this.config() || !this.inBeta(userId)) return { tagged: 0 };
+    if (!row || !this.config()) return { tagged: 0 };
     const pending = this.untagged(userId);
     if (pending.length === 0) return { tagged: 0 };
     const known = this.db.prepare('SELECT 1 FROM schoology_items WHERE user_id=? AND item_key=?');
@@ -597,7 +588,7 @@ export class SchoologyService {
 
   /** The sections Quasar knows about and where their tasks go, for the "Tasks from Schoology go to" list. */
   sections(userId: string) {
-    this.requireBeta(userId);
+    this.service.user(userId);
     return this.sectionClasses(userId);
   }
 
@@ -606,7 +597,7 @@ export class SchoologyService {
    * ('auto'). Tasks this tagged that still carry the old class move with it; tasks the member changed stay put.
    */
   setSectionClass(userId: string, raw: z.input<typeof sectionClassSchema>) {
-    this.requireBeta(userId);
+    this.service.user(userId);
     const input = sectionClassSchema.parse(raw);
     this.db.transaction(() => {
       const { classes, sections } = this.sectionClasses(userId);
@@ -640,7 +631,7 @@ export class SchoologyService {
   async sync(userId: string, raw: z.input<typeof schoologySyncSchema> = {}): Promise<{ changed: number }> {
     const { force } = schoologySyncSchema.parse(raw);
     const row = this.connection(userId);
-    if (!row || !this.config() || !this.inBeta(userId)) return { changed: 0 };
+    if (!row || !this.config()) return { changed: 0 };
     let changed = 0;
     const since = row.synced_at ? this.now().getTime() - Date.parse(row.synced_at) : Infinity;
     if ((row.import_assignments === 1 || row.auto_complete === 1) && since >= (force ? FORCED_SYNC_MS : SCHOOLOGY_SYNC_EVERY_MS)) {

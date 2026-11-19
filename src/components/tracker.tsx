@@ -153,8 +153,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   // Finishing a setup step bumps this so its flag (in this device's storage) is re-read during render.
   const [, rereadSetup] = useState(0);
   const userId = context?.user.id;
-  const gradesAuthorized = context?.betas?.some(beta => beta.key === 'schoology-connect') ?? false;
-  useEffect(() => { if (userId && !gradesAuthorized) clearGradeCache(userId); }, [userId, gradesAuthorized]);
+  const schoologyConnected = context?.schoologyConnected;
+  useEffect(() => { if (userId && schoologyConnected === false) clearGradeCache(userId); }, [userId, schoologyConnected]);
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
   const scheduleLock = useScheduleLock(userId, personal, saveUnlocked);
@@ -272,7 +272,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
 
   // A context saved by a build before betas existed has none (see CONTEXT_VERSION).
   return <BetaProvider key={accountKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
-    <SchoologySync accountId={accountId} online={session.online} synchronize={session.synchronize} />
+    {context.schoologyConnected && <SchoologySync accountId={accountId} online={session.online} synchronize={session.synchronize} />}
     <Shell session={session} context={context} view={route.view} navigate={route.navigate} taskCount={openTasks} chatUnread={state.chatUnread} immersive={immersive}
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}
     nowCard={nowCardStyle(context.user)} onNowCard={onNowCard}

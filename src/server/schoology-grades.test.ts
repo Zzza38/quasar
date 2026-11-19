@@ -1,11 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { SCHOOLOGY_BETA } from '@/domain/schoology';
 import { emptyPersonalSchedule } from '@/domain/schedule';
-import { EMPTY_BETA_REGISTRY, createBeta, makeBetaPublic, writeBetaRegistry } from './beta-registry';
 import { encrypt } from './calendar';
 import { openDatabase, type Db } from './db';
 import { writeEntity } from './entities';
@@ -46,14 +41,13 @@ const schoologyServer = (overrides: Record<string, () => Response> = {}): Mock<S
 });
 const calls = (fetcher: Mock<SchoologyFetch>, path: string) => fetcher.mock.calls.filter(([url]) => new URL(url).pathname === `/v1/${path}`).length;
 
-function world(options: { fetcher?: Mock<SchoologyFetch>; outside?: string[] } = {}) {
+function world(options: { fetcher?: Mock<SchoologyFetch> } = {}) {
   const db = openDatabase(':memory:'); databases.push(db);
   const service = new Service(db, 'owner@example.com');
   const clock = { at: new Date('2026-11-10T14:00:00Z') };
   const fetcher = options.fetcher ?? schoologyServer();
   const gradebooks: GradebookCache = { done: new Map(), reading: new Map() };
-  const outside = new Set<string>();
-  const schoology = new SchoologyService(service, { config, fetcher, secret: SECRET, inBeta: (id) => !outside.has(id), origin: 'https://quasar.example', now: () => clock.at, gradebooks });
+  const schoology = new SchoologyService(service, { config, fetcher, secret: SECRET, origin: 'https://quasar.example', now: () => clock.at, gradebooks });
   const member = (uid: string | null, name = 'Student') => {
     const id = randomUUID();
     db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(id, id, `${id}@example.com`, name, `${name} Name`, new Date().toISOString());
@@ -62,7 +56,7 @@ function world(options: { fetcher?: Mock<SchoologyFetch>; outside?: string[] } =
     return id;
   };
   const rows = () => db.prepare('SELECT user_id, section_id, goal, plan FROM schoology_grade_goals ORDER BY section_id').all() as { user_id: string; section_id: string; goal: string | null; plan: string | null }[];
-  return { db, service, schoology, fetcher, clock, gradebooks, outside, member, rows };
+  return { db, service, schoology, fetcher, clock, gradebooks, member, rows };
 }
 
 describe('the gradebook read', () => {
@@ -147,12 +141,9 @@ describe('the gradebook read', () => {
     expect(db.prepare('SELECT count(*) n FROM schoology_connections').get()).toEqual({ n: 0 });
   });
 
-  it('is closed to accounts outside the beta and to members who never connected', async () => {
-    const { schoology, member, outside, fetcher } = world();
-    const stranger = member('4242'), unconnected = member(null);
-    outside.add(stranger);
-    await expect(schoology.gradebook(stranger)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(schoology.setGoal(stranger, { sectionId: '11', goal: { kind: 'letter', letter: 'A' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  it('requires a Schoology connection', async () => {
+    const { schoology, member, fetcher } = world();
+    const unconnected = member(null);
     await expect(schoology.gradebook(unconnected)).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Connect Schoology first.' });
     await expect(schoology.setGoal(unconnected, { sectionId: '11', goal: { kind: 'letter', letter: 'A' } })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(fetcher).not.toHaveBeenCalled();
@@ -242,36 +233,19 @@ describe('saved grade goals', () => {
   });
 });
 
-describe('through the API, behind the schoology-connect beta', () => {
-  let directory = '', previous: string | undefined;
-  beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'quasar-grades-')); previous = process.env.BETAS_PATH; process.env.BETAS_PATH = join(directory, 'betas.json'); });
-  afterEach(() => { rmSync(directory, { recursive: true, force: true }); if (previous === undefined) delete process.env.BETAS_PATH; else process.env.BETAS_PATH = previous; });
-
-  it('lets members in, keeps everyone else out, and binds every call to the signed-in account', async () => {
+describe('through the authenticated API', () => {
+  it('allows signed-in accounts without enrollment and binds every call to that account', async () => {
     const { service, member } = world();
-    const early = member(null), late = member(null), stranger = member(null);
+    const early = member(null), late = member(null);
     const caller = (userId: string | null) => appRouter.createCaller({ service, userId, authAt: Date.now() });
-    // A private beta with one member, then made public the way `npm run beta -- public` does it.
-    const registry = createBeta(EMPTY_BETA_REGISTRY, { key: SCHOOLOGY_BETA, name: 'Schoology', code: 'SGY-TEST' });
-    writeBetaRegistry(registry);
-    await caller(early).beta.join({ accountId: early, code: 'SGY-TEST' });
-    expect((await caller(late).beta.available()).map(beta => beta.key)).toEqual([]);
-    writeBetaRegistry(makeBetaPublic(registry, SCHOOLOGY_BETA));
-    // The earlier member is still in; a new one joins from the public list with no code.
-    expect(service.workspace(early).betas.map(beta => beta.key)).toEqual([SCHOOLOGY_BETA]);
-    expect((await caller(late).beta.available()).map(beta => beta.key)).toEqual([SCHOOLOGY_BETA]);
-    await caller(late).beta.enroll({ accountId: late, key: SCHOOLOGY_BETA });
+    expect(service.workspace(early).betas).toEqual([]);
 
     const goal = { sectionId: '11', goal: { kind: 'percent' as const, percent: 94.5 } };
-    // Members get past the gate and are told to connect; nobody else gets that far.
     for (const id of [early, late]) {
       await expect(caller(id).schoology.gradebook({ accountId: id })).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Connect Schoology first.' });
       await expect(caller(id).schoology.setGoal({ accountId: id, ...goal })).rejects.toMatchObject({ code: 'BAD_REQUEST', message: 'Connect Schoology first.' });
       expect(await caller(id).schoology.status()).toMatchObject({ beta: true, connected: null });
     }
-    await expect(caller(stranger).schoology.gradebook({ accountId: stranger })).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await expect(caller(stranger).schoology.setGoal({ accountId: stranger, ...goal })).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(await caller(stranger).schoology.status()).toEqual({ beta: false });
     // Another account's id, or no session at all.
     await expect(caller(early).schoology.gradebook({ accountId: late })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(caller(early).schoology.setGoal({ accountId: late, ...goal })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });

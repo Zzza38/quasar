@@ -19,7 +19,7 @@ import { SchoologyConnect, SchoologySettings, useSchoologyConnection } from './s
 import { Card } from './ui/card';
 
 /**
- * Classes → Grades, part of the `schoology-connect` beta. One card per Schoology class: the grade Schoology reports,
+ * Classes → Grades. One card per Schoology class: the grade Schoology reports,
  * a ruler from that grade to the member's goal, and the score the next piece of work needs. Opening a class shows its
  * gradebook, the goal (a letter or a custom percent) and what-if scores. Grades are read from Schoology and held in
  * a bounded browser cache; goals are also saved on the server (SchoologyService.setGoal). The math is src/domain/grade-math.ts and
@@ -507,14 +507,14 @@ export function GradesBoard({ classes, selected, today, mobile, online, plusLock
 export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode }) {
   const accountId = state.context.user.id;
   const cacheReady = useReceivedCacheReady();
-  const authorized = (state.context.betas ?? []).some(beta => beta.key === 'schoology-connect');
+  const disconnected = state.context.schoologyConnected === false;
   const accountRef = useRef(accountId);
   accountRef.current = accountId;
   const bookAccount = useRef(accountId);
   const mobile = useIsMobile();
-  const [storedBook, setBook] = useState<Book | null>(() => authorized && cacheReady ? readGradeCache(accountId) : null);
-  const [goals, setGoals] = useState<Goals>(() => authorized && cacheReady ? readGradeCache(accountId)?.goals ?? {} : {});
-  const book = authorized && bookAccount.current === accountId ? storedBook : null;
+  const [storedBook, setBook] = useState<Book | null>(() => !disconnected && cacheReady ? readGradeCache(accountId) : null);
+  const [goals, setGoals] = useState<Goals>(() => !disconnected && cacheReady ? readGradeCache(accountId)?.goals ?? {} : {});
+  const book = !disconnected && bookAccount.current === accountId ? storedBook : null;
   useEffect(() => {
     bookAccount.current = accountId; const cached = readGradeCache(accountId);
     setBook(cached); setGoals(cached?.goals ?? {}); confirmed.current = cached?.goals ?? {}; shown.current = cached?.goals ?? {};
@@ -536,7 +536,6 @@ export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode })
 
   useEffect(() => watchReceivedInvalidation(() => { if (!readGradeCache(accountId)) setBook(null); }), [accountId]);
   const load = useCallback(async (force = false) => {
-    if (!authorized) return;
     const generation = receivedGeneration();
     setLoading(true); setError('');
     try {
@@ -552,16 +551,15 @@ export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode })
       if (isUnauthorized(err) || code === 'FORBIDDEN') { clearGradeCache(accountId); setBook(null); }
       setError(errorMessage(err)); void reloadStatus();
     } finally { if (accountRef.current === accountId) setLoading(false); }
-  }, [accountId, reloadStatus, authorized]);
+  }, [accountId, reloadStatus]);
   useEffect(() => { loadRef.current = load; }, [load]);
 
   const isConnected = connection.connected !== null, statusKnown = connection.status !== null;
   useEffect(() => {
-    if (!authorized) { clearGradeCache(accountId); setBook(null); return; }
     if (!statusKnown || connection.connecting) return;
     if (!isConnected) { clearGradeCache(accountId); setBook(null); return; }
     if (state.online) void load();
-  }, [statusKnown, isConnected, connection.connecting, accountId, state.online, load, authorized]);
+  }, [statusKnown, isConnected, connection.connecting, accountId, state.online, load]);
 
   const flush = useCallback(async (sectionId: string) => {
     window.clearTimeout(timers.current.get(sectionId)); timers.current.delete(sectionId);
@@ -615,7 +613,7 @@ export function GradesTab({ state, tabs }: { state: AppState; tabs: ReactNode })
     if (missing > 0) parts.push(<span key="missing" className="font-bold text-destructive">{missing} missing</span>);
     return parts.flatMap((part, index) => index === 0 ? [part] : [' · ', part]);
   };
-  const plusLocked = connection.status?.beta === true && connection.status.plusLocked;
+  const plusLocked = connection.status?.plusLocked ?? false;
   const busy = loading || connection.pending !== null;
 
   let body: ReactNode;

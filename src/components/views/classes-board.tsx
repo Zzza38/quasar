@@ -20,7 +20,7 @@ export const classInitialBackground = (dot: string) => { const base = heroBase(d
 export type ClassPlacement = { days: number; placed: boolean };
 
 /**
- * The Classes page as one board (beta `classes-board`): the classes are a list beside the timetable instead of
+ * The Classes page as one board: the classes are a list beside the timetable instead of
  * cards above it. A row is the class's handle (drag it onto a block, or tap it and then the block) and its pencil
  * opens the class in place. While the schedule is locked, tapping a row lights the class up in the timetable.
  */
@@ -59,13 +59,13 @@ export function ClassesBoard({ state, schedule, school, personal, placement, edi
           const pressed = locked ? lit === cls.id && !isOpen : !!entry?.active;
           return <li key={cls.id} className={cn('rounded-xl', isOpen && 'my-1 bg-foreground/[0.04] inset-ring-1 inset-ring-input')}>
             <div className="flex items-center gap-1 pr-1.5">
-              <button type="button" aria-pressed={pressed}
+              <button type="button" aria-pressed={pressed} aria-label={`${locked ? "Find" : "Place"} ${cls.name}`}
                 className={cn('board-class flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring', pressed && 'bg-foreground/[0.06] inset-ring-1 inset-ring-input hover:bg-foreground/[0.06]', entry?.lifted && 'opacity-50')}
                 onPointerDown={entry && !locked ? entry.onPointerDown : undefined}
                 onClick={(event) => { if (locked || !entry) setFound(found === cls.id ? null : cls.id); else entry.onClick(event); }}>
                 <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-[11px] text-sm font-extrabold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]" style={{ background: classInitialBackground(color.dot) }}>{cls.name.trim().slice(0, 1).toUpperCase()}</span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <strong className="line-clamp-2 text-sm leading-tight font-bold tracking-tight break-words"><span className="sr-only">{locked ? 'Find ' : 'Place '}</span>{cls.name}</strong>
+                  <strong className="line-clamp-2 text-sm leading-tight font-bold tracking-tight break-words">{cls.name}</strong>
                   <span className="truncate text-xs text-muted-foreground">{!locked && entry?.active ? 'Selected. Tap a block.' : cls.room || cls.teacher ? [cls.room && formatRoom(cls.room), cls.teacher].filter(Boolean).join(' · ') : <i>No room or teacher yet</i>}</span>
                 </span>
                 {!placed ? <Chip tone="warning" icon="alert" className="shrink-0 whitespace-nowrap">Not placed</Chip>

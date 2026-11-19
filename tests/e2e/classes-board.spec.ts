@@ -2,17 +2,12 @@ import { test, expect, hydrating } from './fixtures';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
 import { openDatabase } from '../../src/server/db';
-import { createBeta, readBetaRegistry, writeBetaRegistry } from '../../src/server/beta-registry';
-import { BetaService } from '../../src/server/betas';
 import { Service } from '../../src/server/service';
 import { exampleSchedule } from '../../src/domain/example';
 
-const KEY = 'classes-board';
-
-/** A student with six classes, four of them on the example timetable. `beta` joins them to the classes-board beta. */
-function seed({ beta }: { beta: boolean }) {
+/** A student with six classes, four of them on the example timetable. */
+function seed() {
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try {
     const service = new Service(db, 'browser-owner@example.com');
@@ -33,16 +28,6 @@ function seed({ beta }: { beta: boolean }) {
       assignments: { A: 'alg2', B: 'chem', C: 'eng10', D: 'ushist' },
     } } as never);
     if (result.status !== 'applied') throw new Error(`The personal schedule was not saved: ${JSON.stringify(result)}`);
-    if (beta) {
-      // What `npm run beta -- create classes-board --public` writes; the student then joins it with a tap.
-      const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
-      const registry = readBetaRegistry(listPath);
-      if (!registry.betas.some((entry) => entry.key === KEY)) writeBetaRegistry(createBeta(registry, { key: KEY, name: 'Classes board', public: true }), listPath);
-      // The service in this process resolves the list beside DATABASE_PATH, like the server's.
-      const previous = process.env.DATABASE_PATH;
-      process.env.DATABASE_PATH = process.env.E2E_DATABASE_PATH;
-      try { new BetaService(service).enroll(id, { key: KEY }); } finally { if (previous === undefined) delete process.env.DATABASE_PATH; else process.env.DATABASE_PATH = previous; }
-    }
     return id;
   } finally { db.close(); }
 }
@@ -66,7 +51,7 @@ async function unlock(page: Page) {
 
 test('classes board: the classes are a list beside one week of the timetable, a class is found, edited in place and placed from the list', async ({ browser }, info) => {
   test.setTimeout(120_000);
-  const page = await signedIn(browser, seed({ beta: true }));
+  const page = await signedIn(browser, seed());
   await page.goto('/classes');
   const list = page.getByRole('list', { name: 'Your classes' });
   await expect(list.getByRole('listitem')).toHaveCount(6);
@@ -131,7 +116,7 @@ test('classes board: the classes are a list beside one week of the timetable, a 
 
 test('classes board: on a phone the timetable comes first and the classes to place ride along as chips', async ({ browser }, info) => {
   test.setTimeout(120_000);
-  const page = await signedIn(browser, seed({ beta: true }), true);
+  const page = await signedIn(browser, seed(), true);
   await page.goto('/classes');
   const list = page.getByRole('list', { name: 'Your classes' });
   const week = page.getByRole('region', { name: 'Rotation week 1' });
@@ -147,13 +132,4 @@ test('classes board: on a phone the timetable comes first and the classes to pla
   await page.screenshot({ path: info.outputPath('board-phone-place.png'), fullPage: true });
   // Nothing spills past the screen.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-});
-
-test('classes board: a student outside the beta keeps the class cards and the stacked timetable', async ({ browser }) => {
-  const page = await signedIn(browser, seed({ beta: false }));
-  await page.goto('/classes');
-  await expect(page.getByRole('heading', { name: 'Your class timetable' })).toBeVisible();
-  await expect(page.getByRole('radiogroup', { name: 'Rotation week' })).toHaveCount(0);
-  await expect(page.locator('.time-band-fill')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Rotation week 2' })).toBeVisible();
 });

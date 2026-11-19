@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearGradeCache } from '@/client/grade-cache';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
-import { SCHOOLOGY_BETA, SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
+import { SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
 import type { AppState } from './app-state';
-import { useBeta } from './betas';
 import { Button, Callout, Hint, Select, Toggle } from './primitives';
 
 /**
- * The Schoology connection behind the `schoology-connect` beta (src/server/schoology.ts). "Connect Schoology" sends
+ * The Schoology connection (src/server/schoology.ts). "Connect Schoology" sends
  * the member to Schoology to approve Quasar; Schoology sends them back to /classes?schoology=return&oauth_token=…,
  * where the server finishes the handshake. Classes → Grades (src/components/grades.tsx) shows the grades; this file
  * keeps the connection, the background task sync, and the settings that used to sit in the Classes panel.
@@ -24,22 +23,21 @@ const SYNC_EVERY_MS = 5 * 60_000;
 
 /**
  * Keeps Schoology tasks up to date while the app is open (SchoologyService.sync: new assignments, turn-ins, classes),
- * then syncs the workspace when something changed. Mounted once in the app for members of the beta; renders nothing.
+ * then syncs the workspace when something changed. Mounted once in the app for connected accounts; renders nothing.
  */
 export function SchoologySync({ accountId, online, synchronize }: { accountId: string; online: boolean; synchronize: () => Promise<unknown> }) {
-  const beta = useBeta(SCHOOLOGY_BETA);
   // The session hands a new synchronize on each render; keep the latest without restarting the timer.
   const synchronizeRef = useRef(synchronize);
   useEffect(() => { synchronizeRef.current = synchronize; });
   useEffect(() => {
-    if (!beta || !online) return;
+    if (!online) return;
     let cancelled = false;
     const run = () => api.schoology.sync.mutate({ accountId })
       .then(({ changed }) => { if (changed > 0 && !cancelled) return synchronizeRef.current(); }, () => undefined);
     void run();
     const timer = window.setInterval(() => void run(), SYNC_EVERY_MS);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [beta, online, accountId]);
+  }, [online, accountId]);
   return null;
 }
 
@@ -67,7 +65,7 @@ export function useSchoologyConnection(state: AppState, onConnected: () => void)
 
   const reload = useCallback(() => api.schoology.status.query().then(next => {
     if (currentAccount.current !== accountId) return null;
-    if (!next.beta || !next.connected) clearGradeCache(accountId);
+    if (!next.connected) clearGradeCache(accountId);
     setStatus({ accountId, value: next }); setStatusFailed(false);
     return next;
   }, () => { if (currentAccount.current === accountId) setStatusFailed(true); return null; }), [accountId]);
@@ -114,7 +112,7 @@ export function useSchoologyConnection(state: AppState, onConnected: () => void)
     } catch (err) { setError(errorMessage(err)); }
     setPending(null);
   };
-  const connected = status?.beta ? status.connected : null;
+  const connected = status?.connected ?? null;
   return { status, statusFailed, connected, pending, error, connecting: returned || pending === 'finish', reload, finish, connect, disconnect, setting };
 }
 export type SchoologyConnection = ReturnType<typeof useSchoologyConnection>;
@@ -122,11 +120,11 @@ export type SchoologyConnection = ReturnType<typeof useSchoologyConnection>;
 /** "Connect Schoology" and, when an approval is waiting, "Finish connecting": the two ways into a connection. */
 export function SchoologyConnect({ state, connection }: { state: AppState; connection: SchoologyConnection }) {
   const { status, pending } = connection;
-  const unavailable = status?.beta === true && !status.available;
+  const unavailable = status?.available === false;
   return <div className="grid justify-items-center gap-3">
     <Button variant="primary" busy={pending === 'connect' || pending === 'finish'} disabled={!state.online || pending !== null || unavailable} onClick={() => void connection.connect()}>Connect Schoology</Button>
     {unavailable && <Hint>Connecting Schoology isn’t set up on this server yet.</Hint>}
-    {status?.beta && status.pendingConnection && <div className="grid max-w-[44ch] justify-items-center gap-2 rounded-xl bg-muted/80 px-4 py-3">
+    {status?.pendingConnection && <div className="grid max-w-[44ch] justify-items-center gap-2 rounded-xl bg-muted/80 px-4 py-3">
       <Hint>If you approved Quasar but Schoology stayed blank, finish connecting here. Approval expires 15 minutes after you start.</Hint>
       <Button size="sm" busy={pending === 'finish'} disabled={!state.online || pending !== null} onClick={() => void connection.finish()}>Finish connecting</Button>
     </div>}

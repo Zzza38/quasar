@@ -95,7 +95,7 @@ Requests run on the server's model (`AI_API_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_
 
 ## Schoology grades (beta)
 
-Members in the `schoology-connect` beta get a **Grades** tab in Classes, beside the timetable. Before they connect, it offers **Connect Schoology**, which sends them to Schoology to approve Quasar (three-legged OAuth 1.0a) and brings them back to `/classes?schoology=return`. If Schoology's approval page stays blank, **Finish connecting** completes the same handshake for 15 minutes after it started.
+The **Grades** tab in Classes sits beside the timetable and is available to all signed-in users. Before they connect, it offers **Connect Schoology**, which sends them to Schoology to approve Quasar (three-legged OAuth 1.0a) and brings them back to `/classes?schoology=return`. If Schoology's approval page stays blank, **Finish connecting** completes the same handshake for 15 minutes after it started.
 
 Once connected, Grades shows one card per Schoology class: the grade Schoology reports, a ruler from that grade to the member's goal (percent cutoffs above the line, letters below), and the score the next piece of work needs. Opening a class shows its gradebook by category, the goal, and what-if scores typed next to ungraded work. On a wide screen the class opens beside a rail for switching classes; on a phone it opens in a sheet with the same switcher. Refresh and Schoology settings (the two import switches, where imported tasks go, disconnect) are the two buttons at the top right.
 

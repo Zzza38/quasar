@@ -581,26 +581,7 @@ test('manually placed videos use existing blank space without changing layout', 
     expect(await layout()).toEqual(withoutVideos);
     if (['Schedule', 'Tasks', 'Classes', 'People'].includes(name)) expect(await page.locator('[data-attention-slot="page-header"]').count()).toBeGreaterThanOrEqual(1);
     await snapshot(name.toLowerCase());
-    if (name === 'Classes') {
-      await page.locator('[data-attention-zone="classes-grid"]').evaluate(element => { const rect = element.getBoundingClientRect(); window.scrollTo(0, window.scrollY + rect.bottom - 350); });
-      await expect(page.locator('[data-attention-slot="classes-grid"]')).toHaveCount(2);
-      const coverage = await page.locator('li[data-attention-gap="classes-grid"]').filter({ visible: true }).evaluate(element => {
-        const host = element.getBoundingClientRect();
-        const videos = [...element.querySelectorAll('video')].map(video => video.getBoundingClientRect());
-        return { columns: getComputedStyle(element).gridColumnEnd, left: videos[0].left - host.left,
-          right: host.right - videos.at(-1)!.right, height: host.height - videos[0].height,
-          proportional: [...element.querySelectorAll('video')].every(video => getComputedStyle(video).objectFit === 'cover') };
-      });
-      expect(coverage).toEqual({ columns: 'span 2', left: 0, right: 0, height: 0, proportional: true });
-      await snapshot('classes-grid');
-      const beforeScroll = await page.locator('[data-attention-slot="classes-grid"]').first().boundingBox();
-      await page.evaluate(() => window.scrollBy(0, 100));
-      const afterScroll = await page.locator('[data-attention-slot="classes-grid"]').first().boundingBox();
-      expect(afterScroll!.y).toBeCloseTo(beforeScroll!.y - 100, 0);
-      await page.setViewportSize({ width: 600, height: 1080 });
-      await expect(page.locator('[data-attention-slot="classes-grid"]')).toHaveCount(0);
-      await page.setViewportSize({ width: 1920, height: 1080 });
-    }
+    if (name === 'Classes') await expect(page.getByRole('list', { name: 'Your classes' })).toBeVisible();
     if (name === 'School') {
       await page.locator('[data-attention-after="school-sections"]').evaluate(element => { const rect = element.getBoundingClientRect(); window.scrollTo(0, window.scrollY + rect.bottom - 180); });
       await expect(page.locator('[data-attention-slot="school-sections"]').first()).toBeVisible();
@@ -626,6 +607,6 @@ test('manually placed videos use existing blank space without changing layout', 
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1024, height: 1366 });
   await page.getByRole('link', { name: 'Classes', exact: true }).click();
-  await expect(page.locator('[data-attention-slot="classes-grid"]')).toHaveCount(2);
+  await expect(page.locator('[data-attention-slot="page-header"]').first()).toBeVisible();
   await snapshot('ipad-classes');
 });

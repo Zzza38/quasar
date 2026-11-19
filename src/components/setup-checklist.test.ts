@@ -56,15 +56,14 @@ describe('tickedStep', () => {
 
 // Re-evaluate the current account response rather than remembering a connection as a tick.
 describe('homework calendar connection', () => {
-  const disconnected = { subscriptions: [], betas: [{ key: 'schoology-connect' }], schoologyConnected: false } as unknown as Parameters<typeof homeworkCalendarConnected>[0];
+  const disconnected = { subscriptions: [], schoologyConnected: false } as unknown as Parameters<typeof homeworkCalendarConnected>[0];
   it('tracks connection, disconnection and account switches without a manual tick', () => {
     expect(homeworkCalendarConnected(disconnected)).toBe(false);
     expect(homeworkCalendarConnected({ ...disconnected, schoologyConnected: true })).toBe(true);
     expect(homeworkCalendarConnected(disconnected)).toBe(false);
     expect(homeworkCalendarConnected({ ...disconnected, schoologyConnected: undefined })).toBe(false);
   });
-  it('preserves the beta gate and calendar subscription path', () => {
-    expect(homeworkCalendarConnected({ ...disconnected, schoologyConnected: true, betas: [] })).toBe(false);
+  it('also accepts a calendar subscription', () => {
     expect(homeworkCalendarConnected({ ...disconnected, subscriptions: [{}] } as typeof disconnected)).toBe(true);
     expect(tickedStep(homeworkCalendarConnected(disconnected), true, true)).toEqual({ done: true, manual: true, skipped: true });
     expect(tickedStep(homeworkCalendarConnected({ ...disconnected, schoologyConnected: true }), false, true)).toEqual({ done: true, manual: false, skipped: false });
@@ -76,7 +75,7 @@ describe('setup card rendering', () => {
   it('hides the completed card, keeps other steps, and restores the calendar prompt after disconnect', () => {
     vi.stubGlobal('localStorage', { getItem: (key: string) => /tick-(install|reminders)/.test(key) ? '1' : null });
     try {
-      const state = { personal: examplePersonalSchedule, schedule: exampleSchedule, context: { user: { id: 'first' }, school: { approved: true }, subscriptions: [], betas: [{ key: 'schoology-connect' }], schoologyConnected: true }, navigate: vi.fn() } as unknown as AppState;
+      const state = { personal: examplePersonalSchedule, schedule: exampleSchedule, context: { user: { id: 'first' }, school: { approved: true }, subscriptions: [], betas: [], schoologyConnected: true }, navigate: vi.fn() } as unknown as AppState;
       expect(renderToStaticMarkup(createElement(SetupChecklist, { state }))).toBe('');
       const disconnected = { ...state, context: { ...state.context, schoologyConnected: false } };
       expect(renderToStaticMarkup(createElement(SetupChecklist, { state: disconnected }))).toContain('Connect your homework calendar');

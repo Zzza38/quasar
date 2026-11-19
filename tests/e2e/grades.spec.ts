@@ -4,13 +4,11 @@ import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { openDatabase } from '../../src/server/db';
-import { createBeta, readBetaRegistry, writeBetaRegistry } from '../../src/server/beta-registry';
 import { encrypt } from '../../src/server/calendar';
 import { Service } from '../../src/server/service';
 import { exampleSchedule } from '../../src/domain/example';
-import { SCHOOLOGY_BETA } from '../../src/domain/schoology';
 
 /**
  * Classes → Grades in a browser, against a stand-in for Schoology's API (playwright.config.ts points
@@ -77,11 +75,8 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await new Promise<void>(resolve => mock.close(() => resolve())); });
 test.beforeEach(() => { school.grades = 'ok'; school.approved = false; });
 
-/** A student with three classes on their timetable. `beta` joins the Schoology beta; `connected` also links a Schoology account. */
-function seed(options: { beta: boolean; connected: boolean }) {
-  const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
-  const registry = readBetaRegistry(listPath);
-  if (!registry.betas.some(beta => beta.key === SCHOOLOGY_BETA)) writeBetaRegistry(createBeta(registry, { key: SCHOOLOGY_BETA, name: 'Schoology grades', public: true }), listPath);
+/** A student with three classes on their timetable. `connected` links a Schoology account. */
+function seed(options: { connected: boolean }) {
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try {
     const id = randomUUID();
@@ -92,7 +87,6 @@ function seed(options: { beta: boolean; connected: boolean }) {
     const base = service.entity(id, 'personal')!;
     service.sync(id, { mutationId: randomUUID(), id: 'personal', kind: 'personal', base, data: { ...base.data,
       classes: [{ id: randomUUID(), name: 'AP Biology', room: '214', teacher: 'Ms. Okafor', color: '#16a34a' }, { id: randomUUID(), name: 'Precalculus', room: '118', teacher: 'Mr. Lindqvist', color: '#4f46e5' }, { id: randomUUID(), name: 'Studio Art', teacher: 'Mr. Chen', color: '#e11d48' }] } });
-    if (options.beta) db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(SCHOOLOGY_BETA, id, new Date().toISOString());
     // Imports and turn-in checks are off: this spec is about grades, and the stand-in has no dropboxes.
     if (options.connected) db.prepare('INSERT INTO schoology_connections(user_id,token_encrypted,schoology_uid,name,connected_at,import_assignments,auto_complete) VALUES(?,?,?,?,?,0,0)')
       .run(id, encrypt(JSON.stringify({ token: 'acc-token', secret: 'acc-secret' }), process.env.E2E_AUTH_SECRET!), '4242', 'Jordan Rivera', new Date().toISOString());
@@ -131,9 +125,9 @@ const cards = (page: Page) => page.getByRole('list', { name: 'Grades by class' }
 const alerts = (page: Page) => page.locator('[role="alert"]:not(#__next-route-announcer__)');
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
-test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wide screen', async ({ browser }) => {
+test('Schoology: grades, a saved custom goal, and what-ifs on a wide screen', async ({ browser }) => {
   test.setTimeout(120_000);
-  const id = seed({ beta: true, connected: true });
+  const id = seed({ connected: true });
   const page = await signedIn(browser, id, false, true);
   await page.goto('/classes');
   // Grades is a tab of Classes, not a new place in the navigation.
@@ -244,9 +238,9 @@ test('schoology-connect beta: grades, a saved custom goal, and what-ifs on a wid
   await expect(page.getByRole('button', { name: 'Add class' })).toBeVisible();
 });
 
-test('schoology-connect beta: the same class on a phone, in a sheet with a class switcher', async ({ browser }) => {
+test('Schoology: the same class on a phone, in a sheet with a class switcher', async ({ browser }) => {
   test.setTimeout(90_000);
-  const id = seed({ beta: true, connected: true });
+  const id = seed({ connected: true });
   const page = await signedIn(browser, id, true);
   await page.goto('/classes?tab=grades');
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
@@ -287,9 +281,9 @@ test('schoology-connect beta: the same class on a phone, in a sheet with a class
   await noOverflow(page);
 });
 
-test('schoology-connect beta: connecting, the finish-connecting recovery, errors, and a refused connection', async ({ browser }) => {
+test('Schoology: connecting, the finish-connecting recovery, errors, and a refused connection', async ({ browser }) => {
   test.setTimeout(120_000);
-  const id = seed({ beta: true, connected: false });
+  const id = seed({ connected: false });
   const page = await signedIn(browser, id);
   // Schoology's approval page: blank the first time (as some students have seen), then a normal return.
   let blank = true;
@@ -341,29 +335,10 @@ test('schoology-connect beta: connecting, the finish-connecting recovery, errors
   await expect(cards(page)).toHaveCount(0);
 });
 
-test('outside the schoology-connect beta Classes has no Grades tab, and joining the public beta adds it', async ({ browser }) => {
-  const id = seed({ beta: false, connected: false });
-  const page = await signedIn(browser, id, true);
-  await page.goto('/classes?tab=grades');
-  await expect(page.getByRole('list', { name: 'Your classes' })).toBeVisible();
-  await expect(page.getByRole('radio', { name: 'Grades', exact: true })).toHaveCount(0);
-  await expect(page.getByText('See your grades here')).toHaveCount(0);
-  // The server refuses the gradebook too, whatever the page shows.
-  const refused = await page.evaluate(async (accountId) => {
-    const response = await fetch('/api/trpc/schoology.gradebook', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accountId }) });
-    return { status: response.status, body: await response.text() };
-  }, id);
-  expect(refused.status).toBe(403);
-  expect(refused.body).toContain('Join it in Account');
-
-  // A public beta is joined with a tap in Account → Betas, no code.
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Account', exact: true }).getByRole('button', { name: /^Betas/ }).click();
-  const betas = page.getByRole('dialog', { name: 'Betas', exact: true });
-  await expect(betas).toContainText('Schoology grades');
-  await betas.getByRole('button', { name: 'Join Schoology grades' }).click();
-  await expect.poll(() => { const db = openDatabase(process.env.E2E_DATABASE_PATH!); try { return db.prepare('SELECT count(*) n FROM beta_members WHERE beta_key=? AND user_id=?').get(SCHOOLOGY_BETA, id); } finally { db.close(); } }).toEqual({ n: 1 });
+test('Grades opens directly for a signed-in account without enrollment', async ({ browser }) => {
+  const page = await signedIn(browser, seed({ connected: false }), true);
   await page.goto('/classes?tab=grades');
   await expect(page.getByRole('radio', { name: 'Grades', exact: true })).toBeChecked();
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect Schoology' })).toBeEnabled();
 });
