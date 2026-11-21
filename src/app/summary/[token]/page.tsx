@@ -14,7 +14,6 @@ export const dynamic = 'force-dynamic';
  * are generic on purpose, so a chat app's preview of the link shows no name.
  */
 export const metadata: Metadata = {
-  title: 'Weekly summary · Quasar',
   description: 'A private weekly summary shared from Quasar.',
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
   referrer: 'no-referrer',
