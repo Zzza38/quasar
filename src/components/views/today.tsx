@@ -450,7 +450,6 @@ const POPUP_ROW = 'rounded-xl outline-none hover:bg-muted focus-visible:ring-2 f
  * it is a single row: their face, name and next stop.
  */
 function ClassmatesPopup({ state, date, period, mates }: { state: AppState; date: string; period: ResolvedPeriod; mates: Classmate[] }) {
-  const showRoles = useBeta('staff-roles');
   const [open, setOpen] = useState(false);
   const stops = useMemo(() => open ? nextStops(state.context, state.schedule, date, period, mates) : [], [open, state.context, state.schedule, date, period, mates]);
   const names = mates.map((mate) => mate.displayName);
@@ -461,7 +460,7 @@ function ClassmatesPopup({ state, date, period, mates }: { state: AppState; date
       <button type="button" className={cn('group', TAG_BUTTON)} aria-label={`In this class with ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]}`}>
         <Chip tone="accent" className="gap-1.5 py-0.5 pl-0.5 transition-colors hover:bg-primary/20 group-data-[state=open]:ring-1 group-data-[state=open]:ring-primary/50">
           <FaceStack mates={mates} ring="ring-primary-soft" />
-          {only ? <>With {only.displayName}{showRoles && <StaffBadge rank={only.staff} />}</> : `${mates.length} friends`}
+          {only ? <>With {only.displayName}<StaffBadge rank={only.staff} /></> : `${mates.length} friends`}
         </Chip>
       </button>
     </PopoverTrigger>
@@ -470,7 +469,7 @@ function ClassmatesPopup({ state, date, period, mates }: { state: AppState; date
         <button type="button" title={`See ${only.displayName}’s day`} onClick={() => go(only.id)} className={cn('flex w-full items-center gap-3 p-2 text-left', POPUP_ROW)}>
           <MemberAvatar name={only.displayName} src={only.avatar} />
           <span className="min-w-0 flex-1">
-            <strong className="flex flex-wrap items-center gap-1.5 text-sm"><span className="truncate">{only.displayName}</span>{showRoles && only.staff && <StaffBadge rank={only.staff} />}</strong>
+            <strong className="flex flex-wrap items-center gap-1.5 text-sm"><span className="truncate">{only.displayName}</span>{only.staff && <StaffBadge rank={only.staff} />}</strong>
             {stops[0] && <span className="line-clamp-2 text-xs text-muted-foreground">{nextStopText(stops[0])}</span>}
           </span>
           <Icon name="chevronRight" size={16} className="shrink-0 text-muted-foreground" />
@@ -481,7 +480,7 @@ function ClassmatesPopup({ state, date, period, mates }: { state: AppState; date
           {mates.map((mate) => <li key={mate.id} className="shrink-0">
             <button type="button" title={`See ${mate.displayName}’s day`} onClick={() => go(mate.id)} className={cn('grid min-w-16 justify-items-center gap-1.5 px-0.5 py-1.5', POPUP_ROW)}>
               <MemberAvatar name={mate.displayName} src={mate.avatar} />
-              <span className="flex items-center text-xs font-bold"><span className="max-w-16 truncate">{firstName(mate)}</span>{showRoles && <StaffBadge rank={mate.staff} />}</span>
+              <span className="flex items-center text-xs font-bold"><span className="max-w-16 truncate">{firstName(mate)}</span><StaffBadge rank={mate.staff} /></span>
             </button>
           </li>)}
         </ul>

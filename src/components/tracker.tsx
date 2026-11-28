@@ -303,7 +303,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     <AiAutoSort state={state} />
     <AiAutoDedup state={state} />
     {state.online && !(route.view === 'school' && route.params.get('section') === 'announcements') &&
-      <Beta id="announcements"><AnnouncementPopup key={school.id} accountId={accountId} openBoard={() => route.navigate('school', { section: 'announcements' })} /></Beta>}
+      <AnnouncementPopup key={school.id} accountId={accountId} openBoard={() => route.navigate('school', { section: 'announcements' })} />}
     {route.view === 'today' && <TodayView state={state} />}
     {route.view === 'schedule' && <ScheduleView state={state} />}
     {route.view === 'tasks' && <TasksView state={state} />}
