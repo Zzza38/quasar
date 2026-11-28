@@ -71,6 +71,7 @@ describe('Quasar AI Plus billing', () => {
     expect(new URLSearchParams(String(customerInit.body)).get('metadata[user_id]')).toBe(ada);
     const session = new URLSearchParams(String(fetcher.mock.calls[1][1].body));
     expect(Object.fromEntries(session)).toMatchObject({ mode: 'subscription', customer: 'cus_1', client_reference_id: ada, 'line_items[0][price]': 'price_year',
+      'automatic_tax[enabled]': 'true', billing_address_collection: 'required', 'customer_update[address]': 'auto',
       'subscription_data[metadata][user_id]': ada, success_url: 'https://quasar.example/tasks?billing=success', cancel_url: 'https://quasar.example/tasks?billing=cancel' });
     // A second checkout reuses the customer.
     await f.billing.checkout(ada, { interval: 'month' });

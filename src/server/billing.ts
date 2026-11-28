@@ -110,6 +110,7 @@ export class BillingService {
     }
     const session = await this.stripe(config, '/checkout/sessions', {
       mode: 'subscription', customer, client_reference_id: userId,
+      'automatic_tax[enabled]': 'true', billing_address_collection: 'required', 'customer_update[address]': 'auto',
       'line_items[0][price]': price!, 'line_items[0][quantity]': '1',
       'subscription_data[metadata][user_id]': userId, allow_promotion_codes: 'true',
       success_url: `${config.origin}/tasks?billing=success`, cancel_url: `${config.origin}/tasks?billing=cancel`,
