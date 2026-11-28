@@ -16,7 +16,8 @@ import { FeedStep } from './onboarding-feed';
 import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
 import { CenteredNotice, LogoutDialog, Shell } from './shell';
-import { BetaProvider } from './betas';
+import { AnnouncementPopup } from './announcements';
+import { Beta, BetaProvider } from './betas';
 import { clearGradeCache } from '@/client/grade-cache';
 import { SchoologySync } from './schoology-grades';
 import { nowCardStyle } from './now-card-setting';
@@ -301,6 +302,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     {scheduleLock.dialog}
     <AiAutoSort state={state} />
     <AiAutoDedup state={state} />
+    {state.online && !(route.view === 'school' && route.params.get('section') === 'announcements') &&
+      <Beta id="announcements"><AnnouncementPopup key={school.id} accountId={accountId} openBoard={() => route.navigate('school', { section: 'announcements' })} /></Beta>}
     {route.view === 'today' && <TodayView state={state} />}
     {route.view === 'schedule' && <ScheduleView state={state} />}
     {route.view === 'tasks' && <TasksView state={state} />}
