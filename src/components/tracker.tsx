@@ -17,7 +17,7 @@ import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
 import { CenteredNotice, LogoutDialog, Shell } from './shell';
 import { AnnouncementPopup } from './announcements';
-import { Beta, BetaProvider } from './betas';
+import { BetaProvider } from './betas';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
@@ -222,7 +222,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const school = context.school;
   const accountId = context.user.id;
   const schoolKey = `${accountKey}:${school.id}`;
-  if (switchingFrom === schoolKey && context.betas?.some((beta) => beta.key === 'school-switching')) {
+  if (switchingFrom === schoolKey) {
     return <Onboarding key={schoolKey} context={context} online={session.online} sessionNotice={sessionNotice} onRefresh={session.initialize}
       onSignOut={session.requestLogout} logoutPending={session.logout.pending} schoolSwitch={{
         school, onCancel: () => setSwitchingFrom(null),
@@ -293,11 +293,11 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}
     nowCard={nowCardStyle(context.user)} onNowCard={onNowCard}
     gradeSettings={<GradePicker personal={personal} save={state.savePersonal} disabled={!state.personalValid} />}
-    schoolSwitch={<Beta id="school-switching">
+    schoolSwitch={<>
       <Button icon="school" variant="secondary" disabled={!session.online || session.writing || snapshot.pending > 0} onClick={() => setSwitchingFrom(schoolKey)}>Switch school</Button>
       {!session.online ? <p className="text-xs text-muted-foreground">Reconnect to switch schools.</p> : snapshot.pending > 0 &&
         <p className="text-xs text-muted-foreground">Sync your changes before switching schools.</p>}
-    </Beta>}
+    </>}
     calendarSettings={(openAdd) => <CalendarFeeds state={state} openAdd={openAdd} />}>
     {/* The grade prompt would crowd the chat column; it shows again on every other view. */}
     {!personal.grade && state.personalValid && !onMessages && <div className="mb-4 flex flex-wrap items-center gap-4 rounded-2xl bg-card p-4 shadow-card ring-2 ring-primary/40">

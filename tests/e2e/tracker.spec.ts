@@ -2,7 +2,6 @@ import { test, expect, hydrating } from './fixtures';
 import { type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { openDatabase } from '../../src/server/db';
 import { Service } from '../../src/server/service';
 import { DirectoryService } from '../../src/server/directory';
@@ -249,9 +248,6 @@ test('explicit community choice, class and task persistence, offline reload and 
 });
 
 test('school switching requires confirmation and keeps saved classes and tasks', async ({ page, context }, testInfo) => {
-  execFileSync('npm', ['run', 'beta', '--', 'create', 'school-switching', '--name', 'School switching', '--code', 'BROWSERFIXTURE'], {
-    env: { ...process.env, DATABASE_PATH: process.env.E2E_DATABASE_PATH, BETAS_PATH: '' },
-  });
   const fixture = seed();
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try {
@@ -271,13 +267,6 @@ test('school switching requires confirmation and keeps saved classes and tasks',
   const desktopAccount = page.getByRole('button', { name: /^Browser Student/ });
   const switchSchool = account.getByRole('button', { name: 'Switch school', exact: true });
   await desktopAccount.click();
-  await expect(switchSchool).toHaveCount(0);
-  await account.getByRole('button', { name: /^Betas/ }).click();
-  const betas = page.getByRole('dialog', { name: 'Betas', exact: true });
-  await betas.getByLabel('Beta code').fill('BROWSERFIXTURE');
-  await betas.getByRole('button', { name: 'Join', exact: true }).click();
-  await expect(betas.getByText('You’re in School switching.')).toBeVisible();
-  await betas.getByRole('button', { name: 'Close', exact: true }).click();
   await switchSchool.click();
   const search = page.getByRole('textbox', { name: 'School name or location' });
   await expect(page.getByRole('heading', { name: 'Switch school', exact: true })).toBeVisible();
