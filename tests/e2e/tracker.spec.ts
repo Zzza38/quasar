@@ -247,6 +247,64 @@ test('explicit community choice, class and task persistence, offline reload and 
   } finally { db.close(); }
 });
 
+test('school switching requires confirmation and keeps saved classes and tasks', async ({ page, context }, testInfo) => {
+  const fixture = seed();
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try {
+    const service = new Service(db, 'browser-owner@example.com');
+    db.prepare('UPDATE schools SET name=? WHERE id=?').run('Cedar High', fixture.school.id);
+    service.createSchool(fixture.id, { name: 'Maple High', location: 'Cambridge, MA', schedule: exampleSchedule });
+    const base = service.entity(fixture.id, 'personal')!;
+    service.sync(fixture.id, { mutationId: randomUUID(), id: 'personal', kind: 'personal', base,
+      data: { ...base.data, grade: '9', classes: [{ id: 'Biology', name: 'Biology' }] } });
+    service.sync(fixture.id, { mutationId: randomUUID(), id: 'lab', kind: 'task', base: null,
+      data: { title: 'Finish lab report', dueDate: null, dueTime: null, classId: 'Biology', notes: '', completed: false } });
+  } finally { db.close(); }
+  await authenticate(context, fixture.id);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/classes');
+  const account = page.getByRole('dialog', { name: 'Account', exact: true });
+  const desktopAccount = page.getByRole('button', { name: /^Browser Student/ });
+  const switchSchool = account.getByRole('button', { name: 'Switch school', exact: true });
+  await desktopAccount.click();
+  await switchSchool.click();
+  const search = page.getByRole('textbox', { name: 'School name or location' });
+  await expect(page.getByRole('heading', { name: 'Switch school', exact: true })).toBeVisible();
+  await search.fill('Cedar High');
+  await expect(page.getByText('No other schools match “Cedar High”.')).toBeVisible();
+  await search.fill('Maple High');
+  const destination = page.getByRole('button', { name: 'Choose Maple High', exact: true });
+  await expect(destination).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('school-search.png'), animations: 'disabled' });
+  await destination.click();
+  await page.getByRole('button', { name: 'Cancel switch', exact: true }).click();
+  await desktopAccount.click();
+  await expect(account.getByText('Cedar High', { exact: true })).toBeVisible();
+  await account.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await switchSchool.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('account-switch-school.png'), animations: 'disabled' });
+  await switchSchool.click();
+  await search.fill('Maple High');
+  await destination.click();
+  const confirm = page.getByRole('button', { name: 'Confirm school switch', exact: true });
+  await expect(confirm).toBeDisabled();
+  await choose(page.getByLabel('Your grade', { exact: true }), 'Grade 10');
+  await page.getByRole('radio', { name: /Use the community schedule/ }).click();
+  await expect(confirm).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('confirm-school-switch.png'), animations: 'disabled', fullPage: true });
+  await confirm.click();
+  await expect(page.getByRole('button', { name: 'Edit Biology', exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(account.getByText('Maple High', { exact: true })).toBeVisible();
+  await account.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.goto('/tasks');
+  await expect(page.getByText('Finish lab report', { exact: true })).toBeVisible();
+});
+
 test('recovers a suspended browser database and uploads each offline task once', async ({ page, context }) => {
   const fixture = seed(); await authenticate(context, fixture.id);
   await page.goto('/tasks');

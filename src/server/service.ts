@@ -120,7 +120,7 @@ export const adminUpdateSchema = schoolUpdateSchema.extend({
   // The grade-aware editor already writes each grade's exceptions, including deliberate exclusions.
   exceptionGradesExplicit: z.boolean().optional(),
 });
-export const joinSchema = z.object({ schoolId: z.string().uuid(), choice: z.enum(['approved', 'community', 'personal']), personalSchedule: scheduleSchema.optional(), grade: gradeSchema.optional() });
+export const joinSchema = z.object({ schoolId: z.string().uuid(), choice: z.enum(['approved', 'community', 'personal']), personalSchedule: scheduleSchema.optional(), grade: gradeSchema.optional(), expectedSchoolId: z.uuid().optional() });
 const entitySchema = z.object({ id: z.string().min(1).max(100), kind: z.enum(['task', 'personal']), version: z.number().int().positive(), data: z.record(z.string(), z.unknown()), deleted: z.boolean() });
 export const mutationSchema = z.object({ mutationId: z.string().uuid(), id: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), kind: z.enum(['task', 'personal']), base: entitySchema.nullable(), data: z.record(z.string(), z.unknown()).nullable() });
 /** Prefills the names step from the Google profile: first name as the display name, the whole name as the full name. */
@@ -441,6 +441,9 @@ export class Service {
     this.ready(id);
     const input = joinSchema.parse(raw);
     this.db.transaction(() => {
+      const previousSchool = this.user(id).schoolId;
+      if (input.expectedSchoolId && previousSchool !== input.expectedSchoolId) fail('CONFLICT', 'Your school changed in another session. Refresh Quasar and try again.');
+      if (input.expectedSchoolId === input.schoolId) fail('BAD_REQUEST', 'Choose a different school.');
       const school = this.school(input.schoolId);
       const community = new CommunityService(this);
       if (community.isBanned(id, school.id)) fail('FORBIDDEN', 'Support removed you from this school. You can read the reason and appeal on the school step.');
@@ -448,7 +451,6 @@ export class Service {
       if (input.choice === 'personal' && !input.personalSchedule) fail('BAD_REQUEST', 'Provide your personal schedule.');
       const existing = this.entity(id, 'personal');
       let data = personalScheduleSchema.parse(existing && !existing.deleted ? existing.data : emptyPersonalSchedule());
-      const previousSchool = this.user(id).schoolId;
       if (previousSchool && previousSchool !== school.id) {
         const periods = data.periods;
         data = materializePersonalSchedule(this.school(previousSchool).schedule, data);

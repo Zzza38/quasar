@@ -156,6 +156,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const openTasks = useMemo(() => snapshot ? taskItems(snapshot.entities).filter((item) => !item.task.completed).length : 0, [snapshot]);
   // Finishing a setup step bumps this so its flag (in this device's storage) is re-read during render.
   const [, rereadSetup] = useState(0);
+  const [switchingFrom, setSwitchingFrom] = useState<string | null>(null);
   const userId = context?.user.id;
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
@@ -220,6 +221,20 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
 
   const school = context.school;
   const accountId = context.user.id;
+  const schoolKey = `${accountKey}:${school.id}`;
+  if (switchingFrom === schoolKey) {
+    return <Onboarding key={schoolKey} context={context} online={session.online} sessionNotice={sessionNotice} onRefresh={session.initialize}
+      onSignOut={session.requestLogout} logoutPending={session.logout.pending} schoolSwitch={{
+        school, onCancel: () => setSwitchingFrom(null),
+        blocked: session.writing || snapshot.pending > 0,
+        onSwitched: async () => {
+          if (!await session.initialize()) return false;
+          setSwitchingFrom(null);
+          route.navigate('classes');
+          return true;
+        },
+      }} />;
+  }
   const schedule = effectiveSchedule(school.schedule, personal);
   const timeZone = schedule.timeZone;
   // Right after joining, the wizard continues with the classes step until the student finishes or skips it. The
@@ -273,11 +288,16 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   };
 
   // A context saved by a build before betas existed has none (see CONTEXT_VERSION).
-  return <BetaProvider key={accountKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
+  return <BetaProvider key={schoolKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
     <Shell session={session} context={context} view={route.view} navigate={route.navigate} taskCount={openTasks} chatUnread={state.chatUnread} immersive={immersive}
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}
     nowCard={nowCardStyle(context.user)} onNowCard={onNowCard}
     gradeSettings={<GradePicker personal={personal} save={state.savePersonal} disabled={!state.personalValid} />}
+    schoolSwitch={<>
+      <Button icon="school" variant="secondary" disabled={!session.online || session.writing || snapshot.pending > 0} onClick={() => setSwitchingFrom(schoolKey)}>Switch school</Button>
+      {!session.online ? <p className="text-xs text-muted-foreground">Reconnect to switch schools.</p> : snapshot.pending > 0 &&
+        <p className="text-xs text-muted-foreground">Sync your changes before switching schools.</p>}
+    </>}
     calendarSettings={(openAdd) => <CalendarFeeds state={state} openAdd={openAdd} />}>
     {/* The grade prompt would crowd the chat column; it shows again on every other view. */}
     {!personal.grade && state.personalValid && !onMessages && <div className="mb-4 flex flex-wrap items-center gap-4 rounded-2xl bg-card p-4 shadow-card ring-2 ring-primary/40">
