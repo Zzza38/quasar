@@ -179,11 +179,12 @@ export interface ShellProps {
   onNowCard: (style: NowCardStyle) => Promise<void>;
   children: ReactNode;
   gradeSettings?: ReactNode;
+  schoolSwitch?: ReactNode;
   /** The Connected calendars block; receives how many times the sheet was asked to open the Add dialog. */
   calendarSettings?: (openAdd: number) => ReactNode;
 }
 
-export function Shell({ session, context, view, navigate, taskCount, chatUnread, immersive, chatPush, onChatPush, nowCard, onNowCard, children, gradeSettings, calendarSettings }: ShellProps) {
+export function Shell({ session, context, view, navigate, taskCount, chatUnread, immersive, chatPush, onChatPush, nowCard, onNowCard, children, gradeSettings, schoolSwitch, calendarSettings }: ShellProps) {
   const home = (event: MouseEvent<HTMLAnchorElement>) => { if (!followsInPage(event)) return; event.preventDefault(); if (view === 'today') scrollTopIfActive(true); else navigate('today'); };
   const [account, setAccount] = useState(false);
   // The checklist's "Add calendar" asks for the sheet with the Add dialog open; the count is what CalendarFeeds watches.
@@ -352,7 +353,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
             <div><dt className="text-muted-foreground">Works offline</dt><dd className="text-right font-semibold">{session.offlineReady === true ? 'Yes, on this device' : session.offlineReady === null ? 'Getting ready…' : session.offlineSupported ? 'Not yet' : 'Not in this browser'}</dd></div>
             {session.storagePersistent === false && <div><dt className="text-muted-foreground">Device storage</dt><dd className="text-right font-semibold">The browser may clear it if space runs low</dd></div>}
           </dl>
-          {gradeSettings && <div className="grid gap-3"><Eyebrow>School</Eyebrow>{gradeSettings}</div>}
+          {(gradeSettings || schoolSwitch) && <div className="grid gap-3"><Eyebrow>School</Eyebrow>{gradeSettings}{schoolSwitch}</div>}
           <div data-attention-zone="account-look" className="grid gap-3"><Eyebrow>Look</Eyebrow><ThemePicker /><NowCardSetting accountId={context.user.id} value={nowCard} online={online} onChange={onNowCard} /></div>
           <div className="grid gap-3"><Eyebrow>Notifications</Eyebrow><NotificationSettings accountId={context.user.id} online={online} chatPush={chatPush} onChatPush={onChatPush} /></div>
           {calendarSettings && calendarSettings(openAddFeed)}
