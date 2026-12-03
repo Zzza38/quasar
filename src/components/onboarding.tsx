@@ -29,7 +29,7 @@ export function HelpLink({ className }: { className?: string }) {
   </a>;
 }
 
-export function Frame({ step, total = SETUP_STEPS, title, description, children, wide, footer, notice }: { step: number; total?: number; title: ReactNode; description?: ReactNode; children: ReactNode; wide?: boolean; footer?: ReactNode; notice?: ReactNode }) {
+export function Frame({ step, total = SETUP_STEPS, title, description, children, wide, footer, notice, showProgress = true }: { step: number; total?: number; title: ReactNode; description?: ReactNode; children: ReactNode; wide?: boolean; footer?: ReactNode; notice?: ReactNode; showProgress?: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<string | null>(null);
   const key = `${step}:${typeof title === 'string' ? title : ''}`;
@@ -49,7 +49,7 @@ export function Frame({ step, total = SETUP_STEPS, title, description, children,
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-6 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Brand />
-          <ol className="flex items-center gap-1.5" aria-label={`Step ${step} of ${total}`}>
+          {showProgress && <ol className="flex items-center gap-1.5" aria-label={`Step ${step} of ${total}`}>
             {STEP_TITLES.slice(0, total).map((label, index) => {
               const number = index + 1;
               const state = number < step ? 'done' : number === step ? 'current' : 'todo';
@@ -59,9 +59,9 @@ export function Frame({ step, total = SETUP_STEPS, title, description, children,
                 {number < total && <span aria-hidden="true" className="mx-1 h-px w-4 bg-border" />}
               </li>;
             })}
-          </ol>
+          </ol>}
         </div>
-        <div className="grid gap-1.5"><Eyebrow>Step {step} of {total}</Eyebrow><h1 ref={heading} tabIndex={-1} className="text-[28px] outline-none">{title}</h1>{description && <p className="text-sm text-muted-foreground">{description}</p>}</div>
+        <div className="grid gap-1.5">{showProgress && <Eyebrow>Step {step} of {total}</Eyebrow>}<h1 ref={heading} tabIndex={-1} className="text-[28px] outline-none">{title}</h1>{description && <p className="text-sm text-muted-foreground">{description}</p>}</div>
         {notice}
         {children}
         {footer && <div className="flex min-w-0 flex-wrap items-center gap-2 border-t pt-5">{footer}<Spacer /><HelpLink /></div>}
@@ -78,7 +78,9 @@ export function SignOutButton({ email, onClick, disabled }: { email?: string; on
   </>;
 }
 
-export function Onboarding({ context, online, sessionNotice, onRefresh, onSignOut, logoutPending }: { context: WorkspaceContext; online: boolean; sessionNotice?: ReactNode; onRefresh: () => Promise<unknown>; onSignOut: () => void; logoutPending: boolean }) {
+type SchoolSwitch = { school: School; blocked: boolean; onCancel: () => void; onSwitched: () => Promise<boolean> };
+
+export function Onboarding({ context, online, sessionNotice, onRefresh, onSignOut, logoutPending, schoolSwitch }: { context: WorkspaceContext; online: boolean; sessionNotice?: ReactNode; onRefresh: () => Promise<unknown>; onSignOut: () => void; logoutPending: boolean; schoolSwitch?: SchoolSwitch }) {
   const needsNames = !context.user.displayName || !context.user.fullName;
   const [step, setStep] = useState<Step>(needsNames ? 'names' : 'school');
   const [selected, setSelected] = useState<School | null>(null);
@@ -88,13 +90,13 @@ export function Onboarding({ context, online, sessionNotice, onRefresh, onSignOu
   // Steps stay mounted while offline so a half-built schedule survives a dropped connection; only their submit buttons wait.
   // The session notice is live (a failed sign-out, refresh or sync), so it shows whenever it is set, on every step.
   const notice = <>{!online && <Callout tone="warning" icon="alert" role="status" title="You’re offline" actions={<Button size="sm" onClick={() => void onRefresh()}>Retry connection</Button>}>Your answers are kept here. Reconnect to continue setup.</Callout>}{sessionNotice}</>;
-  const shared = { online, notice, footer: signOut };
+  const shared = { online, notice, footer: schoolSwitch ? <Button variant="ghost" onClick={schoolSwitch.onCancel}>Cancel switch</Button> : signOut };
   const open = (school: School) => { setSelected(school); setStep('choice'); };
 
   if (step === 'names') return <NamesStep {...shared} user={context.user} onSaved={async () => { await onRefresh(); setStep('school'); }} />;
-  if (step === 'create') return <CreateStep {...shared} userId={context.user.id} onBack={() => setStep('school')} onCreated={open} onUseExisting={open} />;
-  if (step === 'choice' && selected) return <ChoiceStep {...shared} school={selected} userId={context.user.id} onBack={() => setStep('school')} onJoined={onRefresh} onSchoolChanged={setSelected} />;
-  return <SchoolStep {...shared} onSelect={open} onCreate={() => setStep('create')} bans={context.sanctions?.bans ?? []} accountId={context.user.id} onAppealed={onRefresh} />;
+  if (step === 'create') return <CreateStep {...shared} currentSchoolId={schoolSwitch?.school.id} userId={context.user.id} onBack={() => setStep('school')} onCreated={open} onUseExisting={open} />;
+  if (step === 'choice' && selected) return <ChoiceStep {...shared} school={selected} userId={context.user.id} onBack={() => setStep('school')} onJoined={onRefresh} onSchoolChanged={setSelected} schoolSwitch={schoolSwitch} />;
+  return <SchoolStep {...shared} currentSchool={schoolSwitch?.school} onSelect={open} onCreate={() => setStep('create')} bans={context.sanctions?.bans ?? []} accountId={context.user.id} onAppealed={onRefresh} />;
 }
 
 type StepProps = { online: boolean; notice: ReactNode; footer: ReactNode };
@@ -190,7 +192,7 @@ function usePick(onOpen: (school: School) => void, setMessage: (message: string)
   return { opening, pick, cancel };
 }
 
-function SchoolStep({ onSelect, onCreate, online, notice, footer, bans, accountId, onAppealed }: StepProps & { onSelect: (school: School) => void; onCreate: () => void; bans: Ban[]; accountId: string; onAppealed: () => Promise<unknown> }) {
+function SchoolStep({ onSelect, onCreate, online, notice, footer, bans, accountId, onAppealed, currentSchool }: StepProps & { onSelect: (school: School) => void; onCreate: () => void; bans: Ban[]; accountId: string; onAppealed: () => Promise<unknown>; currentSchool?: School }) {
   const [query, setQuery] = useState('');
   const [schools, setSchools] = useState<SchoolSummary[] | null>(null);
   const [message, setMessage] = useState('');
@@ -203,7 +205,9 @@ function SchoolStep({ onSelect, onCreate, online, notice, footer, bans, accountI
     }, query ? 250 : 0);
     return () => { current = false; clearTimeout(timer); };
   }, [query, online]);
-  return <Frame step={2} title="Find your school" description="If a schoolmate already added it, you get their bell schedule instantly." notice={notice} footer={footer}>
+  const destinations = schools?.filter((school) => school.id !== currentSchool?.id);
+  return <Frame step={2} showProgress={!currentSchool} title={currentSchool ? 'Switch school' : 'Find your school'}
+    description={currentSchool ? `Your current school is ${currentSchool.name}. Search for the school you’re moving to.` : 'If a schoolmate already added it, you get their bell schedule instantly.'} notice={notice} footer={footer}>
     {bans.map((ban) => <BanNotice key={ban.schoolId} ban={ban} accountId={accountId} online={online} onAppealed={onAppealed} />)}
     <div className="relative">
       <Icon name="search" size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -211,9 +215,9 @@ function SchoolStep({ onSelect, onCreate, online, notice, footer, bans, accountI
     </div>
     {message && <Callout tone="danger" icon="alert" role="alert">{message}</Callout>}
     {schools === null && !message && <Hint role="status">Loading schools…</Hint>}
-    {schools && schools.length === 0 && <Panel className="text-sm text-muted-foreground">{query ? `No schools match “${query}”.` : 'No schools have been added yet. You would be the first.'}</Panel>}
-    {schools && schools.length > 0 && <ul className="grid gap-2" aria-label="Schools">
-      {schools.map((school) => <li key={school.id}><SchoolRow school={school} disabled={!online || opening !== null} onSelect={() => void pick(school)} /></li>)}
+    {destinations?.length === 0 && <Panel className="text-sm text-muted-foreground">{query ? `No ${currentSchool ? 'other ' : ''}schools match “${query}”.` : currentSchool ? 'No other schools have been added yet.' : 'No schools have been added yet. You would be the first.'}</Panel>}
+    {!!destinations?.length && <ul className="grid gap-2" aria-label="Schools">
+      {destinations.map((school) => <li key={school.id}><SchoolRow school={school} disabled={!online || opening !== null || bans.some((ban) => ban.schoolId === school.id)} onSelect={() => void pick(school)} /></li>)}
     </ul>}
     <Panel className="grid gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -245,7 +249,7 @@ function slotIssues(slots: ScheduleSlot[]): string[] {
   return issues;
 }
 
-function CreateStep({ userId, onBack, onCreated, onUseExisting, online, notice, footer }: StepProps & { userId: string; onBack: () => void; onCreated: (school: School) => void; onUseExisting: (school: School) => void }) {
+function CreateStep({ userId, onBack, onCreated, onUseExisting, online, notice, footer, currentSchoolId }: StepProps & { userId: string; onBack: () => void; onCreated: (school: School) => void; onUseExisting: (school: School) => void; currentSchoolId?: string }) {
   const timeZone = useMemo(browserTimeZone, []);
   const today = useMemo(() => todayIn(timeZone), [timeZone]);
   const [name, setName] = useState('');
@@ -314,7 +318,7 @@ function CreateStep({ userId, onBack, onCreated, onUseExisting, online, notice, 
   if (phase === 'duplicates') {
     return <Frame step={2} title="Is it one of these?" description="A school with a similar name already exists. Joining it means you share one schedule and can fix it together." notice={notice} footer={footer}>
       {progress}
-      <ul className="grid gap-2" aria-label="Similar schools">{duplicates.map((school) => <li key={school.id}><SchoolRow school={school} action="Join" disabled={!online || opening !== null} onSelect={() => void pick(school)} /></li>)}</ul>
+      <ul className="grid gap-2" aria-label="Similar schools">{duplicates.map((school) => <li key={school.id}><SchoolRow school={school} action="Join" disabled={!online || opening !== null || school.id === currentSchoolId} onSelect={() => void pick(school)} /></li>)}</ul>
       {message && <Callout tone="danger" icon="alert" role="alert">{message}</Callout>}
       <div className="flex flex-wrap gap-2"><Button variant="ghost" icon="arrowLeft" onClick={() => { cancel(); setPhase('details'); }}>Back</Button><Spacer /><Button variant="primary" iconRight="arrowRight" onClick={() => { cancel(); setPhase('periods'); }}>None of these, add {name.trim()}</Button></div>
     </Frame>;
@@ -428,7 +432,7 @@ function CreateStep({ userId, onBack, onCreated, onUseExisting, online, notice, 
 
 type Choice = 'approved' | 'community' | 'personal';
 
-function ChoiceStep({ school, userId, onBack, onJoined, onSchoolChanged, online, notice, footer }: StepProps & { school: School; userId: string; onBack: () => void; onJoined: () => Promise<unknown>; onSchoolChanged: (school: School) => void }) {
+function ChoiceStep({ school, userId, onBack, onJoined, onSchoolChanged, online, notice, footer, schoolSwitch }: StepProps & { school: School; userId: string; onBack: () => void; onJoined: () => Promise<unknown>; onSchoolChanged: (school: School) => void; schoolSwitch?: SchoolSwitch }) {
   const [grade, setGrade] = useState<Grade | ''>('');
   const sharedSchedule = scheduleForGrade(school.schedule, grade || undefined);
   const shared: Choice = school.approved ? 'approved' : 'community';
@@ -442,16 +446,23 @@ function ChoiceStep({ school, userId, onBack, onJoined, onSchoolChanged, online,
   const custom = drafts[grade] ?? base;
   const setCustom = (value: Schedule) => setDrafts((current) => ({ ...current, [grade]: value }));
   const [pending, setPending] = useState(false);
+  const [switched, setSwitched] = useState(false);
   const [message, setMessage] = useState('');
   const customIssues = useMemo(() => choice === 'personal' ? describeIssues(custom) : [], [choice, custom]);
-  const blocker = !grade ? 'Choose your grade to continue.' : !choice ? 'Choose which schedule to follow.' : customIssues.length > 0 ? 'Fix the private schedule issues above to continue.' : !online ? 'Reconnect to join.' : '';
+  const blocker = !online ? 'Reconnect to continue.' : schoolSwitch?.blocked ? 'Sync your changes before switching schools.' : !grade ? 'Choose your grade to continue.' : !choice ? 'Choose which schedule to follow.' : customIssues.length > 0 ? 'Fix the private schedule issues above to continue.' : '';
   const join = async () => {
-    if (!grade || !choice || !online) return;
+    if (!grade || !choice || blocker || pending) return;
     setPending(true); setMessage('');
     try {
-      await api.school.join.mutate({ accountId: userId, schoolId: school.id, choice, grade, ...(choice === 'personal' ? { personalSchedule: scheduleSchema.parse(custom) } : {}) });
-      classesStep.begin(userId);
-      await onJoined();
+      await api.school.join.mutate({ accountId: userId, schoolId: school.id, choice, grade,
+        expectedSchoolId: schoolSwitch?.school.id, ...(choice === 'personal' ? { personalSchedule: scheduleSchema.parse(custom) } : {}) });
+      if (schoolSwitch) {
+        setSwitched(true);
+        await schoolSwitch.onSwitched();
+      } else {
+        classesStep.begin(userId);
+        await onJoined();
+      }
     } catch (err) {
       // The school was loaded when it was picked. If support approval was withdrawn since (an admin change, a member
       // edit or a passed proposal), the server refuses 'approved'; reload it so the community option replaces it.
@@ -466,7 +477,15 @@ function ChoiceStep({ school, userId, onBack, onJoined, onSchoolChanged, online,
       setMessage(errorMessage(err));
     } finally { setPending(false); }
   };
-  return <Frame step={3} wide={choice === 'personal'} title="Which schedule should Quasar follow?" notice={notice} footer={footer}>
+  if (switched && schoolSwitch) return <Frame step={3} showProgress={false} title={`You switched to ${school.name}`} notice={notice}>
+    <Button busy={pending} disabled={!online} onClick={async () => {
+      setPending(true);
+      try { await schoolSwitch.onSwitched(); } finally { setPending(false); }
+    }}>Open your classes</Button>
+  </Frame>;
+  return <Frame step={3} showProgress={!schoolSwitch} wide={choice === 'personal'} title={schoolSwitch ? `Switch to ${school.name}` : 'Which schedule should Quasar follow?'}
+    description={schoolSwitch ? `You’ll leave ${schoolSwitch.school.name}. Your tasks and classes stay with your account. Review your class assignments against the new schedule after switching.` : undefined}
+    notice={notice} footer={schoolSwitch && pending ? undefined : footer}>
     <Field label="Your grade" htmlFor="onboarding-grade" hint="This chooses your bell schedule and lunch times. You can change it later in Account or School.">
       <Select id="onboarding-grade" required autoFocus value={grade} disabled={pending} className="h-11" onChange={(event) => {
         const next = event.target.value as Grade | '';
@@ -499,7 +518,7 @@ function ChoiceStep({ school, userId, onBack, onJoined, onSchoolChanged, online,
       <Button variant="ghost" icon="arrowLeft" onClick={onBack} disabled={pending}>Back</Button>
       <Spacer />
       <div className="grid justify-items-end gap-1">
-        <Button variant="primary" size="lg" busy={pending} disabled={!!blocker} onClick={() => void join()}>Join {school.name}</Button>
+        <Button variant="primary" size="lg" busy={pending} disabled={!!blocker} onClick={() => void join()}>{schoolSwitch ? 'Confirm school switch' : `Join ${school.name}`}</Button>
         {blocker && <Hint role="status">{blocker}</Hint>}
       </div>
     </div>
