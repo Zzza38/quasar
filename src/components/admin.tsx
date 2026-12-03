@@ -23,7 +23,7 @@ import { ADMIN_REAUTH_MESSAGE } from '@/lib/admin-session';
 import { BetaAdmin, BetaDiagnosticsDetails } from './admin-betas';
 import { GuideAdmin, SchoolGuideSheet } from './admin-guides';
 import { guideName } from '@/domain/setup-guides';
-import { BetaProvider, type JoinedBeta } from './betas';
+import { BetaProvider, useBeta, type JoinedBeta } from './betas';
 import { AdminRoleGrants } from './admin-role-grants';
 import { AdminRoles, SchoolActivity } from './admin-roles';
 import { STAFF_LABELS, hasPermission, type StaffAccess, type StaffPermission } from '@/domain/staff';
@@ -439,6 +439,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
 
 /** `canSetDomains`: email domains verify students, so only roles with verification may change them (Service.updateSchool). */
 function ReviewSheet({ school, canSetDomains, canForceLogos, onClose, onSaved }: { school: School; canSetDomains: boolean; canForceLogos: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+  const bellScheduleModes = useBeta('admin-bell-schedule');
   const [draft, setDraft] = useState<Schedule>(() => structuredClone(school.schedule));
   const [approved, setApproved] = useState(school.approved);
   const [supportLocked, setSupportLocked] = useState(school.supportLocked);
@@ -467,7 +468,7 @@ function ReviewSheet({ school, canSetDomains, canForceLogos, onClose, onSaved }:
       </div>
       <Field label="School email domains" htmlFor="school-domains" hint={canSetDomains ? 'Students who sign in with a Google address on one of these domains are verified automatically, including current members the next time they open Quasar. Separate several with commas.' : 'These verify students automatically, so changing them needs the verification permission.'}><Input id="school-domains" placeholder="students.example.org, example.org" value={domains} disabled={!canSetDomains} onChange={(event) => setDomains(event.target.value)} /></Field>
     </Panel>
-    <ScheduleEditor value={draft} onChange={next => setDraft(applySchoolDefaultEdits(draft, next))} disabled={pending} initialSection="preview" exceptionEditor={{ count: schoolExceptionGroups(draft).length, content: <SchoolExceptions value={draft} onChange={setDraft} disabled={pending} /> }} />
+    <ScheduleEditor value={draft} onChange={next => setDraft(current => applySchoolDefaultEdits(current, next))} disabled={pending} initialSection={bellScheduleModes ? 'days' : 'preview'} bellScheduleModes={bellScheduleModes} exceptionEditor={{ count: schoolExceptionGroups(draft).length, content: <SchoolExceptions value={draft} onChange={setDraft} disabled={pending} /> }} />
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
   </Modal>;
 }

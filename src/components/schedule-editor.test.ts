@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import type { Schedule } from '@/domain/schedule';
-import { copyTimesToAllDays } from './schedule-editor';
+import { applySharedBellSchedule, copyTimesToAllDays } from './schedule-editor';
 
 type CycleDay = Schedule['cycleDays'][number];
 const slot = (id: string, periodId: string, start: string, end: string) => ({ id, periodId, start, end });
+
+describe('applySharedBellSchedule', () => {
+  const blue: CycleDay = { id: 'blue', label: 'Blue day', slots: [slot('b1', 'p1', '08:00', '08:50'), slot('b2', 'p2', '09:00', '09:50')] };
+
+  it('copies order and times while keeping rotation days and matching slot IDs', () => {
+    const white: CycleDay = { id: 'white', label: 'White day', slots: [slot('w2', 'p2', '08:10', '09:00'), slot('w1', 'p1', '09:10', '10:00')] };
+    expect(applySharedBellSchedule([blue, white], blue, blue.slots)).toEqual([blue, {
+      ...white, slots: [slot('w1', 'p1', '08:00', '08:50'), slot('w2', 'p2', '09:00', '09:50')],
+    }]);
+  });
+
+  it('applies a shared edit to every day without changing existing block IDs', () => {
+    const white: CycleDay = { id: 'white', label: 'White day', slots: [slot('w1', 'p1', '08:00', '08:50'), slot('w2', 'p2', '09:00', '09:50')] };
+    const slots = [slot('b1', 'p1', '08:00', '08:40'), slot('homeroom', 'hr', '08:40', '08:50'), blue.slots[1]];
+    const [, updated] = applySharedBellSchedule([blue, white], blue, slots);
+    expect(updated.slots).toEqual([
+      slot('w1', 'p1', '08:00', '08:40'),
+      slot(expect.any(String), 'hr', '08:40', '08:50'),
+      white.slots[1],
+    ]);
+    expect(new Set(updated.slots.map(entry => entry.id)).size).toBe(3);
+  });
+});
 
 describe('copyTimesToAllDays', () => {
   const source: CycleDay = { id: 'b', label: 'Day B', slots: [slot('b1', 'p1', '08:00', '08:50'), slot('b2', 'p2', '09:00', '09:50')] };
