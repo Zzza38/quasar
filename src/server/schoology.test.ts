@@ -1,3 +1,5 @@
+import { exampleSchedule } from '@/domain/example';
+import { saveSchoologySchool } from './schoology-school-config';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { openDatabase, type Db } from './db';
@@ -513,4 +515,43 @@ describe('Schoology item school selection', () => {
     const f = fixture();
     await expect(f.schoology.openItem(f.student, item, host)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
+});
+
+it('uses the school login for members and keeps Schoology keys scoped to the school', async () => {
+  const f = fixture();
+  const service = new Service(f.db, 'owner@example.com');
+  const school = service.createSchool(f.student, { name: 'Friends Academy', location: 'New York', schedule: exampleSchedule });
+  const other = service.createSchool(f.student, { name: 'Elsewhere', location: 'New York', schedule: exampleSchedule });
+  f.db.prepare('UPDATE users SET school_id=? WHERE id=?').run(school.id, f.student);
+  vi.stubEnv('NEXTAUTH_SECRET', SECRET);
+  try {
+    expect(saveSchoologySchool(service, f.student, { schoolId: school.id, host: 'fa.schoology.com', credentials: 'keep' }))
+      .toEqual({ host: 'fa.schoology.com', hasCredentials: false });
+    expect(await f.schoology.openItem(f.student, '/assignment/123', 'app.schoology.com')).toBe('https://fa.schoology.com/assignment/123');
+    expect(new URL((await f.schoology.start(f.student)).url).hostname).toBe('fa.schoology.com');
+    expect(header(f.fetcher, '/oauth/request_token')).toContain('oauth_consumer_key="app-key"');
+    await f.schoology.finish(f.student, { oauthToken: 'req-token' });
+
+    expect(saveSchoologySchool(service, f.student, { schoolId: school.id, host: 'fa.schoology.com', credentials: { key: 'fa-key', secret: 'fa-secret' } }))
+      .toEqual({ host: 'fa.schoology.com', hasCredentials: true });
+    const storage = f.db.prepare('SELECT credentials_encrypted FROM schoology_school_settings WHERE school_id=?').pluck().get(school.id);
+    expect(storage).not.toContain('fa-secret');
+
+    f.fetcher.mockClear();
+    await f.schoology.grades(f.student);
+    expect(header(f.fetcher, '/users/4242/grades')).toContain('oauth_consumer_key="app-key"');
+    f.fetcher.mockClear();
+    await f.schoology.start(f.student);
+    await f.schoology.finish(f.student, { oauthToken: 'req-token' });
+    expect(header(f.fetcher, '/oauth/request_token')).toContain('oauth_consumer_key="fa-key"');
+    expect(header(f.fetcher, '/oauth/access_token')).toContain('oauth_consumer_key="fa-key"');
+    expect(header(f.fetcher, '/users/4242/grades')).toContain('oauth_consumer_key="fa-key"');
+    f.db.prepare('UPDATE users SET school_id=? WHERE id=?').run(other.id, f.student);
+    expect(f.schoology.status(f.student).connected).toBeNull();
+    expect(service.workspace(f.student).schoologyConnected).toBe(false);
+    expect(await f.schoology.openItem(f.student, '/event/123', 'app.schoology.com')).toBe('https://app.schoology.com/event/123');
+    f.db.prepare('UPDATE users SET school_id=? WHERE id=?').run(school.id, f.student);
+    saveSchoologySchool(service, f.student, { schoolId: school.id, host: 'fa.schoology.com', credentials: 'remove' });
+    expect(f.schoology.status(f.student).connected).toBeNull();
+  } finally { vi.unstubAllEnvs(); }
 });

@@ -1,4 +1,5 @@
 import { AnnouncementService, announcementPageSchema, publishAnnouncementSchema } from './announcements';
+import { saveSchoologySchool, schoologySchoolSchema, schoologySchoolSummary } from './schoology-school-config';
 import { prepareChatImage } from './chat-images';
 import { initTRPC, StandardSchemaV1Error, TRPCError } from '@trpc/server';
 import { z, ZodError } from 'zod';
@@ -389,6 +390,8 @@ export const appRouter = t.router({
     }),
   }),
   admin: t.router({
+    schoologySchool: admin.input(z.object({ schoolId: z.uuid() })).query(({ ctx, input }) => schoologySchoolSummary(ctx.service, input.schoolId)),
+    saveSchoologySchool: adminScoped.input(schoologySchoolSchema).mutation(({ ctx, input }) => saveSchoologySchool(ctx.service, ctx.userId, input)),
     modOverrides: admin.input(z.object({ userId: z.uuid() })).query(({ ctx, input }) => {
       assertModTarget(ctx.service, input.userId);
       return readModOverrides(ctx.service, input.userId);

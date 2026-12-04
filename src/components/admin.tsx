@@ -22,6 +22,7 @@ import { AuditLogSection, MemberRecord, OpenMemberModal, PeopleSection, type Mem
 import { ADMIN_REAUTH_MESSAGE } from '@/lib/admin-session';
 import { BetaAdmin, BetaDiagnosticsDetails } from './admin-betas';
 import { GuideAdmin, SchoolGuideSheet } from './admin-guides';
+import { AdminSchoology } from './admin-schoology';
 import { guideName } from '@/domain/setup-guides';
 import { BetaProvider, useBeta, type JoinedBeta } from './betas';
 import { AdminRoleGrants } from './admin-role-grants';
@@ -131,6 +132,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [directorySchool, setDirectorySchool] = useState<string | null>(null);
+  const [schoologySchool, setSchoologySchool] = useState<School | null>(null);
   const [guideSchool, setGuideSchool] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const refresh = useCallback(async () => {
@@ -138,7 +140,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
     // Losing staff access drops everything support loaded, including student proofs and report snapshots.
     const revoke = () => {
       setAllowed(false); setSchools([]); setRequests([]); setVerifications([]); setReports([]); setProposals([]); setLogos([]); setPauses([]); setBans([]); setEvidence({});
-      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); setGuideSchool(null); reasons.current.clear();
+      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); setGuideSchool(null); setSchoologySchool(null); reasons.current.clear();
     };
     setLoading(true); setError(''); setFailed(false);
     try {
@@ -296,7 +298,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
             <TableCell className="tabular-nums">{entry.memberCount}</TableCell>
             <TableCell><div className="flex flex-wrap gap-1">{entry.approved ? <Chip tone="success" icon="check">Approved</Chip> : <Chip tone="warning">Unreviewed</Chip>}{entry.supportLocked && <Chip icon="lock">Support locked</Chip>}{entry.memberLocked && <Chip icon="users">Member lock</Chip>}{entry.feedPlatforms.map((platform) => <Chip key={`calendar-${platform}`} tone="outline" icon="calendar">{guideName('calendar', platform, undefined)}</Chip>)}{entry.schedulePlatforms.map((platform) => <Chip key={`schedule-${platform}`} tone="outline" icon="clock">{guideName('schedule', platform, undefined)}</Chip>)}</div></TableCell>
             <TableCell className="tabular-nums">{entry.version}</TableCell>
-            <TableCell className="text-right"><div className="inline-flex gap-1.5"><Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" onClick={() => setGuideSchool(entry.id)} aria-label={`Setup guide for ${entry.name}`}>Setup</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
+            <TableCell className="text-right"><div className="inline-flex flex-wrap justify-end gap-1.5">{owner && <Button size="sm" onClick={() => setSchoologySchool(entry)} aria-label={`Schoology for ${entry.name}`}>Schoology</Button>}<Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" onClick={() => setGuideSchool(entry.id)} aria-label={`Setup guide for ${entry.name}`}>Setup</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
           </TableRow>)}</TableBody>
         </Table></div>}
       </Section>
@@ -429,6 +431,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
     {may('schools.edit') && directorySchool && schools.some(entry => entry.id === directorySchool) && <SchoolDirectory schoolId={directorySchool} online onClose={() => setDirectorySchool(null)} />}
     {may('schools.edit') && guideSchool && accountId && schools.some((entry) => entry.id === guideSchool) && <SchoolGuideSheet key={guideSchool} school={schools.find((entry) => entry.id === guideSchool)!} accountId={accountId} onClose={() => setGuideSchool(null)} onSaved={refresh} />}
     {may('schools.edit') && school && <ReviewSheet key={school.id} school={school} canSetDomains={may('verification')} canForceLogos={may('proposals')} onClose={() => setSelected(null)} onSaved={refresh} />}
+    {owner && schoologySchool && accountId && <AdminSchoology key={schoologySchool.id} school={schoologySchool} accountId={accountId} onClose={() => setSchoologySchool(null)} />}
     {may('members.view') && openingMember && <OpenMemberModal key={openingMember.userId} target={openingMember} onClose={() => setOpeningMember(null)}
       onOpen={(reason) => { reasons.current.set(openingMember.userId, reason); setMember({ ...openingMember, reason }); setOpeningMember(null); }} />}
     {may('members.view') && member && accountId && access && <MemberRecord key={member.userId} accountId={accountId} access={access} target={member} reason={member.reason} schools={schools} refreshKey={memberKey}

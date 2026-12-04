@@ -924,6 +924,12 @@ function migrate(db: Db): void {
     );
   `);
   addColumn('schoology_connections', 'indexed_at', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS schoology_school_settings (
+    school_id TEXT PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+    host TEXT NOT NULL, credential_id TEXT UNIQUE, credentials_encrypted TEXT
+  )`);
+  addColumn('schoology_connections', 'credential_id');
+  addColumn('schoology_oauth_states', 'credential_id');
   addColumn('schoology_connections', 'synced_at', 'TEXT');
   addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
