@@ -283,3 +283,9 @@ Choose a grade when joining a school; existing students can choose it from the s
 Classes → Browse school classes opens the searchable, grade-filtered directory. Select multiple classes, add them, then drag them onto school blocks (or tap a class and then a block; touch and hold to drag with a finger). Personal edits affect only your copy. Shared directory editing follows the school's permanent ten-member lock and support lock; the owner can manage directories in Support → Schools → Classes. Locked entries have a correction-request action. Directory changes and removals preserve existing personal copies.
 
 The additive SQLite migration creates `school_classes`; existing schedules and tasks are retained. Only with the owner's explicit permission, publish their saved class names, rooms, and teachers with `node --env-file=.env.local --import tsx scripts/seed-directory.ts`. Back up first. This command uses the configured owner, is repeatable, and preserves personal class IDs, colors, assignments, and sync history. It does not publish other students' personal classes.
+
+## License
+
+Quasar is licensed under the [PolyForm Shield License 1.0.0](LICENSE.md), the same license Sodium uses. You can use, modify, and share the code for any purpose except building a product that competes with Quasar.
+
+Contributions are accepted under the contributor agreement in [CONTRIBUTING.md](CONTRIBUTING.md), which assigns the rights in each contribution to the project owner.
