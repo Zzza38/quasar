@@ -207,6 +207,17 @@ html[data-rgb-mode] body > div:first-of-type {
 :root[data-accent="graphite"] { --primary: #334155; --primary-soft: #e8ecf2; --primary-soft-foreground: #1e293b; --ring: var(--primary); }
 :root[data-accent="graphite"][data-appearance="dark"] { --primary: #cbd5e1; --primary-foreground: #0b0d12; --primary-soft: #2a3342; --primary-soft-foreground: #f1f5f9; --ring: #94a3b8; }
 
+/*
+ * Status indicator dots (src/components/status.tsx): the theme's own success, danger and warning colours pulled toward
+ * the muted text colour, so they read calm on both appearances and follow the accent (forest's teal success, too).
+ */
+:root {
+  --status-available: color-mix(in srgb, var(--success) 78%, var(--muted-foreground));
+  --status-busy: color-mix(in srgb, var(--destructive) 74%, var(--muted-foreground));
+  --status-away: color-mix(in srgb, var(--warning) 62%, var(--warning-soft));
+  --status-invisible: color-mix(in srgb, var(--muted-foreground) 80%, var(--background));
+}
+
 @theme inline {
   --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-heading: var(--font-sans);

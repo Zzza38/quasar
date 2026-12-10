@@ -11,6 +11,8 @@ import type { AppState } from '../app-state';
 import { Icon } from '../icon';
 import { StaffBadge } from '../staff-badge';
 import { MemberAvatar } from '../member-avatar';
+import { avatarStatus, useFriendStatus } from '../status';
+import { statusText } from '@/domain/status';
 import { Button, Callout, Chip, EmptyState, Eyebrow, Hint, IconButton, Input, PageHeader, Section } from '../primitives';
 import { LoadingRows, MemberRow, usePeople, type Member } from './people';
 
@@ -206,12 +208,29 @@ function byBlock(classes: ClassGroup[]): Block[] {
 
 /** Friends as small name chips; a tap opens the profile, which has their day and Message. */
 function FriendChips({ people, friends, label }: { people: People; friends: Member[]; label: string }) {
-  return <ul className="flex flex-wrap gap-1.5" aria-label={label}>{friends.map(friend => <li key={friend.id}>
-    <button type="button" onClick={() => people.openProfile(friend.id)} aria-label={`Open ${friend.displayName}’s profile`} aria-description={friend.staff ? STAFF_LABELS[friend.staff] : undefined}
-      className="flex items-center gap-1.5 rounded-full bg-card/80 py-0.5 pl-0.5 pr-2.5 text-xs font-semibold ring-1 ring-inset ring-foreground/[0.06] outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-ring">
-      <MemberAvatar name={friend.displayName} src={friend.avatar} size="xs" />{friend.displayName}{friend.staff && <StaffBadge rank={friend.staff} />}
+  return <ul className="flex flex-wrap gap-1.5" aria-label={label}>{friends.map(friend => <FriendChip key={friend.id} people={people} friend={friend} />)}</ul>;
+}
+
+function FriendChip({ people, friend }: { people: People; friend: Member }) {
+  // Status indicators: the dot, and where they are when it isn't just the class the card already names.
+  const status = useFriendStatus(friend.id);
+  const where = status && status.source !== 'class' && status.location ? status.location : null;
+  const description = [friend.staff ? STAFF_LABELS[friend.staff] : null, status ? statusText(status) : null].filter(Boolean).join(', ') || undefined;
+  return <li className="min-w-0 max-w-full">
+    <button type="button" onClick={() => people.openProfile(friend.id)} aria-label={`Open ${friend.displayName}’s profile`} aria-description={description}
+      className="flex max-w-full items-center gap-1.5 rounded-full bg-card/80 py-0.5 pl-0.5 pr-2.5 text-xs font-semibold ring-1 ring-inset ring-foreground/[0.06] outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-ring">
+      <MemberAvatar name={friend.displayName} src={friend.avatar} size="xs" status={avatarStatus(status)} /><span className="truncate">{friend.displayName}</span>{friend.staff && <StaffBadge rank={friend.staff} />}
+      {where && <span className="min-w-0 truncate font-medium text-muted-foreground">· {where}</span>}
     </button>
-  </li>)}</ul>;
+  </li>;
+}
+
+/** A friend's row in the Friends list, with their status under their name (status indicators). */
+function FriendRow({ state, people, friend }: { state: AppState; people: People; friend: Member }) {
+  const status = useFriendStatus(friend.id);
+  return <MemberRow member={friend} onOpen={people.openProfile} status={status}>
+    <MessageButton state={state} member={friend} compact />
+  </MemberRow>;
 }
 
 function ClassCard({ people, group }: { people: People; group: ClassGroup }) {
@@ -264,9 +283,7 @@ function NowDesign({ state, people, days }: Props) {
     <Section id="classes-friends" title="Friends" icon="star" description={people.friends ? pluralize(friends.length, 'friend') : undefined}>
       {people.friendsLoading && <LoadingRows />}
       {people.friends && friends.length === 0 && <NoFriends />}
-      {friends.length > 0 && <ul className="grid gap-2 md:grid-cols-2" aria-label="Friends">{[...friends].sort((a, b) => a.displayName.localeCompare(b.displayName)).map(friend => <MemberRow key={friend.id} member={friend} onOpen={people.openProfile}>
-        <MessageButton state={state} member={friend} compact />
-      </MemberRow>)}</ul>}
+      {friends.length > 0 && <ul className="grid gap-2 md:grid-cols-2" aria-label="Friends">{[...friends].sort((a, b) => a.displayName.localeCompare(b.displayName)).map(friend => <FriendRow key={friend.id} state={state} people={people} friend={friend} />)}</ul>}
     </Section>
     <FindPeople state={state} people={people} />
   </>;
