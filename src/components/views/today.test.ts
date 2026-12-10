@@ -22,25 +22,44 @@ describe('Now card colour', () => {
   });
 });
 
-describe('Now card following block', () => {
-  const period = (extra: Partial<NextClass> = {}): NextClass => ({
-    slotId: 's2', periodId: 'p2', label: 'Period 2', kind: 'class', start: '10:00', end: '10:50',
-    startAt: '2026-09-22T14:00:00Z', endAt: '2026-09-22T14:50:00Z', date: '2026-09-22', cycleDayId: 'a', cycleDayLabel: 'Day A', status: 'upcoming',
-    class: { id: 'chem', name: 'Chemistry', room: '112', teacher: 'Ms. Park', color: '#4f46e5' } as StudentClass, ...extra,
+describe('FollowingBlock', () => {
+  const chemistry: StudentClass = { id: 'chem', name: 'Chemistry', color: '#1e3a8a', room: '204', teacher: 'Ms. Okafor' };
+  const period = (fields: Partial<NextClass>): NextClass => ({
+    slotId: 'slot-3', periodId: 'p3', label: 'Period 3', kind: 'class', start: '10:00', end: '10:50',
+    startAt: '2026-12-09T15:00:00Z', endAt: '2026-12-09T15:50:00Z', date: '2026-12-09', cycleDayId: 'a', cycleDayLabel: 'Day A', status: 'upcoming', ...fields,
   });
   const render = (props: Parameters<typeof FollowingBlock>[0]) => renderToStaticMarkup(createElement(FollowingBlock, props));
 
-  it('names the next class with its start time, room and teacher in its own colour', () => {
-    const html = render({ period: period(), label: 'Next', sameDay: true, today: '2026-09-22' });
+  it('names a class later the same day with its time, room, teacher and colour', () => {
+    const html = render({ period: period({ class: chemistry }), label: 'Next', sameDay: true, today: '2026-12-09' });
+    expect(html).toContain('role="group"');
     expect(html).toContain('aria-label="Next: Chemistry"');
-    for (const text of ['Chemistry', '10:00', 'Ms. Park', '112']) expect(html).toContain(text);
-    expect(html).toContain('#4f46e5');
+    expect(html).toContain('>Chemistry<');
+    expect(html).toContain('10:00 AM');
+    expect(html).not.toContain('Today');
+    expect(html).toContain('Room 204');
+    expect(html).toContain('Ms. Okafor');
+    expect(html).toContain('#1e3a8a');
+    expect(html.match(/aria-hidden="true"/g)).toHaveLength(1);
   });
 
-  it('says which day a period on another day starts and leaves out empty room and teacher', () => {
-    const html = render({ period: period({ date: '2026-09-23', kind: 'lunch', label: 'Lunch', class: undefined }), label: 'Then', sameDay: false, today: '2026-09-22' });
+  it('names a classless period on another day by its label and a day word, with no detail row', () => {
+    const lunch = period({ label: 'Lunch', kind: 'lunch', start: '12:15', end: '12:55', date: '2026-12-10', startAt: '2026-12-10T17:15:00Z', endAt: '2026-12-10T17:55:00Z' });
+    const html = render({ period: lunch, label: 'Then', sameDay: false, today: '2026-12-09' });
     expect(html).toContain('aria-label="Then: Lunch"');
-    expect(html).toMatch(/Tomorrow/i);
+    expect(html).toContain('Tomorrow 12:15 PM');
     expect(html).not.toContain('<p');
+  });
+
+  it('shows a lone teacher without a separator dot', () => {
+    const html = render({ period: period({ class: { id: 'art', name: 'Studio Art', teacher: 'Mr. Reyes' } }), label: 'Next', sameDay: true, today: '2026-12-09' });
+    expect(html).toContain('Mr. Reyes');
+    expect(html).toContain('<p');
+    expect(html).not.toContain('aria-hidden');
+  });
+
+  it('keeps a room and teacher with the same text as two entries', () => {
+    const html = render({ period: period({ class: { id: 'gym', name: 'PE', room: 'Gym', teacher: 'Gym' } }), label: 'Next', sameDay: true, today: '2026-12-09' });
+    expect(html.match(/>Gym</g)).toHaveLength(2);
   });
 });

@@ -45,6 +45,7 @@ function greeting(now: Date, timeZone: string): string {
 export function TodayView({ state }: { state: AppState }) {
   const { schedule, personal, now, today, timeZone, context } = state;
   const next = useMemo(() => nextClass(schedule, now, personal), [schedule, now, personal]);
+  // The period after `next`, whether `next` is on now or still ahead: it starts looking where `next` ends.
   const following = useMemo(() => next ? nextClass(schedule, next.endAt, personal) : null, [schedule, next, personal]);
   // The account's choice of line, block (the default) or split card (Account → Look).
   const cardStyle: NowCardStyle = nowCardStyle(context.user);
@@ -223,6 +224,29 @@ function NowCard({ cardStyle, next, following, previous, now, today, onSetup, on
 const heroGradient = (base: string) => `linear-gradient(120deg, ${base} 0%, color-mix(in srgb, ${base} 78%, #0b1020) 100%)`;
 
 /**
+ * The block Now card's foot: the period after the card's one, in that period's own gradient, across the card's bottom
+ * edge. The time gains a day word ("Tomorrow 10:00 AM") when the period falls on another date than the card's.
+ */
+export function FollowingBlock({ period, label, sameDay, today }: { period: NonNullable<ReturnType<typeof nextClass>>; label: string; sameDay: boolean; today: string }) {
+  const name = period.class?.name ?? period.label;
+  const base = nowCardBase(classColor(period.class?.id, period.kind, period.class?.color).dot);
+  const time = sameDay ? formatTime(period.start) : `${relativeDate(period.date, today, { weekday: 'long' })} ${formatTime(period.start)}`;
+  const room = period.class?.room ? formatRoom(period.class.room) : '';
+  // Keyed by what each entry is: a room and a teacher can read the same.
+  const details = [room ? { key: 'room', text: room } : null, period.class?.teacher ? { key: 'teacher', text: period.class.teacher } : null].filter((entry) => entry !== null);
+  return <div role="group" aria-label={`${label}: ${name}`} className="grid gap-1 border-t border-white/20 px-5 pt-3 pb-3.5 text-white sm:px-7" style={{ background: heroGradient(base) }}>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-white">{label}</span>
+      <span className="min-w-0 text-[15.5px] font-extrabold tracking-[-0.01em] wrap-anywhere text-white">{name}</span>
+      <span className="ml-auto text-[14px] font-bold tabular-nums text-white">{time}</span>
+    </div>
+    {details.length > 0 && <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-medium text-white">
+      {details.map((entry, index) => <span key={entry.key} className="inline-flex items-center gap-2.5">{index > 0 && <span aria-hidden="true" className="size-1 rounded-full bg-white/50" />}{entry.text}</span>)}
+    </p>}
+  </div>;
+}
+
+/**
  * The Now card as a share of time (lib/now-split.ts): the current class keeps what is left of its period, a grey part
  * is the time between the two, and the next class grows from the far edge until it has the card. One progress bar
  * crosses all three, and its fill takes a tint of the part it is over. Layout and how much each part says are CSS
@@ -277,25 +301,6 @@ function SplitPart({ kind, period, now }: { kind: 'now' | 'next' | 'only'; perio
       </p>
       <Countdown split label={ahead ? 'Starts in' : 'Ends in'} shortLabel={ahead ? 'in' : undefined} target={ahead ? period.startAt : period.endAt} now={now.getTime()} />
     </div>
-  </div>;
-}
-
-/** The period after the Now card's, as a full-width block in its own class colour along the card's bottom edge. */
-export function FollowingBlock({ period, label, sameDay, today }: { period: NonNullable<ReturnType<typeof nextClass>>; label: string; sameDay: boolean; today: string }) {
-  const name = period.class?.name ?? period.label;
-  const base = nowCardBase(classColor(period.class?.id, period.kind, period.class?.color).dot);
-  const time = sameDay ? formatTime(period.start) : `${relativeDate(period.date, today, { weekday: 'long' })} ${formatTime(period.start)}`;
-  // Keyed by what each is, since a room and a teacher can be written the same.
-  const meta = [{ key: 'room', text: period.class?.room ? formatRoom(period.class.room) || null : null }, { key: 'teacher', text: period.class?.teacher ?? null }].filter((entry) => entry.text);
-  return <div className="grid gap-1 border-t border-white/20 px-5 pt-3 pb-3.5 sm:px-7" style={{ background: heroGradient(base) }} aria-label={`${label}: ${name}`} role="group">
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-white">{label}</span>
-      <strong className="min-w-0 text-[15.5px] font-extrabold tracking-[-0.01em] text-white [overflow-wrap:anywhere]">{name}</strong>
-      <span className="ml-auto text-[14px] font-bold tabular-nums text-white">{time}</span>
-    </div>
-    {meta.length > 0 && <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-medium text-white">
-      {meta.map((entry, index) => <span key={entry.key} className="inline-flex items-center gap-2.5">{index > 0 && <span aria-hidden="true" className="size-1 rounded-full bg-white/50" />}{entry.text}</span>)}
-    </p>}
   </div>;
 }
 
