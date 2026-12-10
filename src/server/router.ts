@@ -37,6 +37,7 @@ import { assertModTarget, modOverrideSchema, readModOverrides, setModOverride } 
 import { NOW_CARD_STYLES } from '@/lib/now-split';
 import { BetaService, betaEnrollSchema, betaFeedbackSchema, betaJoinSchema, betaLeaveSchema, betaMemberSchema } from './betas';
 import { listCopies } from './instances';
+import { StatusService, manualStatusSchema, statusSettingsSchema } from './status';
 import { isRealSite } from './real-site';
 import { STAFF_ROLES, type StaffPermission } from '@/domain/staff';
 import { grantStaffRole, listStaff, revokeStaffRole, searchStaffCandidates, setStaffRoleBlocked, staffCandidate } from './staff';
@@ -173,6 +174,13 @@ export const appRouter = t.router({
     save: accountScoped.input(namesSchema).mutation(({ctx, input}) => ctx.service.profile(ctx.userId, input)),
     // Account → Look: how the Now card shows the next class.
     nowCard: accountScoped.input(z.object({ style: z.enum(NOW_CARD_STYLES) })).mutation(({ ctx, input }) => ctx.service.setNowCard(ctx.userId, input.style)),
+  }),
+  // Status indicators (src/server/status.ts, beta `status-indicators`): the account's own status. Friends receive it
+  // with their workspace (community.statuses), never through a procedure of their own.
+  status: t.router({
+    settings: accountScoped.input(statusSettingsSchema).mutation(({ ctx, input }) => new StatusService(ctx.service).saveSettings(ctx.userId, input)),
+    set: accountScoped.input(manualStatusSchema).mutation(({ ctx, input }) => new StatusService(ctx.service).setManual(ctx.userId, input)),
+    clear: accountScoped.mutation(({ ctx }) => new StatusService(ctx.service).clearManual(ctx.userId)),
   }),
   // Profile pictures (docs/CHAT.md §13): an uploaded picture, or back to the Google picture or initials.
   avatar: t.router({

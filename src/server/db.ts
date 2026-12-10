@@ -1120,6 +1120,30 @@ function migrate(db: Db): void {
   `);
   chatPolishColumns(db);
   analyticsTables(db);
+  statusTables(db);
+}
+
+/**
+ * Status indicators (src/server/status.ts, beta `status-indicators`): one row per student who changed their status
+ * settings; a student without a row has the defaults (automatic on, no rules, no manual status). Created with IF NOT
+ * EXISTS and no migration number, for the reason given at migration 35.
+ * - `auto`: 1 while "Automatically set per class" is on.
+ * - `rules`: JSON `{ periodId: { availability, location } }` for free, lunch and other periods.
+ * - `manual_*`: the status set by hand, if any. `manual_until` NULL lasts until the student changes it.
+ * Locations are text the student typed or picked, already run through the chat slur filter. Never a device location.
+ */
+function statusTables(db: Db): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_status (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      auto INTEGER NOT NULL DEFAULT 1,
+      rules TEXT NOT NULL DEFAULT '{}',
+      manual_availability TEXT,
+      manual_location TEXT NOT NULL DEFAULT '',
+      manual_until TEXT,
+      updated_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
 }
 
 /**
