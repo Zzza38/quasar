@@ -1104,6 +1104,47 @@ function migrate(db: Db): void {
   if (!announcementColumns.some(column => column.name === 'cancelled_at')) db.exec('ALTER TABLE announcements ADD COLUMN cancelled_at TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS announcements_school_publication ON announcements(school_id, coalesce(publish_at, created_at), id)');
   chatPolishColumns(db);
+  analyticsTables(db);
+}
+
+/**
+ * Site analytics (src/server/analytics.ts, README "Analytics"). Days are YYYY-MM-DD in ANALYTICS_TIME_ZONE. Created
+ * with IF NOT EXISTS and no migration number, for the reason given at migration 35. No IP address, user agent, URL or
+ * free text is stored: accounts only as "active that day", visitors as a hash salted per day (the salt table holds
+ * today's salt alone), and errors as sanitized messages. Old rows are purged lazily (ANALYTICS_RETENTION_DAYS).
+ * No foreign keys, so deleting an account or school never has to wait on analytics rows.
+ * - analytics_meta: `collecting_since`, the first day anything was recorded.
+ * - analytics_active: an account was active that day, with its school then (NULL without one).
+ * - analytics_counts: daily counters by kind (view, signed-out-view, action, referrer, device, browser, os, display,
+ *   install) and key; `school_id` is set on views only ('none' for an account without a school, '' otherwise).
+ * - analytics_visitors: daily unique visitors as truncated hashes.
+ * - analytics_errors: client and server errors per day, fingerprint and page ('' when unknown).
+ * - analytics_vitals: Core Web Vitals as log-scale histogram buckets with good / needs-improvement / poor counts.
+ */
+function analyticsTables(db: Db): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analytics_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS analytics_salt (day TEXT PRIMARY KEY, salt TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS analytics_active (
+      day TEXT NOT NULL, user_id TEXT NOT NULL, school_id TEXT, PRIMARY KEY(day, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS analytics_active_user ON analytics_active(user_id, day);
+    CREATE TABLE IF NOT EXISTS analytics_counts (
+      day TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, school_id TEXT NOT NULL DEFAULT '',
+      count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, kind, key, school_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_visitors (day TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(day, hash)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_errors (
+      day TEXT NOT NULL, fingerprint TEXT NOT NULL, page TEXT NOT NULL, side TEXT NOT NULL, kind TEXT NOT NULL,
+      message TEXT NOT NULL, source TEXT, count INTEGER NOT NULL DEFAULT 0, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+      PRIMARY KEY(day, fingerprint, page)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_vitals (
+      day TEXT NOT NULL, name TEXT NOT NULL, page TEXT NOT NULL, bucket INTEGER NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0, good INTEGER NOT NULL DEFAULT 0, needs INTEGER NOT NULL DEFAULT 0, poor INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(day, name, page, bucket)
+    ) WITHOUT ROWID;
+  `);
 }
 
 /**

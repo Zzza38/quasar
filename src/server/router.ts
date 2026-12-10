@@ -38,6 +38,8 @@ import { NOW_CARD_STYLES } from '@/lib/now-split';
 import { BetaService, betaEnrollSchema, betaFeedbackSchema, betaJoinSchema, betaLeaveSchema, betaMemberSchema } from './betas';
 import { STAFF_ROLES, type StaffPermission } from '@/domain/staff';
 import { grantStaffRole, listStaff, revokeStaffRole, searchStaffCandidates, setStaffRoleBlocked, staffCandidate } from './staff';
+import { buildReport, recordProcedure } from './analytics';
+import { analyticsReportInputSchema } from '@/domain/analytics';
 /**
  * `authAt` is when the session's Google sign-in happened (src/server/auth.ts); owner tools need a recent one.
  * The tRPC route always sets it; a caller that leaves it out (tests, server code) is treated as signed in long ago.
@@ -71,7 +73,23 @@ const t = initTRPC.context<Context>().create({
 });
 /** Shown to a suspended account; the route already treats its session as signed out (getAuth), so this is a backstop. */
 export const SUSPENDED_MESSAGE = 'Support suspended this account. Contact support if you think this is a mistake.';
-const authenticated = t.procedure.use(({ ctx, next }) => {
+/**
+ * Site analytics for every procedure (src/server/analytics.ts): the caller's account counts as active today, a
+ * successful mutation counts as an action by its path (the root `sync` by what it saved, task or personal), and a
+ * server fault counts as a server error `path: CODE`. Inputs and error messages are never recorded; recording never
+ * throws, so it cannot change a procedure's result.
+ */
+const analytics = t.middleware(async ({ ctx, path, type, getRawInput, next }) => {
+  const result = await next();
+  let syncKind: string | undefined;
+  if (result.ok && type === 'mutation' && path === 'sync') {
+    try { const raw = await getRawInput(); syncKind = raw && typeof raw === 'object' && 'kind' in raw ? String((raw as { kind: unknown }).kind) : undefined; } catch { /* count it as `sync` */ }
+  }
+  recordProcedure(ctx.service.db, { userId: ctx.userId, path, type, ok: result.ok, code: result.ok ? undefined : result.error.code, syncKind });
+  return result;
+});
+const procedure = t.procedure.use(analytics);
+const authenticated = procedure.use(({ ctx, next }) => {
   const user = ctx.service.user(ctx.userId);
   if (ctx.service.db.prepare('SELECT 1 FROM users WHERE id=? AND suspended_at IS NOT NULL').get(user.id)) throw new TRPCError({ code: 'FORBIDDEN', message: SUSPENDED_MESSAGE });
   return next({ ctx: { ...ctx, userId: user.id } });
@@ -138,10 +156,10 @@ export const appRouter = t.router({
     dismiss: accountScoped.input(z.object({ id: z.number().int().positive() })).mutation(({ ctx, input }) => new AnnouncementService(ctx.service).dismiss(ctx.userId, input.id)),
   }),
   scheduleSignals: t.router({ list: authenticated.query(({ ctx }) => new ScheduleSignalsService(ctx.service).list(ctx.userId)) }),
-  mods: t.procedure.query(({ ctx }) => ({ accountId: ctx.userId ?? null, overrides: readModOverrides(ctx.service, ctx.userId) })),
+  mods: procedure.query(({ ctx }) => ({ accountId: ctx.userId ?? null, overrides: readModOverrides(ctx.service, ctx.userId) })),
   // `staff`: the account's staff role and permissions (src/domain/staff.ts). `adminReady`: it is staff and signed in
   // recently enough to use the support tools (see `staffGate` above). `isAdmin` stays the owner alone.
-  session: t.procedure.query(({ ctx }) => {
+  session: procedure.query(({ ctx }) => {
     if (!ctx.userId) return null;
     const isAdmin = ctx.service.isAdmin(ctx.userId);
     const access = ctx.service.staffAccess(ctx.userId);
@@ -445,6 +463,11 @@ export const appRouter = t.router({
     betas: t.router({
       list: admin.query(({ ctx }) => betas(ctx.service).list(ctx.userId)),
       removeMember: adminScoped.input(betaMemberSchema).mutation(({ ctx, input }) => { betas(ctx.service).removeMember(ctx.userId, input); }),
+    }),
+    // Site analytics (src/server/analytics.ts), owner only. Read-only, so like betas.list it takes no accountId:
+    // the dashboard calls api.admin.analytics.report.query({ days }).
+    analytics: t.router({
+      report: admin.input(analyticsReportInputSchema).query(({ ctx, input }) => buildReport(ctx.service.db, input.days)),
     }),
     // When this support session ends (staff sign in again then), and for the owner whether it is pinned by Google ID.
     security: staff('staff').query(({ ctx }) => ({ ...support(ctx.service).security(ctx.userId), until: process.env.NODE_ENV === 'development' ? null : (ctx.authAt ?? 0) + ADMIN_SIGN_IN_MAX_AGE_MS })),

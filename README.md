@@ -238,6 +238,24 @@ Members can read announcements on the School board and see unread posts in a pop
 
 The owner can publish to the whole platform or to one school. A School Manager can publish to their assigned school. Publishing requires a recent Google sign-in. In **School → Announcements**, publish immediately or schedule a date and time in your device's timezone. The owner can delete any published announcement or cancel any scheduled post, including posts at other schools. School Managers can delete or cancel their own announcements in their assigned school. Removing a published post takes it off the board and out of the popup queue. At the scheduled time, the post becomes available on the board and eligible for the next popup check, even if its author is offline.
 
+## Analytics
+
+Quasar counts how it is used so bugs and rough spots show up. It is first-party only: no ads, no third-party scripts, no cookies, and nothing stored in the browser (no id in localStorage or sessionStorage).
+
+**What is collected.** The browser sends page views (which page, whether it was the first of a visit, whether Quasar ran as an installed app, and the other site's hostname when someone arrived from a link), installs (the browser's `appinstalled` event), uncaught errors and unhandled promise rejections (a message trimmed to 300 characters and the script path with line and column), and Core Web Vitals (LCP, INP, CLS, FCP, TTFB) for the page they were measured on. The server adds the device type, browser and OS from the request, and records that a signed-in account was active on a day. It also counts successful actions (which tRPC mutation ran, never its input).
+
+**What is not collected.** IP addresses, user agents, full URLs and query strings, what people type, and message or task content. Cross-origin `Script error.`, browser-extension errors and `ResizeObserver loop` noise are dropped in the browser, and a page load reports at most 10 different errors.
+
+**Where it lives.** The app's SQLite database, in the `analytics_*` tables. Everything is counted per day in New York time. Signed-out visitors are counted with a hash that changes every day.
+
+**How long.** Daily account activity is deleted after 400 days. Daily visitor hashes are deleted after 90 days. Error and speed reports are deleted after 180 days. The daily totals are kept.
+
+**Sending.** `src/client/analytics.ts` queues events in memory and posts them as JSON (`text/plain`, to `POST /api/analytics`) every 10 seconds, and as soon as the page is hidden or closed, at most 25 per request. It uses `navigator.sendBeacon` and falls back to `fetch` with `keepalive`. A failed send is dropped, never retried. `src/components/analytics-beacon.tsx` follows the page through Next's patched `history.pushState`, so the app's own view switching counts as page views without polling. The service worker ignores POST requests, so it never caches or replays them.
+
+**Who sees it.** Only the owner, in **/admin → Analytics**. Collection runs for everyone; the dashboard is behind the private beta `site-analytics` (`ANALYTICS_BETA` in `src/domain/analytics.ts`) while it is tested. Users can read the plain-language version under Help → "Does Quasar track what I do?".
+
+**Adding a page name.** Add it to `ANALYTICS_PAGES` in `src/domain/analytics.ts`, the contract both the browser and the server validate against. Then map its path in `pageForLocation` (`src/client/analytics.ts`). Anything unmapped is reported as `other`.
+
 ## Continuous integration
 
 Every push to `master` and every pull request runs `.github/workflows/ci.yml`: typecheck, the unit suite and the production build on Node 22 (the engines floor) and Node 24 (what production and the Docker image run), then the Playwright suite in Chromium against the Node 24 build. A separate job builds both Docker images (the standalone app and the `worker` target), checks that the app container answers `/api/health` and that the worker container starts. Failed browser runs upload `test-results/` (traces and screenshots) as an artifact.

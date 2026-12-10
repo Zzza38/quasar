@@ -24,7 +24,9 @@ import { BetaAdmin, BetaDiagnosticsDetails } from './admin-betas';
 import { GuideAdmin, SchoolGuideSheet } from './admin-guides';
 import { AdminSchoology } from './admin-schoology';
 import { guideName } from '@/domain/setup-guides';
-import { BetaProvider, useBeta, type JoinedBeta } from './betas';
+import { Beta, BetaProvider, useBeta, type JoinedBeta } from './betas';
+import { AnalyticsAdmin } from './admin-analytics';
+import { ANALYTICS_BETA } from '@/domain/analytics';
 import { AdminRoleGrants } from './admin-role-grants';
 import { AdminRoles, SchoolActivity } from './admin-roles';
 import { STAFF_LABELS, hasPermission, type StaffAccess, type StaffPermission } from '@/domain/staff';
@@ -287,6 +289,8 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
         <TabsTrigger value="roles" className={TAB_CLASS}>{owner || schoolManager ? 'Staff roles' : 'Your access'}</TabsTrigger>
         {owner && <TabsTrigger value="betas" className={TAB_CLASS}>Betas</TabsTrigger>}
         {owner && <TabsTrigger value="audit" className={TAB_CLASS}>Audit log</TabsTrigger>}
+        {/* Owner only, and only while the owner is in the site-analytics beta (the provider above holds their betas). */}
+        {owner && <Beta id={ANALYTICS_BETA}><TabsTrigger value="analytics" className={TAB_CLASS}>Analytics</TabsTrigger></Beta>}
       </TabsList></div>
       {may('schools.edit') && <TabsContent value="schools" className="grid gap-5">
       <Section id="schools-title" title="Schools" icon="school" description={`${pluralize(schools.length, 'school')} · ${approved} approved`} action={<div className="relative min-w-[180px]"><Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input small className="max-w-[240px] pl-8" aria-label="Filter schools" placeholder="Filter by name or town" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>}>
@@ -426,6 +430,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       </TabsContent>}
       {owner && <TabsContent value="betas" className="grid gap-5">{tab === 'betas' && <BetaAdmin accountId={accountId} onAccessLost={accessLost} />}</TabsContent>}
       {owner && <TabsContent value="audit" className="grid gap-5">{tab === 'audit' && <AuditLogSection onOpenMember={openMember} />}</TabsContent>}
+      {owner && <Beta id={ANALYTICS_BETA}><TabsContent value="analytics" className="grid min-w-0 gap-5">{tab === 'analytics' && <AnalyticsAdmin onAccessLost={accessLost} />}</TabsContent></Beta>}
       </Tabs>
     </main>
     {may('schools.edit') && directorySchool && schools.some(entry => entry.id === directorySchool) && <SchoolDirectory schoolId={directorySchool} online onClose={() => setDirectorySchool(null)} />}
