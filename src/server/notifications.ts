@@ -463,6 +463,25 @@ export class NotificationService {
     return result;
   }
 
+  /**
+   * One push to every browser an account enrolled, with no delivery rows: for one-off owner alerts that are already
+   * sent at most once by their caller (a new Quasar copy, src/server/instances.ts). A gone or unusable browser is removed.
+   */
+  async pushToAccount(accountId: string, payload: string): Promise<{ sent: number; failed: number }> {
+    const result = { sent: 0, failed: 0 };
+    if (!this.vapid) return result;
+    const rows = this.db.prepare('SELECT id AS subscription_id,endpoint,p256dh,auth FROM push_subscriptions WHERE owner_id=? ORDER BY created_at,id').all(accountId) as SubscriptionRow[];
+    for (const row of rows) {
+      try { await this.push(row, payload); result.sent++; }
+      catch (error) {
+        result.failed++;
+        const status = error && typeof error === 'object' && 'statusCode' in error ? Number(error.statusCode) : 0;
+        if (status === 404 || status === 410 || error instanceof UnusableSubscription) this.db.prepare('DELETE FROM push_subscriptions WHERE id=?').run(row.subscription_id);
+      }
+    }
+    return result;
+  }
+
   private async push(row: SubscriptionRow, payload: string): Promise<void> {
     const subscription = pushSubscriptionSchema.safeParse({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } });
     // A stored browser that no longer passes enrollment (say, a key saved before keys were checked) can never be delivered to.

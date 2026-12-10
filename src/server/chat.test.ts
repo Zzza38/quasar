@@ -523,7 +523,7 @@ describe('10. what the owner can see', () => {
       'security', 'renameSchool', 'auditLog', 'users.search', 'users.view', 'users.updateAccount', 'users.suspend', 'users.signOut', 'users.removeBrowsers',
       'users.moveSchool', 'users.setVerified', 'users.unban', 'users.savePersonal', 'users.saveTask', 'users.deleteTask', 'users.feed',
       'users.removeFriendship', 'users.deleteGlobal', 'users.editGlobal',
-      'betas.list', 'betas.removeMember', 'guides', 'saveGuide', 'setGuidePlatforms', 'uploadGuideImage',
+      'betas.list', 'betas.removeMember', 'instances', 'guides', 'saveGuide', 'setGuidePlatforms', 'uploadGuideImage',
       'roles.list', 'roles.candidate', 'roles.grant', 'roles.revoke', 'roles.search', 'roles.setBlocked',
       'logoVotes', 'schoolLogos', 'forceLogo', 'setSchoolLogo', 'removeSchoolLogo', 'revertSchoolLogo',
       'analytics.report',

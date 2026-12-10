@@ -1103,6 +1103,21 @@ function migrate(db: Db): void {
   if (!announcementColumns.some(column => column.name === 'publish_at')) db.exec('ALTER TABLE announcements ADD COLUMN publish_at TEXT');
   if (!announcementColumns.some(column => column.name === 'cancelled_at')) db.exec('ALTER TABLE announcements ADD COLUMN cancelled_at TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS announcements_school_publication ON announcements(school_id, coalesce(publish_at, created_at), id)');
+  // Instance watch (src/server/instances.ts): one row per Quasar server origin that announced itself on startup. No
+  // migration number, for the reason given at migration 35. `last_ip` is the announcing server's address, not a member's.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS instances (
+      origin TEXT PRIMARY KEY,
+      repo TEXT,
+      commit_sha TEXT,
+      version TEXT,
+      first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL,
+      pings INTEGER NOT NULL DEFAULT 1,
+      last_ip TEXT
+    );
+    CREATE INDEX IF NOT EXISTS instances_last_seen ON instances(last_seen);
+  `);
   chatPolishColumns(db);
   analyticsTables(db);
 }

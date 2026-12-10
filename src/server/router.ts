@@ -36,6 +36,8 @@ import { SupportService, accountEditSchema, auditQuerySchema, feedActionSchema, 
 import { assertModTarget, modOverrideSchema, readModOverrides, setModOverride } from './mods';
 import { NOW_CARD_STYLES } from '@/lib/now-split';
 import { BetaService, betaEnrollSchema, betaFeedbackSchema, betaJoinSchema, betaLeaveSchema, betaMemberSchema } from './betas';
+import { listCopies } from './instances';
+import { isRealSite } from './real-site';
 import { STAFF_ROLES, type StaffPermission } from '@/domain/staff';
 import { grantStaffRole, listStaff, revokeStaffRole, searchStaffCandidates, setStaffRoleBlocked, staffCandidate } from './staff';
 import { buildReport, recordProcedure } from './analytics';
@@ -164,7 +166,8 @@ export const appRouter = t.router({
     const isAdmin = ctx.service.isAdmin(ctx.userId);
     const access = ctx.service.staffAccess(ctx.userId);
     // /admin is outside the workspace, so staff betas (for <Beta> in the school review) come with the session.
-    return { user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [] };
+    // `instanceWatch`: whether /admin offers the owner the Copies tab (src/server/instances.ts), which exists on the real site only.
+    return { user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [], instanceWatch: isAdmin && isRealSite() };
   }),
   profile: t.router({
     save: accountScoped.input(namesSchema).mutation(({ctx, input}) => ctx.service.profile(ctx.userId, input)),
@@ -469,6 +472,8 @@ export const appRouter = t.router({
     analytics: t.router({
       report: admin.input(analyticsReportInputSchema).query(({ ctx, input }) => buildReport(ctx.service.db, input.days)),
     }),
+    // Instance watch (src/server/instances.ts): the Quasar servers that announced themselves on startup.
+    instances: admin.query(({ ctx }) => listCopies(ctx.service.db)),
     // When this support session ends (staff sign in again then), and for the owner whether it is pinned by Google ID.
     security: staff('staff').query(({ ctx }) => ({ ...support(ctx.service).security(ctx.userId), until: process.env.NODE_ENV === 'development' ? null : (ctx.authAt ?? 0) + ADMIN_SIGN_IN_MAX_AGE_MS })),
     // Setup guides (src/server/setup-guides.ts): schoolId null is the guide every school on the platform shares.

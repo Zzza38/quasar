@@ -27,6 +27,8 @@ import { guideName } from '@/domain/setup-guides';
 import { Beta, BetaProvider, useBeta, type JoinedBeta } from './betas';
 import { AnalyticsAdmin } from './admin-analytics';
 import { ANALYTICS_BETA } from '@/domain/analytics';
+import { InstanceAdmin } from './admin-instances';
+import { INSTANCE_WATCH_BETA } from '@/domain/betas';
 import { AdminRoleGrants } from './admin-role-grants';
 import { AdminRoles, SchoolActivity } from './admin-roles';
 import { STAFF_LABELS, hasPermission, type StaffAccess, type StaffPermission } from '@/domain/staff';
@@ -78,7 +80,7 @@ function formatInstant(iso: string): string {
  * What the server knows about the request's session (src/app/admin/page.tsx), so the page paints its verdict at once.
  * `staff` is the account's role and permissions (src/domain/staff.ts); `isAdmin` is the owner alone.
  */
-export type AdminBoot = { accountId: string | null; isAdmin: boolean; staff: StaffAccess | null; adminReady: boolean; betas: JoinedBeta[] };
+export type AdminBoot = { accountId: string | null; isAdmin: boolean; staff: StaffAccess | null; adminReady: boolean; betas: JoinedBeta[]; instanceWatch?: boolean };
 
 /** What each staff role does here, under the page title. */
 const ROLE_DESCRIPTIONS: Record<StaffAccess['role'], string> = {
@@ -126,6 +128,8 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
   const [signedIn, setSignedIn] = useState(!!initial?.accountId);
   // The staff member's own betas, so beta UI inside the support tools (the school review) follows their enrollment.
   const [betas, setBetas] = useState<JoinedBeta[]>(initial?.betas ?? []);
+  // Whether the server offers the Copies tab (src/server/instances.ts); the server decides, and checks the query again.
+  const [instanceWatch, setInstanceWatch] = useState(!!initial?.instanceWatch);
   const [loading, setLoading] = useState(true);
   // Whether the page knows who is asking: from the server render, or after the first session check.
   const [decided, setDecided] = useState(!!initial);
@@ -158,6 +162,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       accountRef.current = nextAccount; setAccountId(nextAccount);
       setReauth(!!session?.staff && !session.adminReady);
       setBetas(session?.betas ?? []);
+      setInstanceWatch(!!session?.instanceWatch);
       setAccess(session?.staff ?? null);
       if (!session?.adminReady) { revoke(); return; }
       // Only the lists this role may read are asked for; the rest stay empty.
@@ -291,6 +296,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
         {owner && <TabsTrigger value="audit" className={TAB_CLASS}>Audit log</TabsTrigger>}
         {/* Owner only, and only while the owner is in the site-analytics beta (the provider above holds their betas). */}
         {owner && <Beta id={ANALYTICS_BETA}><TabsTrigger value="analytics" className={TAB_CLASS}>Analytics</TabsTrigger></Beta>}
+        {owner && instanceWatch && <Beta id={INSTANCE_WATCH_BETA}><TabsTrigger value="copies" className={TAB_CLASS}>Copies</TabsTrigger></Beta>}
       </TabsList></div>
       {may('schools.edit') && <TabsContent value="schools" className="grid gap-5">
       <Section id="schools-title" title="Schools" icon="school" description={`${pluralize(schools.length, 'school')} · ${approved} approved`} action={<div className="relative min-w-[180px]"><Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input small className="max-w-[240px] pl-8" aria-label="Filter schools" placeholder="Filter by name or town" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>}>
@@ -431,6 +437,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       {owner && <TabsContent value="betas" className="grid gap-5">{tab === 'betas' && <BetaAdmin accountId={accountId} onAccessLost={accessLost} />}</TabsContent>}
       {owner && <TabsContent value="audit" className="grid gap-5">{tab === 'audit' && <AuditLogSection onOpenMember={openMember} />}</TabsContent>}
       {owner && <Beta id={ANALYTICS_BETA}><TabsContent value="analytics" className="grid min-w-0 gap-5">{tab === 'analytics' && <AnalyticsAdmin onAccessLost={accessLost} />}</TabsContent></Beta>}
+      {owner && instanceWatch && <Beta id={INSTANCE_WATCH_BETA}><TabsContent value="copies" className="grid min-w-0 gap-5">{tab === 'copies' && <InstanceAdmin onAccessLost={accessLost} />}</TabsContent></Beta>}
       </Tabs>
     </main>
     {may('schools.edit') && directorySchool && schools.some(entry => entry.id === directorySchool) && <SchoolDirectory schoolId={directorySchool} online onClose={() => setDirectorySchool(null)} />}

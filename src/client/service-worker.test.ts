@@ -286,6 +286,20 @@ describe("push notifications", () => {
     await sw.click(sw.notifications[0].options.data.url);
     expect(sw.navigated).toEqual([ORIGIN + "/admin"]);
   });
+  it("shows a new Quasar copy's address under a fixed title and opens the support page", async () => {
+    const sw = worker();
+    sw.openTabs("/");
+    await sw.push({ kind: "instance", tag: "quasar-instance-https://copy.example.com", url: "https://evil.example", title: "Ignored", body: "https://copy.example.com ·\n https://github.com/someone/quasar" });
+    await sw.push({ kind: "instance", body: "x".repeat(400) });
+    await sw.push({ kind: "instance" });
+    expect(sw.notifications.map((entry) => entry.title)).toEqual(["New Quasar copy running", "New Quasar copy running", "New Quasar copy running"]);
+    expect(sw.notifications[0].options.body).toBe("https://copy.example.com · https://github.com/someone/quasar");
+    expect(sw.notifications[1].options.body).toHaveLength(300);
+    expect(sw.notifications[2].options.body).toBe("A new copy of Quasar started. Open Copies in the support page to see where.");
+    expect(sw.notifications.map((entry) => entry.options.tag)).toEqual(["quasar-instance-https://copy.example.com", "quasar-instance", "quasar-instance"]);
+    expect(sw.notifications.every((entry) => entry.options.data.url === "/admin" && entry.options.renotify === true)).toBe(true);
+    expect(sw.posted).toEqual([]);
+  });
   it("falls back to the reminder text for unknown kinds and never posts chat activity for reminders", async () => {
     const sw = worker();
     sw.openTabs("/");
