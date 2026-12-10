@@ -97,6 +97,19 @@ describe('rule targets', () => {
     expect(targets[1]!.days).toHaveLength(10);
   });
 
+  it('treats a class placed on an other period as a class, with no rule', () => {
+    const withPe = scheduleSchema.parse({
+      ...exampleSchedule,
+      periods: [...exampleSchedule.periods, { id: 'pe', label: 'Physical Education / Study Hall', kind: 'other' }],
+      cycleDays: exampleSchedule.cycleDays.map((entry, index) => index === 0 ? { ...entry, slots: [...entry.slots, { id: 'pe-slot', periodId: 'pe', start: '12:00', end: '12:45' }] } : entry),
+    });
+    const cardio = { ...personal, classes: [...personal.classes, { id: 'cardio', name: 'Cardio' }], assignments: { ...personal.assignments, pe: 'cardio' } };
+    expect(resolveStatus(auto, resolveDay(withPe, DATE, cardio), at('12:10'))).toMatchObject({ availability: 'busy', location: 'In Cardio', source: 'class' });
+    expect(resolveStatus(auto, resolveDay(withPe, DATE, personal), at('12:10'))).toMatchObject({ availability: 'available', location: 'Physical Education / Study Hall', source: 'other' });
+    expect(ruleTargets(withPe, cardio).map(target => target.periodId)).not.toContain('pe');
+    expect(ruleTargets(withPe, personal).map(target => target.periodId)).toContain('pe');
+  });
+
   it('leaves out a block with a class and one that is merely empty', () => {
     expect(ruleTargets(exampleSchedule, examplePersonalSchedule).map(target => target.periodId)).toEqual(['lunch']);
     expect(ruleTargets(exampleSchedule, { ...personal, freePeriods: undefined }).map(target => target.periodId)).toEqual(['lunch']);

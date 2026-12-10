@@ -86,7 +86,7 @@ export function defaultRule(kind: RuleKind, label: string): StatusRule {
 }
 
 /**
- * Free blocks, lunches and other non-class periods that meet in the student's rotation, free blocks first, then lunch,
+ * Free blocks, lunches and other non-class periods (with no class placed on them) that meet in the student's rotation, free blocks first, then lunch,
  * then the rest, each in the order the school lists its periods. `school` is the school's schedule (grade and private
  * schedules are applied here, as resolveDay does).
  */
@@ -97,8 +97,9 @@ export function ruleTargets(school: Schedule, personal: PersonalSchedule): RuleT
   const targets: RuleTarget[] = [];
   for (const period of schedule.periods) {
     if (!meets.has(period.id)) continue;
-    const kind: RuleKind | null = period.kind === 'lunch' ? 'lunch' : period.kind === 'other' ? 'other'
-      : personal.freePeriods?.includes(period.id) && !classIds.has(personal.assignments[period.id]) ? 'free' : null;
+    const hasClass = classIds.has(personal.assignments[period.id]);
+    const kind: RuleKind | null = period.kind === 'lunch' ? 'lunch' : hasClass ? null : period.kind === 'other' ? 'other'
+      : personal.freePeriods?.includes(period.id) ? 'free' : null;
     if (!kind) continue;
     targets.push({ periodId: period.id, label: period.label, kind, days: cycleDaysWithPeriod(schedule, personal, period.id) });
   }
@@ -121,8 +122,10 @@ function classLocation(period: ResolvedPeriod, formatRoom: (room: string) => str
   return `In ${period.class!.name}${room ? `, ${formatRoom(room)}` : ''}`;
 }
 
+/** A class placed on any period but lunch makes it a class (schools put PE or a lab on an "other" period). */
 function ruleKindOf(period: ResolvedPeriod): RuleKind | 'class' {
   if (period.kind === 'lunch') return 'lunch';
+  if (period.class) return 'class';
   if (period.kind === 'other') return 'other';
   return period.free ? 'free' : 'class';
 }
