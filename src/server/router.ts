@@ -1,5 +1,5 @@
-import { AnnouncementService, announcementPageSchema, publishAnnouncementSchema } from './announcements';
 import { saveSchoologySchool, schoologySchoolSchema, schoologySchoolSummary } from './schoology-school-config';
+import { AnnouncementService, announcementPageSchema, publishAnnouncementSchema } from './announcements';
 import { prepareChatImage } from './chat-images';
 import { initTRPC, StandardSchemaV1Error, TRPCError } from '@trpc/server';
 import { z, ZodError } from 'zod';

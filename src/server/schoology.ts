@@ -196,8 +196,11 @@ export class SchoologyService {
   private async json(userId: string, path: string, token: Token): Promise<unknown> {
     const response = await this.call(`${this.api}/${path}`, token);
     if (response.status === 401 || response.status === 403) {
-      this.db.prepare('DELETE FROM schoology_connections WHERE user_id=?').run(userId);
-      this.forgetGradebook(userId);
+      const current = this.connection(userId);
+      if (current && this.token(userId, current).token === token.token) {
+        this.db.prepare('DELETE FROM schoology_connections WHERE user_id=? AND token_encrypted=?').run(userId, current.token_encrypted);
+        this.forgetGradebook(userId);
+      }
       fail('UNAUTHORIZED', 'Schoology no longer lets Quasar in. Connect it again.');
     }
     if (!response.ok) { console.error(`[schoology] ${path.split('?')[0].replace(/\d+/g, ':id')} returned HTTP ${response.status}`); fail('SERVICE_UNAVAILABLE', 'Schoology didn’t answer. Try again in a minute.'); }
