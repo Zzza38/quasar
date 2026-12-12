@@ -39,7 +39,6 @@ describe('Quasar AI Plus billing', () => {
     const env = { STRIPE_SECRET_KEY: 'sk_test_1', STRIPE_WEBHOOK_SECRET: 'whsec_1', STRIPE_PRICE_MONTHLY: 'price_1', NEXTAUTH_URL: 'https://getquasarapp.com/' };
     expect(stripeConfig(env)).toEqual({ secretKey: 'sk_test_1', webhookSecret: 'whsec_1', prices: { month: 'price_1' }, origin: 'https://getquasarapp.com' });
     expect(stripeConfig({ ...env, STRIPE_PRICE_YEARLY: 'price_2' })?.prices).toEqual({ month: 'price_1', year: 'price_2' });
-    expect(stripeConfig({ ...env, STRIPE_PORTAL_CONFIGURATION: 'bpc_quasar' })?.portalConfiguration).toBe('bpc_quasar');
     expect(() => stripeConfig({ ...env, STRIPE_SECRET_KEY: 'pk_test_1' })).toThrow('secret');
     expect(() => stripeConfig({ ...env, STRIPE_WEBHOOK_SECRET: 'sk_test_1' })).toThrow('whsec_');
   });

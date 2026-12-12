@@ -15,7 +15,7 @@ import type { Service } from './service';
  * no card data touches this server. Subscription state comes only from signed webhooks at /api/stripe/webhook.
  */
 
-export type StripeConfig = { secretKey: string; webhookSecret: string; prices: { month: string; year?: string }; origin: string; portalConfiguration?: string };
+export type StripeConfig = { secretKey: string; webhookSecret: string; prices: { month: string; year?: string }; origin: string };
 export type StripeFetch = (input: string, init: RequestInit) => Promise<Response>;
 
 export function stripeConfig(env: Record<string, string | undefined> = process.env): StripeConfig | null {
@@ -27,8 +27,7 @@ export function stripeConfig(env: Record<string, string | undefined> = process.e
   if (!/^(sk|rk)_(test|live)_/.test(secretKey)) throw new Error('STRIPE_SECRET_KEY must be a Stripe secret or restricted key (sk_… or rk_…).');
   if (!webhookSecret.startsWith('whsec_')) throw new Error('STRIPE_WEBHOOK_SECRET must be the endpoint signing secret (whsec_…).');
   const year = env.STRIPE_PRICE_YEARLY?.trim();
-  const portalConfiguration = env.STRIPE_PORTAL_CONFIGURATION?.trim();
-  return { secretKey, webhookSecret, ...(portalConfiguration ? { portalConfiguration } : {}), prices: { month, ...(year ? { year } : {}) }, origin };
+  return { secretKey, webhookSecret, prices: { month, ...(year ? { year } : {}) }, origin };
 }
 
 const STRIPE_API = 'https://api.stripe.com/v1';
@@ -125,7 +124,7 @@ export class BillingService {
     const config = this.ready(userId);
     const customer = this.customerId(userId);
     if (!customer) fail('BAD_REQUEST', 'There’s no billing account yet. Get Plus first.');
-    const session = await this.stripe(config, '/billing_portal/sessions', { customer: customer!, ...(config.portalConfiguration ? { configuration: config.portalConfiguration } : {}), return_url: `${config.origin}/tasks` }) as { url?: string };
+    const session = await this.stripe(config, '/billing_portal/sessions', { customer: customer!, return_url: `${config.origin}/tasks` }) as { url?: string };
     if (!session.url) fail('SERVICE_UNAVAILABLE', 'Stripe didn’t return the billing page. Try again in a minute.');
     return { url: session.url! };
   }
