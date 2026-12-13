@@ -1,27 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { exampleSchedule } from '@/domain/example';
-import { STATUS_BETA } from '@/domain/status';
 import { openDatabase, type Db } from './db';
 import { Service } from './service';
 import { CommunityService } from './community';
 import { appRouter } from './router';
-import { EMPTY_BETA_REGISTRY, createBeta, removeBeta, writeBetaRegistry } from './beta-registry';
-import { MANUAL_STATUS_MAX_MS, NOT_IN_STATUS_BETA, StatusService } from './status';
+import { MANUAL_STATUS_MAX_MS, StatusService } from './status';
 
 const databases: Db[] = [];
-let directory = '';
-let previousPath: string | undefined;
-// Each test gets its own beta list, read the way the server reads it (BETAS_PATH).
-beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'quasar-status-')); previousPath = process.env.BETAS_PATH; process.env.BETAS_PATH = join(directory, 'betas.json'); });
-afterEach(() => {
-  for (const db of databases.splice(0)) if (db.open) db.close();
-  rmSync(directory, { recursive: true, force: true });
-  if (previousPath === undefined) delete process.env.BETAS_PATH; else process.env.BETAS_PATH = previousPath;
-});
+afterEach(() => { for (const db of databases.splice(0)) if (db.open) db.close(); });
 
 const NOW = new Date('2026-09-08T12:30:00Z');
 
@@ -43,19 +30,16 @@ function fixture() {
   community.request(me, pending);
   // Mover stays a friend after moving to another school.
   db.prepare('UPDATE users SET school_id=? WHERE id=?').run(other.id, mover);
-  writeBetaRegistry(createBeta(EMPTY_BETA_REGISTRY, { key: STATUS_BETA, name: 'Status indicators', code: 'STATUS-2026' }));
-  const enroll = (...ids: string[]) => { for (const id of ids) db.prepare('INSERT OR IGNORE INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(STATUS_BETA, id, NOW.toISOString()); };
   const status = new StatusService(service);
   const caller = (id: string) => appRouter.createCaller({ service, userId: id });
   const busyIn = (id: string, location = 'Library') => status.setManual(id, { availability: 'busy', location, until: null }, NOW);
   const shared = (viewer: string) => Object.fromEntries(status.forFriends(viewer, NOW).map(entry => [entry.id, entry]));
-  return { db, service, community, status, caller, enroll, busyIn, shared, me, friend, schoolmate, pending, mover, outsider };
+  return { db, service, community, status, caller, busyIn, shared, me, friend, schoolmate, pending, mover, outsider };
 }
 
 describe('who sees a status', () => {
   it('shares it with accepted friends only, never schoolmates, pending requests or strangers', () => {
     const f = fixture();
-    f.enroll(f.me, f.friend, f.schoolmate, f.pending, f.outsider);
     for (const id of [f.friend, f.schoolmate, f.pending, f.outsider]) f.busyIn(id);
     expect(Object.keys(f.shared(f.me))).toEqual([f.friend]);
     // The other way round: the schoolmate, the pending requester and the stranger see nothing of me.
@@ -64,31 +48,8 @@ describe('who sees a status', () => {
     expect(Object.keys(f.shared(f.friend))).toEqual([f.me]);
   });
 
-  it('needs both the viewer and the friend in the beta while it is gated', () => {
-    const f = fixture();
-    f.enroll(f.friend);
-    f.busyIn(f.friend);
-    expect(f.status.forFriends(f.me, NOW)).toEqual([]);
-    expect(f.service.workspace(f.me).community.statuses).toEqual([]);
-    expect(f.service.workspace(f.me).status).toBeNull();
-    f.enroll(f.me);
-    expect(f.shared(f.me)[f.friend]).toMatchObject({ manual: { availability: 'busy', location: 'Library', until: null } });
-    // Leaving the beta stops sharing at once.
-    f.db.prepare('DELETE FROM beta_members WHERE user_id=?').run(f.friend);
-    expect(f.status.forFriends(f.me, NOW)).toEqual([]);
-  });
-
-  it('shares nothing once the beta is gone from the list', () => {
-    const f = fixture();
-    f.enroll(f.me, f.friend);
-    f.busyIn(f.friend);
-    writeBetaRegistry(removeBeta(createBeta(EMPTY_BETA_REGISTRY, { key: STATUS_BETA, name: 'Status indicators', code: 'STATUS-2026' }), STATUS_BETA));
-    expect(f.status.forFriends(f.me, NOW)).toEqual([]);
-  });
-
   it('ends with the friendship or a block', () => {
     const f = fixture();
-    f.enroll(f.me, f.friend);
     f.busyIn(f.friend);
     expect(Object.keys(f.shared(f.me))).toEqual([f.friend]);
     f.db.prepare('INSERT INTO blocks(blocker_id,blocked_id,created_at) VALUES(?,?,?)').run(f.friend, f.me, NOW.toISOString());
@@ -100,7 +61,6 @@ describe('who sees a status', () => {
 
   it('shares the automatic rules with a friend at the same school, and only the manual status across schools', () => {
     const f = fixture();
-    f.enroll(f.me, f.friend, f.mover);
     const rules = { B: { availability: 'busy' as const, location: 'Library' } };
     f.status.saveSettings(f.friend, { auto: true, rules }, NOW);
     f.status.saveSettings(f.mover, { auto: true, rules }, NOW);
@@ -117,7 +77,6 @@ describe('who sees a status', () => {
 
   it('hides an invisible friend completely and strips the text of an invisible rule', () => {
     const f = fixture();
-    f.enroll(f.me, f.friend);
     f.status.saveSettings(f.friend, { auto: true, rules: { lunch: { availability: 'invisible', location: 'Behind the gym' } } }, NOW);
     expect(f.shared(f.me)[f.friend]!.rules).toEqual({ lunch: { availability: 'invisible', location: '' } });
     expect(JSON.stringify(f.service.workspace(f.me))).not.toContain('Behind the gym');
@@ -128,7 +87,6 @@ describe('who sees a status', () => {
 
   it('drops a manual status once it ends', () => {
     const f = fixture();
-    f.enroll(f.me, f.friend);
     f.status.saveSettings(f.friend, { auto: false, rules: {} }, NOW);
     f.status.setManual(f.friend, { availability: 'away', location: 'Gym', until: new Date(NOW.getTime() + 3_600_000).toISOString() }, NOW);
     expect(f.shared(f.me)[f.friend]!.manual).toMatchObject({ availability: 'away' });
@@ -141,7 +99,6 @@ describe('who sees a status', () => {
 describe('setting a status', () => {
   it('censors slurs in custom text and refuses text over 40 characters', async () => {
     const f = fixture();
-    f.enroll(f.me, f.friend);
     expect(f.status.setManual(f.friend, { availability: 'available', location: '  the  faggot  corner ', until: null }, NOW).manual!.location).toBe('the ****** corner');
     expect(f.status.saveSettings(f.friend, { auto: true, rules: { B: { availability: 'busy', location: 'retard lounge' } } }, NOW).rules.B!.location).toBe('****** lounge');
     expect(JSON.stringify(f.shared(f.me))).not.toMatch(/faggot|retard/);
@@ -150,15 +107,12 @@ describe('setting a status', () => {
 
   it('refuses an end in the past or more than a week out', () => {
     const f = fixture();
-    f.enroll(f.me);
     expect(() => f.status.setManual(f.me, { availability: 'busy', location: '', until: new Date(NOW.getTime() - 1).toISOString() }, NOW)).toThrow('already passed');
     expect(() => f.status.setManual(f.me, { availability: 'busy', location: '', until: new Date(NOW.getTime() + MANUAL_STATUS_MAX_MS + 1).toISOString() }, NOW)).toThrow('up to a week');
   });
 
-  it('needs the beta, and the signed-in account, to change anything', async () => {
+  it('needs the signed-in account to change anything', async () => {
     const f = fixture();
-    await expect(f.caller(f.me).status.set({ accountId: f.me, availability: 'busy', location: '', until: null })).rejects.toMatchObject({ code: 'FORBIDDEN', message: NOT_IN_STATUS_BETA });
-    f.enroll(f.me);
     await expect(f.caller(f.friend).status.set({ accountId: f.me, availability: 'busy', location: '', until: null })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     expect(await f.caller(f.me).status.set({ accountId: f.me, availability: 'busy', location: 'Gym', until: null })).toMatchObject({ manual: { location: 'Gym' } });
     expect(await f.caller(f.me).status.clear({ accountId: f.me })).toMatchObject({ manual: null, auto: true });

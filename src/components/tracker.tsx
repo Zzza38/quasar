@@ -297,7 +297,7 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   // A context saved by a build before betas existed has none (see CONTEXT_VERSION).
   return <BetaProvider key={schoolKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
     {context.schoologyConnected && <SchoologySync accountId={accountId} online={session.online} synchronize={session.synchronize} />}
-    {/* Status indicators (beta status-indicators): your own status and friends', for the shell and every view. */}
+    {/* Status indicators: your own status and friends', for the shell and every view. */}
     <StatusProvider state={state}>
     <Shell session={session} context={context} view={route.view} navigate={route.navigate} taskCount={openTasks} chatUnread={state.chatUnread} immersive={immersive}
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}

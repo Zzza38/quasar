@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cycleDaySlots, cycleDaysWithPeriod, effectiveSchedule, type PersonalSchedule, type ResolvedDay, type ResolvedPeriod, type Schedule } from './schedule';
 
 /**
- * Status indicators (beta `status-indicators`): a dot on a friend's picture that says whether they can be bothered,
+ * Status indicators: a dot on a friend's picture that says whether they can be bothered,
  * and a few words about where they are. Friends only (src/server/status.ts enforces it), text only, never GPS.
  *
  * A status comes from one of two places:
@@ -14,8 +14,6 @@ import { cycleDaySlots, cycleDaysWithPeriod, effectiveSchedule, type PersonalSch
  * A manual status beats the automatic one while it lasts. Both are resolved on the viewer's device, from the friend's
  * timetable the workspace already holds, so the dot follows the clock without asking the server.
  */
-
-export { STATUS_BETA } from './betas';
 
 export const AVAILABILITIES = ['available', 'busy', 'away', 'invisible'] as const;
 export type Availability = typeof AVAILABILITIES[number];

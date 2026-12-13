@@ -7,12 +7,6 @@ export const SCHEDULE_FOLLOWING_BETA = 'schedule-following';
 export const INSTANCE_WATCH_BETA = 'instance-watch';
 
 /**
- * Status indicators (src/domain/status.ts): friends' availability dots and locations, your own status in Account. A
- * private beta. While gated, the server shares a friend's status only when both people are in it (src/server/status.ts).
- */
-export const STATUS_BETA = 'status-indicators';
-
-/**
  * Betas (src/server/betas.ts, README "Running a beta"). A beta key names the code path in the app: useBeta('key') and
  * <Beta id="key"> turn on only for members who joined that beta with its code.
  */

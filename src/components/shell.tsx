@@ -14,11 +14,11 @@ import type { NowCardStyle } from '@/lib/now-split';
 import { NotificationSettings } from './notification-settings';
 import { Button, Callout, Eyebrow, Hint, Modal, Spacer } from './primitives';
 import { AvatarSettings } from './avatar-settings';
-import { Beta, BetasButton, useBeta } from './betas';
+import { BetasButton, useBeta } from './betas';
 import { AI_BETA } from '@/domain/ai';
 import { AiSettings } from './ai-tasks';
 import { OwnStatusRow, StatusSettingsPanel, avatarStatus, useOwnStatus } from './status';
-import { STATUS_BETA, statusText } from '@/domain/status';
+import { statusText } from '@/domain/status';
 import { DockCountDescriptions, DockGroupSwitch, PhoneDock, useDockMemory } from './phone-dock';
 import { MemberAvatar } from './member-avatar';
 import { Badge } from './ui/badge';
@@ -352,7 +352,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
             <AttentionGap zone="account-profile" minWidth={96} className="flex-1 self-stretch" />
           </div>
           {/* Status indicators: your status under your name, like Discord's. */}
-          <Beta id={STATUS_BETA}><OwnStatusRow /></Beta>
+          <OwnStatusRow />
           {context.user.displayName && <div data-attention-zone="account-photo" className="grid gap-3"><Eyebrow>Profile photo</Eyebrow><AvatarSettings accountId={context.user.id} online={online} onChanged={session.initialize}
             user={{ displayName: context.user.displayName, avatar: context.user.avatar ?? null, avatarSource: context.user.avatarSource ?? 'none', hasGooglePicture: context.user.hasGooglePicture ?? false }} /></div>}
           <dl className="grid shrink-0 overflow-hidden rounded-2xl bg-muted/80 text-sm ring-1 ring-inset ring-foreground/[0.04] *:flex *:items-center *:justify-between *:gap-3 *:px-4 *:py-2.5 *:not-first:border-t *:not-first:border-foreground/[0.05]">
@@ -364,7 +364,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           </dl>
           {(gradeSettings || schoolSwitch) && <div className="grid gap-3"><Eyebrow>School</Eyebrow>{gradeSettings}{schoolSwitch}</div>}
           <div data-attention-zone="account-look" className="grid gap-3"><Eyebrow>Look</Eyebrow><ThemePicker /><NowCardSetting accountId={context.user.id} value={nowCard} online={online} onChange={onNowCard} /></div>
-          <Beta id={STATUS_BETA}><div className="grid gap-3"><Eyebrow>Status</Eyebrow><StatusSettingsPanel /></div></Beta>
+          <div className="grid gap-3"><Eyebrow>Status</Eyebrow><StatusSettingsPanel /></div>
           <div className="grid gap-3"><Eyebrow>Notifications</Eyebrow><NotificationSettings accountId={context.user.id} online={online} chatPush={chatPush} onChatPush={onChatPush} /></div>
           {calendarSettings && calendarSettings(openAddFeed)}
           <AiAccountBlock />
