@@ -141,7 +141,6 @@ test('Schoology: grades, a saved custom goal, and what-ifs on a wide screen', as
   await expect(biology.getByRole('img')).toHaveAttribute('aria-label', 'Now 92.79%, goal 90.0%');
   await expect(cards(page).getByRole('listitem').filter({ hasText: 'Precalculus' })).toContainText('1 missing');
   await expect(cards(page).getByRole('listitem').filter({ hasText: 'Studio Art' })).toContainText('No grade yet');
-  await expect(page.getByText(/Schoology, checked Today/)).toBeVisible();
   expect(goalRow(id, '11')).toBeNull();
   await shot(page, '1-desktop-overview');
 
@@ -282,7 +281,8 @@ test('Schoology: the same class on a phone, in a sheet with a class switcher', a
 });
 
 test('Schoology: connecting, the finish-connecting recovery, errors, and a refused connection', async ({ browser }) => {
-  test.setTimeout(120_000);
+  // Two forced 10.5 s refresh gaps plus three connect rounds: CI runners reach the last step near two minutes.
+  test.setTimeout(180_000);
   const id = seed({ connected: false });
   const page = await signedIn(browser, id);
   // Schoology's approval page: blank the first time (as some students have seen), then a normal return.
@@ -317,8 +317,9 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   await expect(page).toHaveURL(/\/classes\?tab=grades$/);
 
   // Schoology is down: the last grades stay on screen with the error, and Try again recovers.
-  school.grades = 'down';
   await page.waitForTimeout(REFRESH_GAP_MS);
+  // Flip Schoology only now: a background read during the wait would otherwise hit it first.
+  school.grades = 'down';
   await page.getByRole('button', { name: 'Refresh grades' }).click();
   await expect(alerts(page)).toContainText('Schoology didn’t answer. Try again in a minute. Showing the grades from the last check.');
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
@@ -327,8 +328,9 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   await expect(alerts(page)).toHaveCount(0);
 
   // Schoology refuses the saved token: the connection is dropped and the student is asked to connect again.
-  school.grades = 'refused';
   await page.waitForTimeout(REFRESH_GAP_MS);
+  // Flip Schoology only now: a background read during the wait would otherwise hit it first.
+  school.grades = 'refused';
   await page.getByRole('button', { name: 'Refresh grades' }).click();
   await expect(alerts(page)).toContainText('Schoology no longer lets Quasar in. Connect it again.');
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();

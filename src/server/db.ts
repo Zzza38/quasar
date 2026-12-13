@@ -1124,7 +1124,7 @@ function migrate(db: Db): void {
 }
 
 /**
- * Status indicators (src/server/status.ts, beta `status-indicators`): one row per student who changed their status
+ * Status indicators (src/server/status.ts): one row per student who changed their status
  * settings; a student without a row has the defaults (automatic on, no rules, no manual status). Created with IF NOT
  * EXISTS and no migration number, for the reason given at migration 35.
  * - `auto`: 1 while "Automatically set per class" is on.

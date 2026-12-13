@@ -175,7 +175,7 @@ export const appRouter = t.router({
     // Account → Look: how the Now card shows the next class.
     nowCard: accountScoped.input(z.object({ style: z.enum(NOW_CARD_STYLES) })).mutation(({ ctx, input }) => ctx.service.setNowCard(ctx.userId, input.style)),
   }),
-  // Status indicators (src/server/status.ts, beta `status-indicators`): the account's own status. Friends receive it
+  // Status indicators (src/server/status.ts): the account's own status. Friends receive it
   // with their workspace (community.statuses), never through a procedure of their own.
   status: t.router({
     settings: accountScoped.input(statusSettingsSchema).mutation(({ ctx, input }) => new StatusService(ctx.service).saveSettings(ctx.userId, input)),

@@ -4,23 +4,21 @@ import { createContext, useContext, useEffect, useId, useMemo, useState, type Co
 import { api, errorMessage } from '@/client/api';
 import { resolveDay, type PersonalSchedule, type ResolvedDay, type Schedule } from '@/domain/schedule';
 import {
-  AVAILABILITIES, AVAILABILITY_HINTS, AVAILABILITY_LABELS, DEFAULT_STATUS_SETTINGS, DURATIONS, DURATION_LABELS, LOCATION_PRESETS, STATUS_BETA, STATUS_LOCATION_MAX,
+  AVAILABILITIES, AVAILABILITY_HINTS, AVAILABILITY_LABELS, DEFAULT_STATUS_SETTINGS, DURATIONS, DURATION_LABELS, LOCATION_PRESETS, STATUS_LOCATION_MAX,
   defaultRule, durationEnd, manualActive, resolveStatus, ruleTargets, statusText, tidyLocation, visibleToFriends,
   type Availability, type ResolvedStatus, type RuleTarget, type StatusDuration, type StatusRule, type StatusRules, type StatusSettings,
 } from '@/domain/status';
 import { addDays, formatDate, formatRoom, formatTime, instantParts } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AppState } from './app-state';
-import { useBeta } from './betas';
 import { Icon } from './icon';
 import { MemberAvatar, StatusDot, type AvatarStatus } from './member-avatar';
 import { Button, ChoiceGroup, ChoiceItem, ErrorText, Eyebrow, Field, Hint, Input, Modal, Select, Spacer, Toggle } from './primitives';
 
 /**
- * Status indicators on the client (src/domain/status.ts; beta `status-indicators`). StatusProvider resolves the
+ * Status indicators on the client (src/domain/status.ts). StatusProvider resolves the
  * student's own status and every friend's once per clock tick, from timetables the workspace already holds
- * (community.classmates) and the settings the server shared (community.statuses). Outside the beta it provides
- * nothing, so every hook returns null and no dot shows anywhere.
+ * (community.classmates) and the settings the server shared (community.statuses).
  */
 
 type StatusModel = {
@@ -49,13 +47,8 @@ function dayOf(schedule: Schedule, date: string, personal: PersonalSchedule): Re
   try { return resolveDay(schedule, date, personal); } catch { return null; }
 }
 
-/** Wrap the signed-in app (inside BetaProvider). Provides nothing for accounts outside the beta. */
+/** Wrap the signed-in app. */
 export function StatusProvider({ state, children }: { state: AppState; children: ReactNode }) {
-  const on = useBeta(STATUS_BETA);
-  return on ? <StatusModelProvider state={state}>{children}</StatusModelProvider> : <>{children}</>;
-}
-
-function StatusModelProvider({ state, children }: { state: AppState; children: ReactNode }) {
   const { context, personal, today, now, online, timeZone } = state;
   const accountId = context.user.id;
   const schoolSchedule = context.school.schedule;
@@ -93,12 +86,12 @@ function StatusModelProvider({ state, children }: { state: AppState; children: R
   return <StatusContext.Provider value={model}>{children}</StatusContext.Provider>;
 }
 
-/** A friend's status right now; null outside the beta, for non-friends, and while they share nothing or are invisible. */
+/** A friend's status right now; null for non-friends, and while they share nothing or are invisible. */
 export function useFriendStatus(userId: string | null | undefined): ResolvedStatus | null {
   const model = useContext(StatusContext);
   return userId ? model?.friends.get(userId) ?? null : null;
 }
-/** The signed-in student's own status right now; null outside the beta or when there is none. */
+/** The signed-in student's own status right now; null when there is none. */
 export function useOwnStatus(): ResolvedStatus | null {
   return useContext(StatusContext)?.own ?? null;
 }
