@@ -81,6 +81,11 @@ function UserAvatar({ user, size = 'sm', className }: { user: { displayName: str
 
 /* ---------- Sync status ---------- */
 
+function offlineDetail(pending: number): string {
+  if (!pending) return 'saved on this device';
+  return pending === 1 ? '1 change waiting to sync' : `${pending} changes waiting to sync`;
+}
+
 export function statusLabel(sync: SyncState): string {
   switch (sync.kind) {
     case 'saving': return 'Saving…';
@@ -88,7 +93,7 @@ export function statusLabel(sync: SyncState): string {
     case 'conflict': return sync.count === 1 ? '1 change needs a choice' : `${sync.count} changes need a choice`;
     case 'failed': return 'Sync failed · saved on this device';
     case 'pending': return sync.count === 1 ? '1 change waiting to sync' : `${sync.count} changes waiting to sync`;
-    case 'offline': return sync.pending === 1 ? 'Offline · 1 change waiting to sync' : sync.pending > 1 ? `Offline · ${sync.pending} changes waiting to sync` : 'Offline · saved on this device';
+    case 'offline': return `Offline · ${offlineDetail(sync.pending)}`;
     case 'saved': return 'Saved';
   }
 }
@@ -100,14 +105,14 @@ const STATUS_TONES = {
   accent: 'bg-primary-soft text-primary-soft-foreground',
 } as const;
 
-function OfflinePill({ label }: { label: string }) {
+function OfflinePill({ sync }: { sync: Extract<SyncState, { kind: 'offline' }> }) {
   const [expanded, setExpanded] = useState(false);
   return <Badge asChild variant="secondary" className={cn(
     'h-11 cursor-pointer gap-0 rounded-full p-0 text-xs font-bold motion-reduce:transition-none [&>svg]:size-4!',
     STATUS_TONES.neutral,
-    expanded ? 'w-44 gap-2 px-3' : 'w-11',
+    expanded ? 'w-48 gap-1.5 px-2' : 'w-11',
   )}>
-    <button type="button" aria-label={label} aria-expanded={expanded}
+    <button type="button" aria-label={statusLabel(sync)} aria-expanded={expanded}
       onClick={(event) => {
         // Safari doesn't focus buttons on tap, so give blur a chance to close the pill.
         event.currentTarget.focus({ preventScroll: true });
@@ -116,7 +121,7 @@ function OfflinePill({ label }: { label: string }) {
       onBlur={() => setExpanded(false)}
       onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
       <Icon name="cloudOff" size={16} strokeWidth={2.4} />
-      {expanded && <span className="shrink-0 w-32 text-left whitespace-normal leading-tight">{label}</span>}
+      {expanded && <span className="w-36 shrink-0 text-left leading-tight">Offline<span className="block text-[11px] font-medium">{offlineDetail(sync.pending)}</span></span>}
     </button>
   </Badge>;
 }
@@ -134,7 +139,7 @@ export function StatusPill({ sync, online, onRetry, onConflicts, iconOnly = fals
   const tone = sync.kind === 'saved' ? 'success' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'danger' : sync.kind === 'offline' ? 'neutral' : 'accent';
   const icon: IconName = sync.kind === 'saved' ? 'checkCircle' : sync.kind === 'offline' ? 'cloudOff' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'alert' : sync.kind === 'pending' ? 'cloud' : 'refresh';
   const label = statusLabel(sync);
-  if (expandable && iconOnly && sync.kind === 'offline') return <OfflinePill label={label} />;
+  if (expandable && iconOnly && sync.kind === 'offline') return <OfflinePill sync={sync} />;
   const clickable = sync.kind === 'conflict' || sync.kind === 'failed' || (sync.kind === 'pending' && online);
   const classes = cn('h-auto max-w-full gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-bold', STATUS_TONES[tone], clickable && 'cursor-pointer hover:brightness-95', iconOnly && 'size-11 gap-0 p-0 [&>svg]:size-4!', iconOnly && clickable && 'hover:bg-muted', className);
   const inner = <>

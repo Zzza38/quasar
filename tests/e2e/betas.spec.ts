@@ -159,11 +159,11 @@ test('the mobile offline icon expands in place for sync details members', async 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await pill.tap();
-    await expect(pill.getByText(label)).toBeVisible();
+    await expect(pill.getByText('saved on this device')).toBeVisible();
     await expect.poll(() => pill.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
     await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeInViewport({ ratio: 1 });
     await pill.tap();
-    await expect(pill.getByText(label)).toBeHidden();
+    await expect(pill.getByText('saved on this device')).toBeHidden();
   }
   await pill.tap();
   await page.keyboard.press('Escape');
