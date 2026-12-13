@@ -78,8 +78,10 @@ test('all schedules default to locked and require confirmation before editing cl
   const day = page.getByRole('group', { name: 'Day 1 time canvas', exact: true });
   const resize = day.getByRole('button', { name: 'Resize Day 1 A end', exact: true });
   await expect(unlockButton).toBeVisible();
-  await expect(editTimes).toBeDisabled();
-  await expect(resize).toBeDisabled();
+  // A locked board is for reading: the day's Edit times control and the resize handles only appear once it is unlocked.
+  await expect(day.getByRole('button', { name: 'Day 1, 8:00–9:00 AM: A', exact: true })).toBeVisible();
+  await expect(editTimes).toHaveCount(0);
+  await expect(resize).toBeHidden();
   const before = personal(f.id);
   await addClass.click();
   await expect(confirmation).toBeVisible();
@@ -112,15 +114,20 @@ test('all schedules default to locked and require confirmation before editing cl
   expect(personal(f.id).scheduleLocked).toBe(false);
   await page.getByRole('button', { name: 'Lock schedule', exact: true }).click();
   await expect.poll(() => personal(f.id).scheduleLocked).toBe(true);
-  await expect(editTimes).toBeDisabled();
-  await expect(resize).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Place Biology', exact: true })).toBeDisabled();
+  // Locked, the class row finds the class in the timetable instead of placing it.
+  await expect(editTimes).toHaveCount(0);
+  await expect(resize).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Place Biology', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Find Biology', exact: true })).toBeVisible();
   const lockedPersonal = personal(f.id);
   await page.reload();
   await expect(unlockButton).toBeVisible();
-  await expect(editTimes).toBeDisabled();
-  await expect(resize).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Place Biology', exact: true })).toBeDisabled();
+  await expect(editTimes).toHaveCount(0);
+  await expect(resize).toBeHidden();
+  await page.getByRole('button', { name: 'Find Biology', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Find Biology', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Place in Day 1 at 1:00 PM', exact: true })).toBeDisabled();
+  expect(personal(f.id)).toEqual(lockedPersonal);
   await addClass.click();
   await confirmation.getByRole('button', { name: 'Keep locked', exact: true }).click();
   expect(personal(f.id)).toEqual(lockedPersonal);
@@ -133,8 +140,9 @@ test('all schedules default to locked and require confirmation before editing cl
     await authenticate(nonmemberContext, f.members[1]);
     const nonmember = hydrating(await nonmemberContext.newPage());
     await nonmember.goto('/classes');
-    await expect(nonmember.getByRole('button', { name: 'Edit times for Day 1', exact: true })).toBeDisabled();
     await expect(nonmember.getByRole('button', { name: 'Unlock schedule', exact: true })).toBeVisible();
+    await expect(nonmember.getByRole('group', { name: 'Day 1 time canvas', exact: true })).toBeVisible();
+    await expect(nonmember.getByRole('button', { name: 'Edit times for Day 1', exact: true })).toHaveCount(0);
     await expect(nonmember.getByRole('button', { name: 'Add rotation day', exact: true })).toHaveCount(0);
   } finally { await nonmemberContext.close(); }
 });
