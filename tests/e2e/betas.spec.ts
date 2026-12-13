@@ -139,11 +139,11 @@ test('betas popup: a member opens Betas from Account and joins a public beta wit
   await expect(account.getByRole('button', { name: /^Betas/ })).toBeVisible();
 });
 
-test('the mobile offline icon expands in place for sync details members', async ({ browser }) => {
+test('the mobile offline and saved icons expand in place for sync details members', async ({ browser }) => {
   const { member } = seed();
   const key = 'sync-details';
   const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
-  writeBetaRegistry(createBeta(readBetaRegistry(listPath), { key, name: 'Sync details' }), listPath);
+  writeBetaRegistry(createBeta(readBetaRegistry(listPath), { key, name: 'Sync details', public: true }), listPath);
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   try {
     db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(key, member, new Date().toISOString());
@@ -152,6 +152,16 @@ test('the mobile offline icon expands in place for sync details members', async 
   const page = await signedIn(browser, member, true);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+  const saved = page.getByRole('button', { name: 'Saved. All changes synced' });
+  await saved.tap();
+  await expect(saved.getByText('All changes synced')).toBeVisible();
+  // An open explanation must outlast the normal three-second dismissal.
+  await page.waitForTimeout(3200);
+  await expect(saved).toHaveAttribute('aria-expanded', 'true');
+  await saved.tap();
+  await expect(saved).toHaveAttribute('aria-expanded', 'false');
+  await expect(saved).toBeHidden({ timeout: 5000 });
+
   await page.context().setOffline(true);
   const label = 'Offline · saved on this device';
   const pill = page.getByRole('button', { name: label });
