@@ -14,7 +14,7 @@ import type { NowCardStyle } from '@/lib/now-split';
 import { NotificationSettings } from './notification-settings';
 import { Button, Callout, Eyebrow, Hint, Modal, Spacer } from './primitives';
 import { AvatarSettings } from './avatar-settings';
-import { BetasButton } from './betas';
+import { BetasButton, useBeta } from './betas';
 import { DockCountDescriptions, DockGroupSwitch, PhoneDock, useDockMemory } from './phone-dock';
 import { MemberAvatar } from './member-avatar';
 import { Badge } from './ui/badge';
@@ -100,7 +100,29 @@ const STATUS_TONES = {
   accent: 'bg-primary-soft text-primary-soft-foreground',
 } as const;
 
+function OfflinePill({ label }: { label: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return <Badge asChild variant="secondary" className={cn(
+    'h-11 cursor-pointer gap-0 rounded-full p-0 text-xs font-bold motion-reduce:transition-none [&>svg]:size-4!',
+    STATUS_TONES.neutral,
+    expanded ? 'w-44 gap-2 px-3' : 'w-11',
+  )}>
+    <button type="button" aria-label={label} aria-expanded={expanded}
+      onClick={(event) => {
+        // Safari doesn't focus buttons on tap, so give blur a chance to close the pill.
+        event.currentTarget.focus({ preventScroll: true });
+        setExpanded(value => !value);
+      }}
+      onBlur={() => setExpanded(false)}
+      onKeyDown={event => { if (event.key === 'Escape') setExpanded(false); }}>
+      <Icon name="cloudOff" size={16} strokeWidth={2.4} />
+      {expanded && <span className="shrink-0 w-32 text-left whitespace-normal leading-tight">{label}</span>}
+    </button>
+  </Badge>;
+}
+
 export function StatusPill({ sync, online, onRetry, onConflicts, iconOnly = false, labelClassName, className }: { sync: SyncState; online: boolean; onRetry: () => void; onConflicts: () => void; iconOnly?: boolean; labelClassName?: string; className?: string }) {
+  const expandable = useBeta('sync-details');
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     setDismissed(false);
@@ -112,6 +134,7 @@ export function StatusPill({ sync, online, onRetry, onConflicts, iconOnly = fals
   const tone = sync.kind === 'saved' ? 'success' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'danger' : sync.kind === 'offline' ? 'neutral' : 'accent';
   const icon: IconName = sync.kind === 'saved' ? 'checkCircle' : sync.kind === 'offline' ? 'cloudOff' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'alert' : sync.kind === 'pending' ? 'cloud' : 'refresh';
   const label = statusLabel(sync);
+  if (expandable && iconOnly && sync.kind === 'offline') return <OfflinePill label={label} />;
   const clickable = sync.kind === 'conflict' || sync.kind === 'failed' || (sync.kind === 'pending' && online);
   const classes = cn('h-auto max-w-full gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-bold', STATUS_TONES[tone], clickable && 'cursor-pointer hover:brightness-95', iconOnly && 'size-11 gap-0 p-0 [&>svg]:size-4!', iconOnly && clickable && 'hover:bg-muted', className);
   const inner = <>
@@ -300,8 +323,8 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
     </Sidebar>
 
     <SidebarInset className="min-w-0 bg-transparent">
-      <header className="app-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-3 border-b border-foreground/[0.06] bg-background pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] lg:hidden">
-        <Brand onClick={home} markSize={28} className="min-h-11 gap-2 text-base" />
+      <header className="app-topbar group/topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between gap-3 border-b border-foreground/[0.06] bg-background pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] lg:hidden">
+        <Brand onClick={home} markSize={28} className="min-h-11 gap-2 text-base max-[390px]:group-has-[[aria-expanded=true]]/topbar:[&>span]:hidden" />
         <div className="flex shrink-0 items-center gap-0.5">
           <StatusPill sync={sync} online={online} onRetry={retry} onConflicts={conflictsAnchor} iconOnly />
           <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => setAccount(true)} aria-label="Account" aria-haspopup="dialog">
