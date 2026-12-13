@@ -281,7 +281,8 @@ test('Schoology: the same class on a phone, in a sheet with a class switcher', a
 });
 
 test('Schoology: connecting, the finish-connecting recovery, errors, and a refused connection', async ({ browser }) => {
-  test.setTimeout(120_000);
+  // Two forced 10.5 s refresh gaps plus three connect rounds: CI runners reach the last step near two minutes.
+  test.setTimeout(180_000);
   const id = seed({ connected: false });
   const page = await signedIn(browser, id);
   // Schoology's approval page: blank the first time (as some students have seen), then a normal return.
