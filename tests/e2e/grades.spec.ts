@@ -317,8 +317,9 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   await expect(page).toHaveURL(/\/classes\?tab=grades$/);
 
   // Schoology is down: the last grades stay on screen with the error, and Try again recovers.
-  school.grades = 'down';
   await page.waitForTimeout(REFRESH_GAP_MS);
+  // Flip Schoology only now: a background read during the wait would otherwise hit it first.
+  school.grades = 'down';
   await page.getByRole('button', { name: 'Refresh grades' }).click();
   await expect(alerts(page)).toContainText('Schoology didn’t answer. Try again in a minute. Showing the grades from the last check.');
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
@@ -327,8 +328,9 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   await expect(alerts(page)).toHaveCount(0);
 
   // Schoology refuses the saved token: the connection is dropped and the student is asked to connect again.
-  school.grades = 'refused';
   await page.waitForTimeout(REFRESH_GAP_MS);
+  // Flip Schoology only now: a background read during the wait would otherwise hit it first.
+  school.grades = 'refused';
   await page.getByRole('button', { name: 'Refresh grades' }).click();
   await expect(alerts(page)).toContainText('Schoology no longer lets Quasar in. Connect it again.');
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();
