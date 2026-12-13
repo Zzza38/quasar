@@ -1934,3 +1934,24 @@ test('schedule lock persists and requires approval before editing', async ({ pag
   await unlock.getByRole('button', { name: 'Unlock schedule', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Lock schedule', exact: true })).toBeVisible();
 });
+
+test('signed-out schedule and homework demos respond without an account', async ({ page }) => {
+  await page.goto('/');
+  const schedule = page.getByRole('region', { name: 'Try a sample schedule' });
+  await schedule.getByRole('button', { name: 'Snow day' }).click();
+  await expect(schedule.getByText('No school today')).toBeVisible();
+  await expect(schedule.getByText('Tomorrow at 8:30 AM')).toBeVisible();
+  await schedule.getByRole('button', { name: 'Jump to English' }).click();
+  await expect(schedule.getByRole('heading', { name: 'English' })).toBeVisible();
+  await schedule.getByRole('button', { name: '2-hour delay' }).click();
+  await expect(schedule.getByText('10:30 AM', { exact: true })).toBeVisible();
+
+  const lab = page.getByRole('checkbox', { name: 'Finish Biology lab report' });
+  await lab.check();
+  await expect(page.getByText('1 change waiting for a connection')).toBeVisible();
+  await lab.uncheck();
+  await expect(page.getByText('Offline · Saved on this device')).toBeVisible();
+  await lab.check();
+  await page.getByRole('switch', { name: 'Wi-Fi' }).click();
+  await expect(page.getByText('All changes saved')).toBeVisible();
+});

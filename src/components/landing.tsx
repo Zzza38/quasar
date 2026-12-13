@@ -1,69 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { GoogleLogo } from './google-logo';
-import { BrandLockup, BrandMark } from './shell';
+import { Wifi, WifiOff } from 'lucide-react';
+import { Checkbox } from './ui/checkbox';
+import { useSampleDay, ScheduleDemo } from './landing-schedule';
+import './landing.css';
 import { Callout } from './primitives';
-import { cn } from '@/lib/utils';
+
 import { useLightAppearance } from '@/lib/theme';
 import { signInErrorMessage, signInReturnPath, type SignInReturn } from '@/lib/sign-in';
 
 export { signInErrorMessage, signInReturnPath };
-
-/**
- * Signed-out landing page, in the "Notebook" direction (mockups/4-notebook.html).
- *
- * The page is a sheet of ruled paper with a red margin. Headings are serif,
- * key phrases carry a marker highlight, the features are sticky notes, and
- * the closing checklist is laid out like a syllabus. The voice is a student's.
- *
- * The page has no dark design: it paints itself light whatever appearance
- * the device has chosen, and the choice comes back once the student is signed in.
- */
-
-const PAPER = '[--paper:#fcf9f1] [--rule:#cfe0f1] [--margin:#efaaaa] [--ink:#1f2430] [--pencil:#5b6270] [--shadow:#d9e2ef]';
-const SERIF = '"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif';
-/**
- * Marker highlight drawn as a thick underline pulled up behind the whole word, from the ascenders to just under
- * the baseline. An underline is measured from the baseline in every font, where a background band follows each
- * font's own line box and covered only the lower half of the letters in Iowan on iPad.
- */
-const HIGHLIGHT = 'underline decoration-[#fff27a] decoration-[0.86em] underline-offset-[-0.74em] [text-decoration-skip-ink:none]';
-const INK_BUTTON = 'inline-flex items-center gap-2.5 rounded-[10px] bg-[var(--ink)] px-[18px] py-[11px] font-sans text-[14px] leading-none font-semibold text-[var(--paper)] shadow-[3px_3px_0_var(--shadow)] cursor-pointer active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_var(--shadow)]';
-const OUTLINE_BUTTON = 'inline-flex items-center rounded-[10px] border-[1.5px] border-[var(--ink)] bg-white px-[18px] py-[11px] font-sans text-[14px] leading-none font-semibold text-[#1f2430] shadow-[3px_3px_0_var(--shadow)] cursor-pointer active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_var(--shadow)]';
-
-const FOOTER_LINK = 'text-[var(--ink)] underline decoration-[var(--margin)] decoration-[1.5px] underline-offset-[3px] hover:decoration-[var(--ink)]';
-
-const STICKIES: ReadonlyArray<{ title: string; body: string; note: string; color: string; tilt: string }> = [
-  { title: 'Eight-day rotation', body: 'Not A/B. Any cycle length, letter days, periods that change position from day to day.', note: '“Is it day 3 or day 4?” Never again.', color: 'bg-[#fff3a3]', tilt: '-rotate-[1.5deg]' },
-  { title: 'Snow day on a Tuesday', body: 'Cycle days skip holidays and closures. The rotation doesn’t slide out by one for a month.', note: 'Wed became Day 4, like it should.', color: 'bg-[#ffd1dc]', tilt: 'rotate-[1deg]' },
-  { title: '“Thursday runs as Monday”', body: 'Replacement days: one date, one setting. Every period, room and lunch wave follows.', note: 'Wave 2 lunch. It knew.', color: 'bg-[#cfe8ff]', tilt: '-rotate-[0.6deg]' },
-  { title: 'Two-hour delay', body: 'Shift the whole day. Every start, end and countdown moves with it. Your own edits survive when the school corrects theirs.', note: 'My note on P3 was still there.', color: 'bg-[#d3f4d0]', tilt: 'rotate-[1.4deg]' },
-  { title: 'The bus has no signal', body: 'Fully editable offline. Add a task, it’s there when you land and uploads by itself. Every change shows where it stands.', note: 'Saved · Waiting · Syncing', color: 'bg-[#e9dcff]', tilt: '-rotate-[1deg]' },
-  { title: 'Reset after break', body: 'The school restarted the count after a closed week. You can tell Quasar that in one tap.', note: 'Cycle reset: Jan 6 → Day 1.', color: 'bg-[#ffe0c2]', tilt: 'rotate-[0.8deg]' },
-];
-
-const SYLLABUS: ReadonlyArray<{ lead: string; rest: string }> = [
-  { lead: 'Tasks with priorities, checklists, repeats and notes.', rest: 'Teacher calendar feeds import themselves.' },
-  { lead: 'Conflicts you resolve yourself.', rest: 'Two devices, same field: both values shown, you pick. Nothing silently overwritten.' },
-  { lead: 'Lunch waves as real periods.', rest: 'Wave 1 and Wave 2 are different times, not a note.' },
-  { lead: 'No ads, no trackers, nothing sold.', rest: 'You are the student, not the product.' },
-  { lead: 'Share with the people you choose.', rest: 'One friend at a time, and take it back whenever.' },
-];
-
-const STEPS: ReadonlyArray<{ title: string; body: string }> = [
-  { title: 'Sign in with Google', body: 'No new password, nothing to install, no app store account.' },
-  { title: 'Find or build your school', body: 'Already added? One tap. If not, enter the bell schedule once. Everyone after you gets it for free.' },
-  { title: 'Add your classes', body: 'Type them in, pick from schoolmates, or scan a photo of your timetable. Today fills itself in from then on.' },
-];
-
-const TODAY_ROWS: ReadonlyArray<{ time: string; name: string; room: string; next?: boolean }> = [
-  { time: '9:20', name: 'Chemistry', room: '204' },
-  { time: '10:10', name: 'Algebra II', room: '117', next: true },
-  { time: '11:00', name: 'Lunch · Wave 2', room: 'Caf' },
-  { time: '11:35', name: 'History', room: '221' },
-];
 
 function signInWithGoogle(callbackPath: string) {
   void signIn('google', { callbackUrl: callbackPath });
@@ -80,7 +29,10 @@ function useSignInReturn(provided?: SignInReturn): SignInReturn {
     if (provided) return provided;
     if (typeof window === 'undefined') return { error: null, callbackPath: '/' };
     const params = new URLSearchParams(window.location.search);
-    return { error: signInErrorMessage(params.get('error')), callbackPath: signInReturnPath(params.get('callbackUrl'), window.location.origin) };
+    return {
+      error: signInErrorMessage(params.get('error')),
+      callbackPath: signInReturnPath(params.get('callbackUrl'), window.location.origin),
+    };
   });
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -88,150 +40,271 @@ function useSignInReturn(provided?: SignInReturn): SignInReturn {
     params.delete('error');
     params.delete('callbackUrl');
     const query = params.toString();
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    );
   }, []);
   return state;
 }
 
-/** Chemistry has 14:32 left when the page opens; the card counts down slowly so it reads as live. */
-function useCountdown() {
-  const [seconds, setSeconds] = useState(14 * 60 + 32);
+function scrollToDemo(event: React.MouseEvent<HTMLAnchorElement>) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const demo = document.getElementById('demo');
+  if (!demo) return;
+  event.preventDefault();
+  demo.focus({ preventScroll: true });
+  demo.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  if (location.hash !== '#demo') history.pushState(null, '', '#demo');
+}
+
+function HomeworkDemo() {
+  const [online, setOnline] = useState(false);
+  const [tasks, setTasks] = useState([false, false, false]);
+  const [saved, setSaved] = useState(tasks);
+  const pending = tasks.filter((checked, i) => checked !== saved[i]).length;
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const tick = setInterval(() => setSeconds((current) => (current <= 8 * 60 ? 14 * 60 + 32 : current - 1)), 1000);
-    return () => clearInterval(tick);
-  }, []);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-function TodayCard() {
-  const remaining = useCountdown();
-  return <div className="relative max-lg:mx-auto max-lg:max-w-md">
-    <span aria-hidden="true" className="absolute -top-7 right-2 -rotate-6 text-[15px] italic text-[#c8443f]" style={{ fontFamily: SERIF }}>actually right today ↓</span>
-    <div className="rotate-[1.2deg] rounded-[14px] border-[1.5px] border-[#1f2430] bg-white p-[18px] font-sans text-[#1f2430] shadow-[5px_5px_0_var(--shadow)] max-lg:rotate-0" role="figure" aria-label="Preview of today in Quasar">
-      <div className="mb-2.5 flex justify-between text-[12.5px] font-semibold text-[#5b6270]"><span>Today</span><span>Day 4 of 8</span></div>
-      <div className="text-[56px] leading-none font-extrabold tracking-[-0.04em] tabular-nums">
-        {remaining}<span className="ml-1.5 text-[15px] font-semibold tracking-normal text-[#5b6270]">left in Chemistry</span>
+    if (!online || !pending) return;
+    const timer = setTimeout(() => setSaved(tasks), 950);
+    return () => clearTimeout(timer);
+  }, [online, tasks, pending]);
+  return (
+    <section className="paper">
+      <div>
+        <div className="kicker">On the bus home</div>
+        <h2>
+          Homework
+          <br />
+          with <i>no signal.</i>
+        </h2>
+        <p className="intro">
+          Check off a task while you're offline. Tap the Wi-Fi icon to reconnect and see how Quasar syncs your changes.
+        </p>
       </div>
-      <div className="mt-3.5">
-        {TODAY_ROWS.map((row) => <div key={row.name} className={cn('grid grid-cols-[52px_1fr_auto] items-center gap-2.5 border-t border-dashed border-[#d5dbe5] py-2 text-[13.5px] first:border-t-0', row.next && '-mx-2 rounded-lg bg-[#f5f9ff] px-2')}>
-          <span className="text-[12px] text-[#5b6270] tabular-nums">{row.time}</span>
-          <span>{row.name}{row.next && <i className="text-[#5b6270]"> · next</i>}</span>
-          <span className="rounded-[5px] bg-[#fff27a] px-1.5 py-0.5 text-[11.5px] font-bold">{row.room}</span>
-        </div>)}
+      <div className="pad">
+        <div className="row">
+          <strong>Due tomorrow</strong>
+          <button
+            className="network"
+            role="switch"
+            aria-checked={online}
+            aria-label="Wi-Fi"
+            title={online ? 'Turn Wi-Fi off' : 'Turn Wi-Fi on'}
+            onClick={() => setOnline(!online)}
+          >
+            {online ? <Wifi /> : <WifiOff />}
+          </button>
+        </div>
+        {['Finish Biology lab report', 'Read chapter 6', 'Graph two equations'].map((task, i) => (
+          <label key={task} className="task">
+            <Checkbox
+              checked={tasks[i]}
+              onCheckedChange={(value) => setTasks(tasks.map((v, j) => (i === j ? value === true : v)))}
+            />
+            <span>{task}</span>
+          </label>
+        ))}
+        <p id="sync" aria-live="polite">
+          {online
+            ? pending
+              ? 'Syncing…'
+              : 'All changes saved'
+            : pending
+              ? `${pending} ${pending === 1 ? 'change' : 'changes'} waiting for a connection`
+              : 'Offline · Saved on this device'}
+        </p>
       </div>
-    </div>
-  </div>;
-}
-
-function Highlight({ children }: { children: React.ReactNode }) {
-  return <span className={HIGHLIGHT}>{children}</span>;
+    </section>
+  );
 }
 
 export function Welcome({ message, signInReturn }: { message?: string; signInReturn?: SignInReturn }) {
   const { error: signInError, callbackPath } = useSignInReturn(signInReturn);
   const continueWithGoogle = () => signInWithGoogle(callbackPath);
   useLightAppearance();
-  return <div
-    className={cn('min-h-dvh overflow-x-clip text-[17px] leading-relaxed text-[var(--ink)] antialiased', PAPER)}
-    style={{ fontFamily: SERIF, background: 'var(--paper) repeating-linear-gradient(transparent 0 31px, var(--rule) 31px 32px)' }}
-  >
-    {/* Red margin line, like a ruled notebook. */}
-    <span aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-[max(24px,calc(50%-560px))] w-[2px] bg-[var(--margin)] opacity-70" />
 
-    <div className="mx-auto max-w-[1000px] px-6 pl-14 max-md:pl-10">
-      <header className="flex items-center justify-between py-[22px] font-sans">
-        <a className="inline-flex items-center gap-2.5 text-[17px] font-bold tracking-tight text-[var(--ink)] no-underline hover:no-underline" href="/" aria-label="Quasar home">
-          <BrandMark size={26} />Quasar
+  const day = useSampleDay();
+  const hero = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = hero.current!;
+    const sample = root.querySelector<HTMLElement>('.sample')!;
+    const copy = root.querySelector<HTMLElement>('.copy > p')!;
+    const position = () => {
+      const box = sample.getBoundingClientRect(),
+        canvas = root.getBoundingClientRect();
+      const stacked = matchMedia('(max-width:760px)').matches;
+      const radius = stacked ? Math.min(66, canvas.width * 0.15) : Math.min(126, canvas.width * 0.067);
+      const x = stacked ? canvas.width - radius - 18 : box.left - canvas.left - radius - 18;
+      copy.style.maxWidth = stacked
+        ? ''
+        : Math.min(465, Math.max(275, x - radius - copy.getBoundingClientRect().left + canvas.left - 16)) + 'px';
+      const title = root.querySelector('h1')!.getBoundingClientRect();
+      const y = stacked ? box.top - canvas.top + 12 : canvas.height * 0.54;
+      root.style.setProperty('--sun-x', x + 'px');
+      root.style.setProperty('--sun-y', y + 'px');
+      root.style.setProperty('--sun-r', radius + 'px');
+      root.style.setProperty('--birds-x', (title.right + box.left) / 2 - canvas.left + 'px');
+      root.style.setProperty(
+        '--birds-y',
+        Math.max(
+          86,
+          Math.min(
+            canvas.height * 0.16,
+            Math.min(title.top, box.top) - canvas.top - 40 - 38 * Math.min(1.08, canvas.width / 1600),
+          ),
+        ) + 'px',
+      );
+    };
+    const observer = new ResizeObserver(position);
+    observer.observe(root);
+    observer.observe(sample);
+    observer.observe(copy);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="first-light">
+      <header>
+        <a href="/" aria-label="Quasar home" className="brand">
+          <svg width="34" height="34" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+            <rect width="64" height="64" rx="14" fill="currentColor" />
+            <g fill="none" stroke="#fff" strokeWidth="7.5">
+              <circle cx="30.5" cy="30.5" r="16.5" />
+              <path d="M40 40 L49.5 49.5" />
+            </g>
+            <circle cx="49.5" cy="49.5" r="3.75" fill="#fff" />
+            <path
+              d="M30.5 20 C31.6 27.2 33.8 29.4 41 30.5 C33.8 31.6 31.6 33.8 30.5 41 C29.4 33.8 27.2 31.6 20 30.5 C27.2 29.4 29.4 27.2 30.5 20 Z"
+              fill="#fff"
+            />
+          </svg>
+          Quasar
         </a>
-        <button type="button" className={INK_BUTTON} onClick={continueWithGoogle}>Sign in</button>
+        <nav>
+          <a href="#demo" onClick={scrollToDemo}>
+            Try the demo
+          </a>
+          <button className="cta" onClick={continueWithGoogle}>
+            Sign in
+          </button>
+        </nav>
       </header>
 
       <main>
-        {/* Hero */}
-        <section className="grid items-center gap-10 py-11 pb-10 lg:grid-cols-[1.2fr_0.8fr]">
-          <div>
-            <h1 className="[font-family:inherit] mb-[18px] text-[clamp(38px,5.6vw,66px)] leading-[1.05] font-semibold tracking-[-0.02em]">
-              The schedule app for schools that <Highlight>can’t make up their mind.</Highlight>
+        <section className="sunrise" ref={hero}>
+          <svg className="birds" viewBox="700 165 130 90" aria-hidden="true">
+            <path
+              d="M748 208q10-2 17 7 1-9 13-12m-72 38q11-3 16 6 4-10 14-11m63-58q9-2 13 5 3-7 10-8"
+              fill="none"
+              stroke="#625678"
+              strokeWidth="2.7"
+            />
+          </svg>
+          <div className="copy">
+            <h1>
+              Good morning,
+              <br />
+              <i>day four.</i>
             </h1>
-            <p className="mb-[26px] max-w-[520px] text-[19px] text-[var(--pencil)]">
-              Snow days, two-hour delays, a Thursday that runs on a Monday schedule, lunch in two waves. Quasar keeps up. It’s free*, it works with no signal, and it never shows you an ad.
+            <p>
+              Quasar shows you which class is next, how long you've got, and what's due. Even when yesterday's snow day
+              moved the whole rotation.
             </p>
-            {(signInError || message) && <Callout tone="warning" icon="info" role="status" className="mb-6 max-w-lg font-sans">{signInError || message}</Callout>}
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className={INK_BUTTON} onClick={continueWithGoogle}><GoogleLogo />Continue with Google</button>
-              <a className={OUTLINE_BUTTON} href="#why" onClick={(event) => {
-                const target = document.getElementById('why');
-                if (!target) return;
-                event.preventDefault();
-                target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-                history.pushState(null, '', '#why');
-              }}>See what it handles</a>
+            {(signInError || message) && (
+              <Callout tone="warning" icon="info" role="status" className="mb-5 max-w-md">
+                {signInError || message}
+              </Callout>
+            )}
+            <button className="cta" onClick={continueWithGoogle}>
+              <GoogleLogo />
+              Continue with Google · Free*
+            </button>
+            <p className="fine">* Quasar is free to use. Some optional AI features may not be.</p>
+          </div>
+
+          <div className="sample">
+            <div className="row">
+              <strong>
+                {day.closed ? 'No school today' : day.finished ? 'School’s out' : day.tomorrow ? 'Wednesday' : 'Today'}
+              </strong>
             </div>
-          </div>
-          <TodayCard />
-        </section>
-
-        {/* Sticky notes */}
-        <section id="why" className="scroll-mt-8 py-13">
-          <h2 className="[font-family:inherit] mb-2 text-[clamp(28px,3.6vw,40px)] leading-[1.15] font-semibold tracking-[-0.015em]">
-            Things my school did this year, <Highlight>and what Quasar did about it.</Highlight>
-          </h2>
-          <p className="mb-[26px] max-w-[600px] text-[var(--pencil)]">Every one of these is a setting, not a workaround.</p>
-          <ul className="grid gap-[22px] md:grid-cols-2 lg:grid-cols-3">
-            {STICKIES.map((sticky) => <li key={sticky.title} className={cn('relative min-h-[190px] px-5 pt-[22px] pb-6 font-sans text-[#333a48] shadow-[2px_6px_14px_rgba(0,0,0,0.12)]', sticky.color, sticky.tilt)}>
-              <span aria-hidden="true" className="absolute -top-2 left-1/2 h-[18px] w-[70px] -translate-x-1/2 -rotate-2 bg-white/55 shadow-[0_1px_2px_rgba(0,0,0,0.08)]" />
-              <h3 className="mb-1.5 text-[17px] font-bold tracking-[-0.01em] text-[#1f2430]">{sticky.title}</h3>
-              <p className="text-[14px] leading-normal">{sticky.body}</p>
-              <p className="mt-2.5 text-[14px] italic text-[#7a4e4e]" style={{ fontFamily: SERIF }}>{sticky.note}</p>
-            </li>)}
-          </ul>
-        </section>
-
-        {/* Syllabus */}
-        <section className="py-13">
-          <div className="rounded-[10px] border-[1.5px] border-[#1f2430] bg-white px-[30px] py-[26px] text-[#1f2430] shadow-[5px_5px_0_var(--shadow)] max-sm:px-5">
-            <div className="mb-3 flex justify-between font-sans text-[12px] tracking-[0.12em] text-[#5b6270] uppercase"><span>Course requirements · Schedule app 101</span><span>Grade: Pass</span></div>
-            <ol className="grid list-decimal gap-2 pl-[26px] text-[16.5px] marker:font-sans marker:font-bold marker:text-[#5b6270]">
-              {SYLLABUS.map((item) => <li key={item.lead}>
-                <span aria-hidden="true" className="relative mr-2 inline-block size-[18px] -translate-y-[3px] rounded-[4px] border-[1.5px] border-[#1f2430] bg-white align-middle">
-                  <span className="absolute -top-1.5 left-0.5 -rotate-[8deg] font-sans text-[18px] font-extrabold text-[#c8443f]">✓</span>
-                </span>
-                {item.lead} <span className="text-[15px] text-[#5b6270]">{item.rest}</span>
-              </li>)}
-            </ol>
+            {day.card}
           </div>
         </section>
-
-        {/* Steps */}
-        <section id="start" className="py-13">
-          <h2 className="[font-family:inherit] mb-2 text-[clamp(28px,3.6vw,40px)] leading-[1.15] font-semibold tracking-[-0.015em]">Homework: two minutes.</h2>
-          <p className="mb-[26px] text-[var(--pencil)]">Then it’s just there.</p>
-          <ol className="grid gap-6 font-sans md:grid-cols-3">
-            {STEPS.map((step, index) => <li key={step.title}>
-              <span className="mb-3 grid size-[34px] place-items-center rounded-full border-[1.5px] border-[var(--ink)] bg-white font-extrabold text-[#1f2430] shadow-[2px_2px_0_var(--shadow)]">{index + 1}</span>
-              <h3 className="mb-1 text-[16.5px] font-bold">{step.title}</h3>
-              <p className="text-[14.5px] text-[var(--pencil)]">{step.body}</p>
-            </li>)}
-          </ol>
-        </section>
-
-        {/* Close */}
-        <section className="py-[70px] pb-[90px] text-center">
-          <h2 className="[font-family:inherit] mx-auto max-w-[22ch] text-[clamp(30px,4.6vw,52px)] leading-[1.15] font-semibold tracking-[-0.015em]">
-            Stop counting cycle days <Highlight>on your fingers.</Highlight>
-          </h2>
-          <p className="mx-auto mt-2 mb-[26px] text-[var(--pencil)]">Free for students. No ads, no trackers, nothing sold about you.</p>
-          <button type="button" className={INK_BUTTON} onClick={continueWithGoogle}><GoogleLogo />Get started free</button>
-          <div className="mt-14 flex justify-center"><BrandLockup height={150} /></div>
+        <ScheduleDemo day={day} />
+        <HomeworkDemo />
+        <section className="detail">
+          <div>
+            <h2>
+              Before the <br />
+              first <i>bell.</i>
+            </h2>
+            <button className="cta" onClick={continueWithGoogle}>
+              Get started
+            </button>
+          </div>
+          <div className="questions">
+            <details open>
+              <summary>How do I add my schedule?</summary>
+              <p>
+                Sign in with Google and find your school. Pick its bell schedule, then add your classes by hand or scan
+                a photo of your timetable and review the results.
+              </p>
+            </details>
+            <details>
+              <summary>What if my school isn't listed?</summary>
+              <p>
+                You can set up a private schedule or add your school's bell times and rotation so classmates can use
+                them too.
+              </p>
+            </details>
+            <details>
+              <summary>What happens after a snow day?</summary>
+              <p>
+                Mark the closure and Quasar follows your school's rotation rules. In this demo, the school pauses its
+                rotation. Tuesday's day 4 moves to Wednesday. A school that skips day 4 would resume on day 5.
+              </p>
+            </details>
+            <details>
+              <summary>My lunch changes by class. Will that work?</summary>
+              <p>
+                Yes. Choose the lunch wave for each class. You'll see when to head to the cafeteria and when class
+                resumes.
+              </p>
+            </details>
+            <details>
+              <summary>Can I import homework?</summary>
+              <p>
+                Paste your school portal's calendar feed link into Connected calendars. Quasar brings upcoming
+                assignments into your task list and refreshes the feed automatically.
+              </p>
+            </details>
+            <details>
+              <summary>What works without Wi-Fi?</summary>
+              <p>
+                Once you've loaded your schedule, you can check it and edit tasks offline. Your changes sync when you
+                reconnect. Chat needs a connection.
+              </p>
+            </details>
+            <details>
+              <summary>Who can see my classes?</summary>
+              <p>You choose which friends can see your classes. You can stop sharing with any friend at any time.</p>
+            </details>
+            <details>
+              <summary>Is Quasar free?</summary>
+              <p>Quasar is free to use. Some optional AI features may not be. There are no ads.</p>
+            </details>
+          </div>
         </section>
       </main>
-
-      <footer className="flex flex-wrap justify-between gap-2.5 py-5 pb-10 font-sans text-[13px] text-[var(--pencil)]">
-        <span>© 2026 Quasar · Made by Zion A, a student, for students · <a className={FOOTER_LINK} href="https://ziona.dev">ziona.dev</a></span>
-        <span>Your schedule stays on your account. · <a className={FOOTER_LINK} href="https://github.com/Zzza38/quasar">Source on GitHub</a></span>
-        <p className="w-full">* Quasar is free to use. Some optional AI features may not be.</p>
+      <footer>
+        <span>
+          © 2026 Quasar · Made by Zion A, a student, for students · <a href="https://ziona.dev">ziona.dev</a>
+        </span>
+        <span>
+          Your schedule stays on your account. · <a href="https://github.com/Zzza38/quasar">Source on GitHub</a>
+        </span>
       </footer>
     </div>
-  </div>;
+  );
 }
