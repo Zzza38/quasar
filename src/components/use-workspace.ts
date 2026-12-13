@@ -1,4 +1,5 @@
 'use client';
+import { clearReceived, removeReceived } from '@/client/received-cache';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { removeStaleWorkers, serviceWorkerEnabled } from '@/client/service-worker-support';
@@ -8,7 +9,7 @@ import { clearOfflineAccount, getLastAccountId, openWorkspace, requestPersistent
 import { TASK_CLIENT_VERSION } from '@/domain/task';
 import { PERSONAL_SCHEDULE_CLIENT_VERSION } from '@/domain/schedule';
 import type { EntityKind } from '@/domain/sync';
-import { cachedContext, persistedContext, storedContext, upgradedContext, withClassmates, type WorkspaceClassmates, type WorkspaceContext } from './app-state';
+import { cachedContext, persistedContext, storedContext, upgradedContext, withClassmates, type WorkspaceClassmates, type WorkspaceContext, type WorkspaceStatuses } from './app-state';
 import { clearSetupState } from './setup-state';
 
 /**
@@ -208,7 +209,8 @@ export async function signOutDevice(store: OfflineWorkspace | null, discard: boo
     // next-auth's client does not expose the sign-out response status. Check
     // the cookie-backed session before deleting the offline account.
     if (await steps.session()) throw new Error('Sign-out did not finish. Your saved data is preserved; please try again.');
-    if (session) steps.forget(session.user.id);
+    if (session) { removeReceived(session.user.id); steps.forget(session.user.id); }
+    if (store) removeReceived(store.accountId);
     // Without discard, the queue is checked again in the same transaction as the delete, in case a tab
     // that predates the sign-out marker (or outlived its expiry) queued a change after the check above.
     if (store) {
@@ -231,6 +233,8 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
   const [context, setContext] = useState<WorkspaceContext | null>(() => boot.kind === 'workspace' ? persistedContext(boot.workspace) : null);
   // Friends' class lists from the latest server response. Memory only: the saved context leaves them out.
   const [classmates, setClassmates] = useState<WorkspaceClassmates>(() => boot.kind === 'workspace' ? boot.workspace.community.classmates : []);
+  // Friends' statuses (status indicators), likewise memory only.
+  const [statuses, setStatuses] = useState<WorkspaceStatuses>(() => boot.kind === 'workspace' ? boot.workspace.community.statuses ?? [] : []);
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(() => boot.kind === 'workspace' ? serverSnapshot(boot.workspace) : null);
   const [loading, setLoading] = useState(boot.kind === 'none');
   const [authRequired, setAuthRequired] = useState(boot.kind === 'signed-out');
@@ -269,6 +273,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
   }, []);
 
   const requireSignIn = useCallback((message = '') => {
+    clearReceived();
     detach(); setContext(null); setSnapshot(null); setClassmates([]); setAuthRequired(true); setLoading(false); setError(message);
   }, [detach]);
 
@@ -319,7 +324,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
         if (workspaceRef.current !== store) return;
         if (fresh.user.id !== store.accountId) { requireSignIn('The signed-in account changed. Sign in again to continue.'); return; }
         await store.setContext(storedContext(fresh));
-        setClassmates(fresh.community.classmates);
+        setClassmates(fresh.community.classmates); setStatuses(fresh.community.statuses ?? []);
         await store.ingest(fresh.entities);
         await store.sync(async (mutation) => {
           // A fresh account check on every upload prevents another tab's account
@@ -339,7 +344,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
         if (workspaceRef.current !== store) return;
         if (afterSync.user.id !== store.accountId) { requireSignIn('The signed-in account changed. Sign in again to continue.'); return; }
         await store.setContext(storedContext(afterSync));
-        setClassmates(afterSync.community.classmates);
+        setClassmates(afterSync.community.classmates); setStatuses(afterSync.community.statuses ?? []);
         await store.ingest(afterSync.entities);
         const state = await store.read();
         // Online was set when the server answered; the store work since then may have outlasted an offline event.
@@ -402,7 +407,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
       await store.setContext(storedContext(fresh)); await store.ingest(fresh.entities);
       unsubscribeRef.current?.(); await attach(store);
       // The device store's awaits above take real time, so the browser may have gone offline since the server answered.
-      setContext(persistedContext(fresh)); setClassmates(fresh.community.classmates); setAuthRequired(false); if (navigator.onLine) setOnline(true);
+      setContext(persistedContext(fresh)); setClassmates(fresh.community.classmates); setStatuses(fresh.community.statuses ?? []); setAuthRequired(false); if (navigator.onLine) setOnline(true);
       if (!offlinePreparedRef.current) void prepareOffline();
       // Only reads the current state: asking can show a permission prompt (Firefox), so that waits for a save.
       void storagePersistence().then(setStoragePersistent);
@@ -540,7 +545,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
     : snapshot?.pending ? { kind: 'pending', count: snapshot.pending }
     : { kind: 'saved' };
 
-  const visibleContext = useMemo(() => context && withClassmates(context, classmates), [context, classmates]);
+  const visibleContext = useMemo(() => context && withClassmates(context, classmates, statuses), [context, classmates, statuses]);
 
   return {
     context: visibleContext, snapshot, loading, authRequired, online, syncing, writing, offlineReady, storagePersistent, error, sync,

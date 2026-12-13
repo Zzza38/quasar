@@ -8,6 +8,7 @@ import { DirectoryService } from '../../src/server/directory';
 import { CalendarService } from '../../src/server/calendar';
 import { exampleSchedule } from '../../src/domain/example';
 import { cycleDaySlots, emptyPersonalSchedule, personalScheduleSchema } from '../../src/domain/schedule';
+import { heroBase } from '../../src/lib/color';
 
 function seed(email = `${randomUUID()}@example.com`, joined = true, schedule = exampleSchedule) {
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
@@ -34,6 +35,17 @@ async function authenticate(context: BrowserContext, id: string) {
 
 const saved = (page: Page) => page.getByRole('status').filter({ hasText: /^Saved$/ }).first();
 const dialog = (page: Page) => page.getByRole('dialog');
+/** A class's row in the Classes board list. Its pencil opens the class form in place under the row (the button then reads "Close …"). */
+const classRow = (page: Page, name: string) => page.getByRole('list', { name: 'Your classes' }).getByRole('listitem')
+  .filter({ has: page.getByRole('button', { name: new RegExp(`^(Edit|Close) ${name}$`) }) });
+/** Under 900px the board's class list moves below the timetable and the classes to place ride along as chips above it. */
+const chips = (page: Page) => page.getByRole('group', { name: 'Available periods', exact: true });
+/** The board shows one rotation week at a time; the week maps switch it. */
+async function showWeek(page: Page, week: number) {
+  const tile = page.getByRole('radiogroup', { name: 'Rotation week' }).getByRole('radio', { name: new RegExp(`^Week ${week},`) });
+  await tile.click();
+  await expect(tile).toBeChecked();
+}
 /** Pick an option from a shadcn/ui Select by its visible label. */
 async function choose(select: Locator, option: string) {
   await select.click();
@@ -1184,7 +1196,7 @@ test('time canvas fits desktop, groups weeks, and drags and resizes freely timed
   await expect(day.getByRole('button', { name: 'Day 1, 2:00–3:00 PM: D', exact: true })).toHaveCount(1);
 });
 
-test('custom class color persists and appears on the class card', async ({ page, context }) => {
+test('custom class color persists and appears on the class row', async ({ page, context }) => {
   const fixture = seed(); await authenticate(context, fixture.id);
   await page.goto('/classes');
   await page.getByRole('button', { name: 'Add class', exact: true }).click();
@@ -1193,99 +1205,23 @@ test('custom class color persists and appears on the class card', async ({ page,
   await dialog(page).getByRole('button', { name: 'Add class', exact: true }).click();
   await expect(saved(page)).toBeVisible();
   await page.reload();
-  const card = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Edit Biology' }) });
-  await expect(card).toHaveCSS('border-top-color', 'rgb(255, 0, 136)');
+  // The row's initial avatar is drawn in the class color, darkened just enough for white text (heroBase).
+  const row = classRow(page, 'Biology');
+  const avatar = row.locator('.board-class > span').first();
+  const background = () => avatar.evaluate(element => getComputedStyle(element).backgroundImage);
+  const base = heroBase('#ff0088');
+  const custom = `rgb(${[1, 3, 5].map(at => parseInt(base.slice(at, at + 2), 16)).join(', ')})`;
+  await expect.poll(background).toContain(custom);
+  // An existing class opens its form in place under its row.
   await page.getByRole('button', { name: 'Edit Biology' }).click();
-  await expect(dialog(page).getByLabel('Class color', { exact: true })).toHaveValue('#ff0088');
-  await dialog(page).getByRole('button', { name: 'Use automatic color' }).click();
-  await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(row.getByLabel('Class color', { exact: true })).toHaveValue('#ff0088');
+  await row.getByRole('button', { name: 'Use automatic color' }).click();
+  await row.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(saved(page)).toBeVisible();
-  await expect(card).not.toHaveCSS('border-top-color', 'rgb(255, 0, 136)');
-});
-
-test.describe('class color bar', () => {
-  test.use({ hasTouch: true });
-
-  test('hover, keyboard and touch expose persistent color controls', async ({ page, context }, testInfo) => {
-    const fixture = seed(); await authenticate(context, fixture.id);
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('/classes');
-    await page.getByRole('button', { name: 'Add class', exact: true }).click();
-    await dialog(page).getByLabel('Class name').fill('Spanish 2H');
-    await dialog(page).getByLabel('Room (optional)').fill('214');
-    await dialog(page).getByRole('button', { name: 'Add class', exact: true }).click();
-    const bar = page.getByRole('button', { name: 'Change color for Spanish 2H' });
-    const picker = page.getByRole('dialog', { name: 'Color for Spanish 2H' });
-    const card = page.getByRole('listitem').filter({ has: bar });
-    const surface = card.locator('[data-slot="class-color-expansion"]');
-    // The colored top strip is the mouse hover shortcut; the palette button is the visible trigger.
-    const strip = card.locator('[data-slot="class-color-strip"]');
-    await expect(surface).toHaveCSS('visibility', 'hidden');
-    await card.screenshot({ path: testInfo.outputPath('color-edge-idle.png') });
-    const before = (await card.boundingBox())!;
-    // Slow the actual CSS transition so the intermediate state is observable.
-    await page.addStyleTag({ content: '[data-slot="class-color-expansion"] { transition-duration: 1s; }' });
-    await strip.hover();
-    await expect(picker).toBeVisible();
-    const controls = card.locator('[data-slot="class-color-controls"]');
-    await expect(controls).toHaveCSS('visibility', 'hidden');
-    await expect(picker.getByRole('group', { name: 'Saturation and brightness' })).toBeVisible();
-    expect(await picker.evaluate((element) => element.getAnimations().filter((animation) => animation.playState === 'running').length)).toBe(0);
-    await expect(picker.getByRole('slider', { name: 'Hue' })).toBeVisible();
-    await expect(card).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-    await expect(page.locator('input[type=color]')).toHaveCount(0);
-    await expect.poll(async () => (await picker.boundingBox())!.y).toBeLessThan(before.y);
-    expect(await card.boundingBox()).toEqual(before);
-    expect((await picker.boundingBox())!.width).toBe(before.width);
-    await picker.hover();
-    await page.screenshot({ path: testInfo.outputPath('class-color-picker.png') });
-    const spectrum = picker.getByRole('group', { name: 'Saturation and brightness' });
-    const hex = picker.getByLabel('Custom color for Spanish 2H');
-    // A focused input must not keep a mouse-hover panel pinned open.
-    await hex.focus();
-    await page.mouse.move(1250, 650);
-    await expect(bar).toHaveAttribute('aria-expanded', 'false');
-    await expect(controls).toHaveCSS('visibility', 'hidden');
-    await expect(surface).toHaveCSS('visibility', 'hidden');
-    await card.screenshot({ path: testInfo.outputPath('color-edge-collapsed.png') });
-    await strip.hover();
-    await expect(controls).toHaveCSS('visibility', 'visible');
-    await spectrum.click({ position: { x: 70, y: 35 } });
-    const selected = await hex.inputValue();
-    await spectrum.press('ArrowLeft');
-    await expect(hex).not.toHaveValue(selected);
-    const beforeHue = await hex.inputValue();
-    await picker.getByRole('slider', { name: 'Hue' }).press('Shift+ArrowRight');
-    await expect(hex).not.toHaveValue(beforeHue);
-    await picker.getByRole('button', { name: 'Use Pink' }).click();
-    await picker.getByRole('button', { name: 'Save color' }).click();
-    await expect(picker).toBeHidden();
-    await expect(card).toHaveCSS('border-top-color', 'rgb(190, 24, 93)');
-    await expect(saved(page)).toBeVisible();
-    await page.reload();
-    await expect(card).toHaveCSS('border-top-color', 'rgb(190, 24, 93)');
-    await bar.focus();
-    await page.keyboard.press('Enter');
-    await expect(picker).toBeVisible();
-    await picker.getByLabel('Custom color for Spanish 2H').fill('#123456');
-    await picker.getByRole('button', { name: 'Save color' }).click();
-    await expect(card).toHaveCSS('border-top-color', 'rgb(18, 52, 86)');
-    await expect(saved(page)).toBeVisible();
-    await page.getByRole('button', { name: 'Edit Spanish 2H' }).click();
-    await expect(dialog(page).getByLabel('Class color', { exact: true })).toHaveValue('#123456');
-    await expect(dialog(page).getByLabel('Room (optional)')).toHaveValue('214');
-    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await bar.tap();
-    await expect(picker).toBeVisible();
-    await expect(picker).toBeInViewport({ ratio: 1 });
-    await picker.getByRole('button', { name: 'Use automatic color' }).tap();
-    await expect(card).not.toHaveCSS('border-top-color', 'rgb(18, 52, 86)');
-    await expect(saved(page)).toBeVisible();
-    await page.reload();
-    await expect(card).not.toHaveCSS('border-top-color', 'rgb(18, 52, 86)');
-  });
+  await expect(page.getByRole('button', { name: 'Close Biology' })).toHaveCount(0);
+  await expect.poll(background).not.toContain(custom);
+  await page.reload();
+  await expect.poll(background).not.toContain(custom);
 });
 
 test('Classes page drops and resizes actual classes with persistence and touch alternative', async ({ page, context }) => {
@@ -1309,7 +1245,8 @@ test('Classes page drops and resizes actual classes with persistence and touch a
   await page.reload();
   await expect(day.getByRole('button', { name: 'Day 1, 8:00–8:55 AM: Spanish 2H', exact: true })).toHaveCount(1);
   await page.setViewportSize({ width: 390, height: 844 });
-  await palette.click();
+  // On a phone the list sits under the timetable, so the class is picked from the chips above it.
+  await chips(page).getByRole('button', { name: 'Place Spanish 2H', exact: true }).click();
   await page.getByRole('button', { name: 'Place in Day 1 at 1:00 PM', exact: true }).click();
   await savePersonalTimes(page);
   await expect(day.getByRole('button', { name: 'Day 1, 1:00–1:45 PM: Spanish 2H', exact: true })).toHaveCount(1);
@@ -1361,12 +1298,15 @@ test('class and time block removals confirm, and reverting restores school times
   await schoolBlock.click();
   await expect(day.getByRole('button', { name: 'Day 1, 8:00–9:00 AM: Biology', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Edit Biology' }).click();
-  await page.getByRole('dialog', { name: 'Edit class' }).getByRole('button', { name: 'Remove', exact: true }).click();
+  // The class form opens in place under its row on the board.
+  const form = classRow(page, 'Biology');
+  await form.getByRole('button', { name: 'Remove', exact: true }).click();
   const classPrompt = page.getByRole('dialog', { name: 'Remove Biology?' });
   await expect(classPrompt).toBeVisible();
   await classPrompt.getByRole('button', { name: 'Keep class' }).click();
-  await expect(page.getByRole('dialog', { name: 'Edit class' })).toBeVisible();
-  await page.getByRole('dialog', { name: 'Edit class' }).getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(classPrompt).toHaveCount(0);
+  await expect(form.getByLabel('Class name')).toHaveValue('Biology');
+  await form.getByRole('button', { name: 'Remove', exact: true }).click();
   await classPrompt.getByRole('button', { name: 'Remove class' }).click();
   await expect(page.getByRole('button', { name: 'Edit Biology' })).toHaveCount(0);
   await expect(schoolBlock).toBeVisible();
@@ -1606,12 +1546,14 @@ test('tapping works in either order, and the selection bar stays in view with a 
     await dialog(page).getByRole('button', { name: 'Add class', exact: true }).click();
     await expect(dialog(page)).toHaveCount(0);
   }
+  // At 820px the board puts the timetable first with the classes as chips above it; Day 6 is in the second rotation week.
+  await showWeek(page, 2);
   const day = page.getByRole('group', { name: 'Day 6 time canvas', exact: true });
   const status = page.locator('.timetable-status').getByRole('status');
   const prompt = page.locator('.timetable-pin').getByRole('status');
   const cancel = page.getByRole('button', { name: 'Cancel selection' });
-  // Class first: the bar follows down to the second week, where the block is.
-  await page.getByRole('button', { name: 'Place Biology', exact: true }).click();
+  // Class first: the bar follows the page down to the block.
+  await chips(page).getByRole('button', { name: 'Place Biology', exact: true }).click();
   await expect(prompt).toHaveText('Biology selected. Tap a block to put it there, or tap an empty time.');
   const empty = day.getByRole('button', { name: 'Day 6, 8:00–9:00 AM: B', exact: true });
   await expect(empty).toContainText('Tap to place here');
@@ -1631,7 +1573,7 @@ test('tapping works in either order, and the selection bar stays in view with a 
   await expect(next).toHaveAttribute('aria-pressed', 'true');
   await expect(prompt).toHaveText('Empty block selected. Tap a class or period to put it here, or tap an empty time to move the block.');
   expect((await next.boundingBox())!.y).toBe(before);
-  await page.getByRole('button', { name: 'Place Chemistry', exact: true }).click();
+  await chips(page).getByRole('button', { name: 'Place Chemistry', exact: true }).click();
   await expect(day.getByRole('button', { name: 'Day 6, 9:10–10:10 AM: Chemistry', exact: true })).toBeVisible();
   // Block to block: tap a class's block, then another block, and they trade places.
   await day.getByRole('button', { name: 'Day 6, 9:10–10:10 AM: Chemistry', exact: true }).click();
@@ -1644,9 +1586,9 @@ test('tapping works in either order, and the selection bar stays in view with a 
   await expect(chemistry).toHaveAttribute('aria-pressed', 'true');
   await chemistry.click();
   await expect(chemistry).toHaveAttribute('aria-pressed', 'false');
-  await page.getByRole('button', { name: 'Place Biology', exact: true }).click();
+  await chips(page).getByRole('button', { name: 'Place Biology', exact: true }).click();
   await cancel.click();
-  await expect(page.getByRole('button', { name: 'Place Biology', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(chips(page).getByRole('button', { name: 'Place Biology', exact: true })).toHaveAttribute('aria-pressed', 'false');
   // Removing the class from a block can be undone.
   await day.getByRole('button', { name: 'Remove class from Day 6 8:00–9:00 AM' }).click();
   await page.getByRole('dialog', { name: 'Remove Chemistry from this block?' }).getByRole('button', { name: 'Remove class' }).click();
@@ -1657,42 +1599,42 @@ test('tapping works in either order, and the selection bar stays in view with a 
 
 test('a drag held at the bottom edge scrolls the page to blocks below the fold', async ({ page, context }) => {
   const fixture = seed(); await authenticate(context, fixture.id);
-  await page.setViewportSize({ width: 1280, height: 520 });
+  // Short enough that the board's one week runs past the fold.
+  const height = 420;
+  await page.setViewportSize({ width: 1280, height });
   await page.goto('/classes');
   await page.getByRole('button', { name: 'Add class', exact: true }).click();
   await dialog(page).getByLabel('Class name').fill('Biology');
   await dialog(page).getByRole('button', { name: 'Add class', exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
   await page.locator('.timetable-workspace').evaluate(element => element.scrollIntoView({ block: 'start' }));
+  // The board shows one rotation week; the last block of its first day starts out below the fold.
+  const day = page.getByRole('group', { name: 'Day 1 time canvas', exact: true });
+  const target = day.getByRole('button', { name: 'Day 1, 10:50–11:50 AM: C', exact: true });
   const palette = page.getByRole('button', { name: 'Place Biology', exact: true });
-  await expect(page.getByRole('group', { name: 'Day 6 time canvas', exact: true })).not.toBeInViewport();
+  await expect(target).not.toBeInViewport();
   const from = await pointIn(palette);
-  const column = (await page.getByRole('group', { name: 'Day 1 time canvas', exact: true }).boundingBox())!;
+  const column = (await day.boundingBox())!;
   const scrollY = () => page.evaluate(() => window.scrollY);
   const startY = await scrollY();
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(column.x + 40, 300, { steps: 4 });
+  await page.mouse.move(column.x + 40, height / 2, { steps: 4 });
   // Away from the edges nothing scrolls; parked at the bottom edge the page scrolls on its own, with no further moves.
   await page.waitForTimeout(400);
   expect(await scrollY()).toBe(startY);
-  await page.mouse.move(column.x + 40, 514, { steps: 4 });
-  await expect.poll(scrollY, { timeout: 20_000 }).toBeGreaterThan(startY + 300);
+  await page.mouse.move(column.x + 40, height - 6, { steps: 4 });
+  await expect.poll(scrollY, { timeout: 20_000 }).toBeGreaterThan(startY + 50);
   // It stops by itself where the timetable ends, instead of running on down the page.
   await expect.poll(async () => { const at = await scrollY(); await page.waitForTimeout(250); return await scrollY() - at; }, { timeout: 20_000 }).toBe(0);
   const end = await page.locator('.timetable-workspace').evaluate(element => element.getBoundingClientRect().bottom);
-  expect(end).toBeGreaterThan(520 - 24 - 60);
-  expect(end).toBeLessThanOrEqual(520);
-  // The palette is sticky, so it is still on screen this far down, and never past the bottom edge.
-  await expect(palette).toBeInViewport();
-  const paletteBox = (await page.locator('.timetable-palette').boundingBox())!;
-  expect(paletteBox.y + paletteBox.height).toBeLessThanOrEqual(520);
-  const target = page.getByRole('group', { name: 'Day 6 time canvas', exact: true }).getByRole('button', { name: 'Day 6, 10:50–11:50 AM: D', exact: true });
+  expect(end).toBeGreaterThan(height - 24 - 60);
+  expect(end).toBeLessThanOrEqual(height);
   await expect(target).toBeInViewport();
-  const box = (await target.boundingBox())!;
-  await page.mouse.move(box.x + 30, box.y + 30, { steps: 3 });
+  const drop = await pointIn(target);
+  await page.mouse.move(drop.x, drop.y, { steps: 3 });
   await page.mouse.up();
-  await expect(page.getByRole('group', { name: 'Day 6 time canvas', exact: true }).getByRole('button', { name: 'Day 6, 10:50–11:50 AM: Biology', exact: true })).toBeVisible();
+  await expect(day.getByRole('button', { name: 'Day 1, 10:50–11:50 AM: Biology', exact: true })).toBeVisible();
 });
 
 test.describe('timetable touch', () => {
@@ -1708,7 +1650,7 @@ test.describe('timetable touch', () => {
       await expect(dialog(page)).toHaveCount(0);
     }
     const day = page.getByRole('group', { name: 'Day 1 time canvas', exact: true });
-    const palette = page.getByRole('button', { name: 'Place Biology', exact: true });
+    const palette = chips(page).getByRole('button', { name: 'Place Biology', exact: true });
     const empty = day.getByRole('button', { name: 'Day 1, 8:00–9:00 AM: A', exact: true });
     await palette.evaluate(element => element.scrollIntoView({ block: 'center' }));
     const scrollY = () => page.evaluate(() => window.scrollY);
@@ -1736,13 +1678,13 @@ test.describe('timetable touch', () => {
     expect(await scrollY()).toBe(before);
     await expect(page.getByRole('button', { name: 'Cancel selection' })).toHaveCount(0);
     // A press held long enough to lift the class but never moved is still a tap: it selects.
-    const chemistry = page.getByRole('button', { name: 'Place Chemistry', exact: true });
+    const chemistry = chips(page).getByRole('button', { name: 'Place Chemistry', exact: true });
     const held = await pointIn(chemistry);
     await touchDrag(page, held, held, { hold: 350 });
     await expect(chemistry).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Cancel selection' }).tap();
     // Tap the class, tap the block. A tap shows no hover card over the timetable, and the first tap on the block places.
-    await page.getByRole('button', { name: 'Place Chemistry', exact: true }).tap();
+    await chips(page).getByRole('button', { name: 'Place Chemistry', exact: true }).tap();
     const second = day.getByRole('button', { name: 'Day 1, 9:10–10:10 AM: B', exact: true });
     await second.tap();
     await expect(day.getByRole('button', { name: 'Day 1, 9:10–10:10 AM: Chemistry', exact: true })).toBeVisible();
@@ -1808,7 +1750,7 @@ test('school directory selection, personal edits, shared edits and period placem
   await page.goto('/classes');
   await choose(page.getByLabel('Your grade', { exact: true }), 'Grade 9');
   await expect(saved(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Browse school classes' }).click();
+  await page.getByRole('button', { name: 'Browse classes' }).click();
   await dialog(page).getByLabel('Search classes').fill('Dr Example');
   await dialog(page).getByRole('checkbox', { name: 'Select Directory Biology' }).check();
   await dialog(page).getByRole('button', { name: 'Add selected classes (1)' }).click();
@@ -1819,10 +1761,11 @@ test('school directory selection, personal edits, shared edits and period placem
   await expect(day.getByRole('button', { name: 'Day 1, 8:00–9:00 AM: Directory Biology', exact: true })).toBeVisible();
   await expect(saved(page)).toBeVisible();
   await page.getByRole('button', { name: 'Edit Directory Biology' }).click();
-  await dialog(page).getByLabel('Room (optional)').fill('My room');
-  await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+  // The class form opens in place under its row on the board.
+  await classRow(page, 'Directory Biology').getByLabel('Room (optional)').fill('My room');
+  await classRow(page, 'Directory Biology').getByRole('button', { name: 'Save', exact: true }).click();
   await expect(saved(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Browse school classes' }).click();
+  await page.getByRole('button', { name: 'Browse classes' }).click();
   await expect(dialog(page).getByRole('checkbox', { name: 'Select Directory Biology' })).toBeDisabled();
   await expect(dialog(page).getByText('Room 204 · Dr Example')).toBeVisible();
   await dialog(page).getByRole('button', { name: 'Edit shared' }).click();
@@ -1848,10 +1791,13 @@ test('existing students choose their grade and see lunch throughout the second r
   await page.goto('/classes');
   await choose(page.getByLabel('Your grade', { exact: true }), 'Grade 9');
   await expect(saved(page)).toBeVisible();
+  // The board shows one rotation week at a time; Days 6–10 are the second.
+  await showWeek(page, 2);
   for (let day = 6; day <= 10; day++) {
     await expect(page.getByRole('group', { name: `Day ${day} time canvas`, exact: true }).getByRole('button', { name: `Day ${day}, 12:00–12:40 PM: Lunch`, exact: true })).toBeVisible();
   }
   await page.reload();
+  await showWeek(page, 2);
   await expect(page.getByRole('group', { name: 'Day 10 time canvas', exact: true }).getByRole('button', { name: 'Day 10, 12:00–12:40 PM: Lunch', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Account', exact: true }).click();

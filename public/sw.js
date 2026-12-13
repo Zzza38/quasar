@@ -166,12 +166,16 @@ self.addEventListener("fetch", (event) => {
 
 // Notification payloads carry no names, task content, message or request text: the shown text comes from this
 // fixed table keyed by payload.kind. Anything unknown, including reminder payloads, shows the reminder text.
+// The one exception is `instance`, sent to the owner only: its body is the new server's address and repository
+// (src/server/instances.ts), which hold no member data, flattened to one line and cut to 300 characters.
 // A fixed `tag` ignores the payload's; otherwise the payload tag is used, or `fallbackTag` without one.
 const REMINDER_NOTICE = { title: "Quasar reminder", body: "You have a task reminder. Open Quasar to view it.", url: "/tasks", fallbackTag: "quasar-reminder" };
 const NOTICES = {
   chat: { title: "Quasar", body: "You have new messages. Open Quasar to read them.", url: "/messages", tag: "quasar-chat", renotify: true },
   // Sent to the owner's browsers only, when a new support item arrives.
   support: { title: "Quasar support", body: "A new support request is waiting. Open the support page to review it.", url: "/admin", fallbackTag: "quasar-support", renotify: true },
+  // Sent to the owner's browsers only, the first time a Quasar server that isn't ours checks in.
+  instance: { title: "New Quasar copy running", body: "A new copy of Quasar started. Open Copies in the support page to see where.", url: "/admin", fallbackTag: "quasar-instance", renotify: true, payloadBody: true },
 };
 // Navigation stays on this origin and on these views only.
 const OPEN_URLS = new Set(["/tasks", "/messages", "/admin"]);
@@ -181,8 +185,9 @@ self.addEventListener("push", (event) => {
   try { payload = event.data?.json() || {}; } catch { /* Show a generic reminder. */ }
   const kind = payload && typeof payload.kind === "string" && Object.prototype.hasOwnProperty.call(NOTICES, payload.kind) ? payload.kind : null;
   const notice = kind ? NOTICES[kind] : REMINDER_NOTICE;
+  const payloadBody = notice.payloadBody && typeof payload.body === "string" ? payload.body.replace(/\s+/g, " ").trim().slice(0, 300) : "";
   const shown = self.registration.showNotification(notice.title, {
-    body: notice.body,
+    body: payloadBody || notice.body,
     icon: "/icon.svg", badge: "/icon.svg",
     tag: notice.tag || (payload && typeof payload.tag === "string" && payload.tag ? payload.tag.slice(0, 200) : notice.fallbackTag),
     // A chat or support push replacing an older one still alerts (chat pushes are capped at one per 10 minutes).

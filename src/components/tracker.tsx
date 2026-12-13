@@ -17,7 +17,10 @@ import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
 import { CenteredNotice, LogoutDialog, Shell } from './shell';
 import { AnnouncementPopup } from './announcements';
-import { BetaProvider } from './betas';
+import { Beta, BetaProvider } from './betas';
+import { clearGradeCache } from '@/client/grade-cache';
+import { SchoologySync } from './schoology-grades';
+import { StatusProvider } from './status';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
@@ -29,6 +32,8 @@ import { ScheduleView } from './views/schedule';
 import { SchoolView } from './views/school';
 import { TasksView } from './views/tasks';
 import { TodayView } from './views/today';
+import { AiAutoSort } from './ai-tasks';
+import { AiAutoDedup } from './duplicates';
 import { PeopleView } from './views/people-now';
 import { MessagesView } from './views/messages';
 import { CHAT_ACTIVITY_EVENT, clearChatMemory, resumeChatSends } from './use-chat';
@@ -158,6 +163,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const [, rereadSetup] = useState(0);
   const [switchingFrom, setSwitchingFrom] = useState<string | null>(null);
   const userId = context?.user.id;
+  const schoologyConnected = context?.schoologyConnected;
+  useEffect(() => { if (userId && schoologyConnected === false) clearGradeCache(userId); }, [userId, schoologyConnected]);
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
   const scheduleLock = useScheduleLock(userId, personal, saveUnlocked);
@@ -289,6 +296,9 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
 
   // A context saved by a build before betas existed has none (see CONTEXT_VERSION).
   return <BetaProvider key={schoolKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
+    {context.schoologyConnected && <SchoologySync accountId={accountId} online={session.online} synchronize={session.synchronize} />}
+    {/* Status indicators: your own status and friends', for the shell and every view. */}
+    <StatusProvider state={state}>
     <Shell session={session} context={context} view={route.view} navigate={route.navigate} taskCount={openTasks} chatUnread={state.chatUnread} immersive={immersive}
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}
     nowCard={nowCardStyle(context.user)} onNowCard={onNowCard}
@@ -313,6 +323,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
         onOpenClasses={() => route.navigate('classes')} />}
     </div>
     {scheduleLock.dialog}
+    <AiAutoSort state={state} />
+    <AiAutoDedup state={state} />
     {state.online && !(route.view === 'school' && route.params.get('section') === 'announcements') &&
       <AnnouncementPopup key={school.id} accountId={accountId} openBoard={() => route.navigate('school', { section: 'announcements' })} />}
     {route.view === 'today' && <TodayView state={state} />}
@@ -322,5 +334,5 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     {route.view === 'school' && <SchoolView state={state} />}
     {route.view === 'people' && <PeopleView state={state} />}
     {route.view === 'messages' && <MessagesView state={state} />}
-  </Shell></BetaProvider>;
+  </Shell></StatusProvider></BetaProvider>;
 }

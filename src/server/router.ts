@@ -1,3 +1,4 @@
+import { saveSchoologySchool, schoologySchoolSchema, schoologySchoolSummary } from './schoology-school-config';
 import { AnnouncementService, announcementPageSchema, publishAnnouncementSchema } from './announcements';
 import { prepareChatImage } from './chat-images';
 import { initTRPC, StandardSchemaV1Error, TRPCError } from '@trpc/server';
@@ -8,7 +9,15 @@ import { CalendarService, listSubscriptions, subscribeSchema } from './calendar'
 import { ScheduleFeedService, connectScheduleFeedSchema, previewScheduleFeedSchema } from './schedule-feed';
 import { DirectoryService, directorySaveSchema, directoryRemoveSchema, directoryImportSchema, directoryPublishSchema, directoryConfirmSchema, directoryMergeSchema } from './directory';
 import { ScanService, scanInputSchema } from './scan';
+import { SchoologyService, gradeDetailSchema, gradeGoalInputSchema, gradebookSchema, schoologyFinishSchema, schoologySettingsSchema, schoologySyncSchema, sectionClassSchema } from './schoology';
 import { scanProgress, withScanProgress } from './scan-progress';
+import { BillingService, checkoutSchema, stripeConfig } from './billing';
+import { AiService, aiAssessmentsSchema, aiBreakdownSchema, aiDuplicatesSchema, aiKeySchema, aiSortSchema, openRouterFinishSchema } from './ai';
+import { MergeService, mergeIdSchema, mergeSchema, notDuplicatesSchema } from './merges';
+import { ParentSummaryService, setSummarySectionsSchema } from './parent-summary';
+import { PhotoTaskService, photoTasksSchema } from './photo-tasks';
+import { StudyService, studyCreateSchema, studyProgressSchema, studyTaskSchema } from './study';
+import { PlanService, planEstimateSchema, planMarkSchema } from './plan';
 import { CommunityService, memberIdSchema, proofSchema, reportSchema } from './community';
 import { ProposalService, proposalCreateSchema, voteSchema } from './proposals';
 import { SchoolLogoService, logoProposeSchema, logoSetSchema, logoVoteSchema } from './school-logos';
@@ -27,8 +36,13 @@ import { SupportService, accountEditSchema, auditQuerySchema, feedActionSchema, 
 import { assertModTarget, modOverrideSchema, readModOverrides, setModOverride } from './mods';
 import { NOW_CARD_STYLES } from '@/lib/now-split';
 import { BetaService, betaEnrollSchema, betaFeedbackSchema, betaJoinSchema, betaLeaveSchema, betaMemberSchema } from './betas';
+import { listCopies } from './instances';
+import { StatusService, manualStatusSchema, statusSettingsSchema } from './status';
+import { isRealSite } from './real-site';
 import { STAFF_ROLES, type StaffPermission } from '@/domain/staff';
 import { grantStaffRole, listStaff, revokeStaffRole, searchStaffCandidates, setStaffRoleBlocked, staffCandidate } from './staff';
+import { buildReport, recordProcedure } from './analytics';
+import { analyticsReportInputSchema } from '@/domain/analytics';
 /**
  * `authAt` is when the session's Google sign-in happened (src/server/auth.ts); owner tools need a recent one.
  * The tRPC route always sets it; a caller that leaves it out (tests, server code) is treated as signed in long ago.
@@ -62,7 +76,23 @@ const t = initTRPC.context<Context>().create({
 });
 /** Shown to a suspended account; the route already treats its session as signed out (getAuth), so this is a backstop. */
 export const SUSPENDED_MESSAGE = 'Support suspended this account. Contact support if you think this is a mistake.';
-const authenticated = t.procedure.use(({ ctx, next }) => {
+/**
+ * Site analytics for every procedure (src/server/analytics.ts): the caller's account counts as active today, a
+ * successful mutation counts as an action by its path (the root `sync` by what it saved, task or personal), and a
+ * server fault counts as a server error `path: CODE`. Inputs and error messages are never recorded; recording never
+ * throws, so it cannot change a procedure's result.
+ */
+const analytics = t.middleware(async ({ ctx, path, type, getRawInput, next }) => {
+  const result = await next();
+  let syncKind: string | undefined;
+  if (result.ok && type === 'mutation' && path === 'sync') {
+    try { const raw = await getRawInput(); syncKind = raw && typeof raw === 'object' && 'kind' in raw ? String((raw as { kind: unknown }).kind) : undefined; } catch { /* count it as `sync` */ }
+  }
+  recordProcedure(ctx.service.db, { userId: ctx.userId, path, type, ok: result.ok, code: result.ok ? undefined : result.error.code, syncKind });
+  return result;
+});
+const procedure = t.procedure.use(analytics);
+const authenticated = procedure.use(({ ctx, next }) => {
   const user = ctx.service.user(ctx.userId);
   if (ctx.service.db.prepare('SELECT 1 FROM users WHERE id=? AND suspended_at IS NOT NULL').get(user.id)) throw new TRPCError({ code: 'FORBIDDEN', message: SUSPENDED_MESSAGE });
   return next({ ctx: { ...ctx, userId: user.id } });
@@ -109,7 +139,7 @@ const assignmentInput = z.object({ userId: z.uuid(), expectedSchoolId: z.uuid().
  */
 const moderatorScoped = accountScoped.use(({ ctx, next }) => { ctx.service.permit(ctx.userId, 'global.moderate'); return next({ ctx }); });
 const clientVersionSchema = z.object({ clientVersion: z.number().int().positive().optional(), personalVersion: z.number().int().positive().optional() });
-const clientOptions = (input: { clientVersion?: number; personalVersion?: number } | undefined): ClientOptions => ({ legacyTasks: (input?.clientVersion ?? 1) < TASK_CLIENT_VERSION, legacyPersonal: (input?.personalVersion ?? 1) < 2, legacyFreePeriods: (input?.personalVersion ?? 1) < PERSONAL_SCHEDULE_CLIENT_VERSION });
+const clientOptions = (input: { clientVersion?: number; personalVersion?: number } | undefined): ClientOptions => ({ legacyTasks: (input?.clientVersion ?? 1) < 2, legacyWorkLocation: (input?.clientVersion ?? 1) < TASK_CLIENT_VERSION, legacyPersonal: (input?.personalVersion ?? 1) < 2, legacyFreePeriods: (input?.personalVersion ?? 1) < PERSONAL_SCHEDULE_CLIENT_VERSION });
 const chat = (service: Service) => new ChatService(service);
 const room = (service: Service) => new GlobalChatService(service);
 const schoolRoom = (service: Service) => new SchoolChatService(service);
@@ -129,20 +159,28 @@ export const appRouter = t.router({
     dismiss: accountScoped.input(z.object({ id: z.number().int().positive() })).mutation(({ ctx, input }) => new AnnouncementService(ctx.service).dismiss(ctx.userId, input.id)),
   }),
   scheduleSignals: t.router({ list: authenticated.query(({ ctx }) => new ScheduleSignalsService(ctx.service).list(ctx.userId)) }),
-  mods: t.procedure.query(({ ctx }) => ({ accountId: ctx.userId ?? null, overrides: readModOverrides(ctx.service, ctx.userId) })),
+  mods: procedure.query(({ ctx }) => ({ accountId: ctx.userId ?? null, overrides: readModOverrides(ctx.service, ctx.userId) })),
   // `staff`: the account's staff role and permissions (src/domain/staff.ts). `adminReady`: it is staff and signed in
   // recently enough to use the support tools (see `staffGate` above). `isAdmin` stays the owner alone.
-  session: t.procedure.query(({ ctx }) => {
+  session: procedure.query(({ ctx }) => {
     if (!ctx.userId) return null;
     const isAdmin = ctx.service.isAdmin(ctx.userId);
     const access = ctx.service.staffAccess(ctx.userId);
     // /admin is outside the workspace, so staff betas (for <Beta> in the school review) come with the session.
-    return { user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [] };
+    // `instanceWatch`: whether /admin offers the owner the Copies tab (src/server/instances.ts), which exists on the real site only.
+    return { user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [], instanceWatch: isAdmin && isRealSite() };
   }),
   profile: t.router({
     save: accountScoped.input(namesSchema).mutation(({ctx, input}) => ctx.service.profile(ctx.userId, input)),
     // Account → Look: how the Now card shows the next class.
     nowCard: accountScoped.input(z.object({ style: z.enum(NOW_CARD_STYLES) })).mutation(({ ctx, input }) => ctx.service.setNowCard(ctx.userId, input.style)),
+  }),
+  // Status indicators (src/server/status.ts): the account's own status. Friends receive it
+  // with their workspace (community.statuses), never through a procedure of their own.
+  status: t.router({
+    settings: accountScoped.input(statusSettingsSchema).mutation(({ ctx, input }) => new StatusService(ctx.service).saveSettings(ctx.userId, input)),
+    set: accountScoped.input(manualStatusSchema).mutation(({ ctx, input }) => new StatusService(ctx.service).setManual(ctx.userId, input)),
+    clear: accountScoped.mutation(({ ctx }) => new StatusService(ctx.service).clearManual(ctx.userId)),
   }),
   // Profile pictures (docs/CHAT.md §13): an uploaded picture, or back to the Google picture or initials.
   avatar: t.router({
@@ -248,6 +286,72 @@ export const appRouter = t.router({
     vote: accountScoped.input(voteSchema).mutation(({ ctx, input }) => new ProposalService(ctx.service).vote(ctx.userId, input)),
     withdraw: accountScoped.input(z.object({ proposalId: z.uuid() })).mutation(({ ctx, input }) => new ProposalService(ctx.service).withdraw(ctx.userId, input.proposalId)),
   }),
+  // AI task helpers behind the ai-tasks beta (src/server/ai.ts): suggestions only, plus the member's own key.
+  ai: t.router({
+    status: authenticated.query(({ ctx }) => new AiService(ctx.service).status(ctx.userId)),
+    sort: accountScoped.input(aiSortSchema).mutation(({ ctx, input }) => new AiService(ctx.service).sort(ctx.userId, input)),
+    breakdown: accountScoped.input(aiBreakdownSchema).mutation(({ ctx, input }) => new AiService(ctx.service).breakdown(ctx.userId, input)),
+    assessments: accountScoped.input(aiAssessmentsSchema).mutation(({ ctx, input }) => new AiService(ctx.service).assessments(ctx.userId, input)),
+    duplicates: accountScoped.input(aiDuplicatesSchema).mutation(({ ctx, input }) => new AiService(ctx.service).duplicates(ctx.userId, input)),
+    setKey: accountScoped.input(aiKeySchema).mutation(({ ctx, input }) => new AiService(ctx.service).setKey(ctx.userId, input)),
+    removeKey: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).removeKey(ctx.userId)),
+    openRouterStart: accountScoped.mutation(({ ctx }) => new AiService(ctx.service).openRouterStart(ctx.userId)),
+    openRouterFinish: accountScoped.input(openRouterFinishSchema).mutation(({ ctx, input }) => new AiService(ctx.service).openRouterFinish(ctx.userId, input)),
+  }),
+  // Quasar AI Plus in the ai-tasks beta (src/server/plan.ts): Plan my week, its blocks, and time estimates per task.
+  plan: t.router({
+    get: authenticated.query(({ ctx }) => new PlanService(ctx.service).get(ctx.userId)),
+    make: accountScoped.mutation(({ ctx }) => new PlanService(ctx.service).make(ctx.userId)),
+    mark: accountScoped.input(planMarkSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).mark(ctx.userId, input)),
+    estimate: accountScoped.input(planEstimateSchema).mutation(({ ctx, input }) => new PlanService(ctx.service).estimate(ctx.userId, input)),
+  }),
+  // Merging duplicate tasks (src/server/merges.ts), with the history Undo works from.
+  merges: t.router({
+    history: authenticated.query(({ ctx }) => new MergeService(ctx.service).history(ctx.userId)),
+    merge: accountScoped.input(mergeSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).merge(ctx.userId, input)),
+    undo: accountScoped.input(mergeIdSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).undo(ctx.userId, input)),
+    notDuplicates: accountScoped.input(notDuplicatesSchema).mutation(({ ctx, input }) => new MergeService(ctx.service).notDuplicates(ctx.userId, input)),
+  }),
+  // The weekly parent summary (src/server/parent-summary.ts): only the signed-in student manages their own link.
+  parentSummary: t.router({
+    status: authenticated.query(({ ctx }) => new ParentSummaryService(ctx.service).status(ctx.userId)),
+    enable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).enable(ctx.userId)),
+    regenerate: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).regenerate(ctx.userId)),
+    setSections: accountScoped.input(setSummarySectionsSchema).mutation(({ ctx, input }) => new ParentSummaryService(ctx.service).setSections(ctx.userId, input)),
+    disable: accountScoped.mutation(({ ctx }) => new ParentSummaryService(ctx.service).disable(ctx.userId)),
+  }),
+  // Quasar AI Plus (src/server/billing.ts): Stripe Checkout and the billing portal; state arrives by webhook.
+  billing: t.router({
+    status: authenticated.query(({ ctx }) => new BillingService(ctx.service).status(ctx.userId)),
+    checkout: accountScoped.input(checkoutSchema).mutation(({ ctx, input }) => new BillingService(ctx.service).checkout(ctx.userId, input)),
+    portal: accountScoped.mutation(({ ctx }) => new BillingService(ctx.service).portal(ctx.userId)),
+  }),
+  // Plus features in the ai-tasks beta: Photo to tasks (src/server/photo-tasks.ts) only reads, and the student saves
+  // through the task queue; study sets (src/server/study.ts) are kept per task.
+  photoTasks: t.router({ read: accountScoped.input(photoTasksSchema).mutation(({ ctx, input }) => new PhotoTaskService(ctx.service).read(ctx.userId, input)) }),
+  study: t.router({
+    get: accountScoped.input(studyTaskSchema).query(({ ctx, input }) => new StudyService(ctx.service).get(ctx.userId, input.taskId)),
+    create: accountScoped.input(studyCreateSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).create(ctx.userId, input)),
+    progress: accountScoped.input(studyProgressSchema).mutation(({ ctx, input }) => new StudyService(ctx.service).progress(ctx.userId, input)),
+    remove: accountScoped.input(studyTaskSchema).mutation(({ ctx, input }) => { new StudyService(ctx.service).remove(ctx.userId, input.taskId); }),
+  }),
+  // "Connect Schoology" (src/server/schoology.ts): OAuth, then a live grade summary.
+  schoology: t.router({
+    // Grade what-if is a Plus feature: locked only when billing is set up and the member isn't Plus.
+    status: authenticated.query(({ ctx }) => new SchoologyService(ctx.service, { plus: (id) => ({ billing: stripeConfig() !== null, member: new BillingService(ctx.service).isPlus(id) }) }).status(ctx.userId)),
+    start: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).start(ctx.userId)),
+    finish: accountScoped.input(schoologyFinishSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).finish(ctx.userId, input)),
+    grades: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).grades(ctx.userId)),
+    disconnect: accountScoped.mutation(({ ctx }) => new SchoologyService(ctx.service).disconnect(ctx.userId)),
+    sync: accountScoped.input(schoologySyncSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).sync(ctx.userId, input)),
+    gradeDetail: accountScoped.input(gradeDetailSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).gradeDetail(ctx.userId, input)),
+    // Classes → Grades: every class's gradebook in one read, and the member's own goal per class.
+    gradebook: accountScoped.input(gradebookSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).gradebook(ctx.userId, input)),
+    setGoal: accountScoped.input(gradeGoalInputSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setGoal(ctx.userId, input)),
+    setSettings: accountScoped.input(schoologySettingsSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSettings(ctx.userId, input)),
+    sections: authenticated.query(({ ctx }) => new SchoologyService(ctx.service).sections(ctx.userId)),
+    setSectionClass: accountScoped.input(sectionClassSchema).mutation(({ ctx, input }) => new SchoologyService(ctx.service).setSectionClass(ctx.userId, input)),
+  }),
   /** School logos: members propose and vote, and a vote that passes publishes (src/server/school-logos.ts). */
   schoolLogo: t.router({
     list: authenticated.query(({ ctx }) => new SchoolLogoService(ctx.service).list(ctx.userId)),
@@ -315,6 +419,8 @@ export const appRouter = t.router({
     }),
   }),
   admin: t.router({
+    schoologySchool: admin.input(z.object({ schoolId: z.uuid() })).query(({ ctx, input }) => schoologySchoolSummary(ctx.service, input.schoolId)),
+    saveSchoologySchool: adminScoped.input(schoologySchoolSchema).mutation(({ ctx, input }) => saveSchoologySchool(ctx.service, ctx.userId, input)),
     modOverrides: admin.input(z.object({ userId: z.uuid() })).query(({ ctx, input }) => {
       assertModTarget(ctx.service, input.userId);
       return readModOverrides(ctx.service, input.userId);
@@ -369,6 +475,13 @@ export const appRouter = t.router({
       list: admin.query(({ ctx }) => betas(ctx.service).list(ctx.userId)),
       removeMember: adminScoped.input(betaMemberSchema).mutation(({ ctx, input }) => { betas(ctx.service).removeMember(ctx.userId, input); }),
     }),
+    // Site analytics (src/server/analytics.ts), owner only. Read-only, so like betas.list it takes no accountId:
+    // the dashboard calls api.admin.analytics.report.query({ days }).
+    analytics: t.router({
+      report: admin.input(analyticsReportInputSchema).query(({ ctx, input }) => buildReport(ctx.service.db, input.days)),
+    }),
+    // Instance watch (src/server/instances.ts): the Quasar servers that announced themselves on startup.
+    instances: admin.query(({ ctx }) => listCopies(ctx.service.db)),
     // When this support session ends (staff sign in again then), and for the owner whether it is pinned by Google ID.
     security: staff('staff').query(({ ctx }) => ({ ...support(ctx.service).security(ctx.userId), until: process.env.NODE_ENV === 'development' ? null : (ctx.authAt ?? 0) + ADMIN_SIGN_IN_MAX_AGE_MS })),
     // Setup guides (src/server/setup-guides.ts): schoolId null is the guide every school on the platform shares.

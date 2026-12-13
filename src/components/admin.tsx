@@ -22,8 +22,13 @@ import { AuditLogSection, MemberRecord, OpenMemberModal, PeopleSection, type Mem
 import { ADMIN_REAUTH_MESSAGE } from '@/lib/admin-session';
 import { BetaAdmin, BetaDiagnosticsDetails } from './admin-betas';
 import { GuideAdmin, SchoolGuideSheet } from './admin-guides';
+import { AdminSchoology } from './admin-schoology';
 import { guideName } from '@/domain/setup-guides';
-import { BetaProvider, type JoinedBeta } from './betas';
+import { Beta, BetaProvider, useBeta, type JoinedBeta } from './betas';
+import { AnalyticsAdmin } from './admin-analytics';
+import { ANALYTICS_BETA } from '@/domain/analytics';
+import { InstanceAdmin } from './admin-instances';
+import { INSTANCE_WATCH_BETA } from '@/domain/betas';
 import { AdminRoleGrants } from './admin-role-grants';
 import { AdminRoles, SchoolActivity } from './admin-roles';
 import { STAFF_LABELS, hasPermission, type StaffAccess, type StaffPermission } from '@/domain/staff';
@@ -75,7 +80,7 @@ function formatInstant(iso: string): string {
  * What the server knows about the request's session (src/app/admin/page.tsx), so the page paints its verdict at once.
  * `staff` is the account's role and permissions (src/domain/staff.ts); `isAdmin` is the owner alone.
  */
-export type AdminBoot = { accountId: string | null; isAdmin: boolean; staff: StaffAccess | null; adminReady: boolean; betas: JoinedBeta[] };
+export type AdminBoot = { accountId: string | null; isAdmin: boolean; staff: StaffAccess | null; adminReady: boolean; betas: JoinedBeta[]; instanceWatch?: boolean };
 
 /** What each staff role does here, under the page title. */
 const ROLE_DESCRIPTIONS: Record<StaffAccess['role'], string> = {
@@ -123,6 +128,8 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
   const [signedIn, setSignedIn] = useState(!!initial?.accountId);
   // The staff member's own betas, so beta UI inside the support tools (the school review) follows their enrollment.
   const [betas, setBetas] = useState<JoinedBeta[]>(initial?.betas ?? []);
+  // Whether the server offers the Copies tab (src/server/instances.ts); the server decides, and checks the query again.
+  const [instanceWatch, setInstanceWatch] = useState(!!initial?.instanceWatch);
   const [loading, setLoading] = useState(true);
   // Whether the page knows who is asking: from the server render, or after the first session check.
   const [decided, setDecided] = useState(!!initial);
@@ -131,6 +138,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [directorySchool, setDirectorySchool] = useState<string | null>(null);
+  const [schoologySchool, setSchoologySchool] = useState<School | null>(null);
   const [guideSchool, setGuideSchool] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const refresh = useCallback(async () => {
@@ -138,7 +146,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
     // Losing staff access drops everything support loaded, including student proofs and report snapshots.
     const revoke = () => {
       setAllowed(false); setSchools([]); setRequests([]); setVerifications([]); setReports([]); setProposals([]); setLogos([]); setPauses([]); setBans([]); setEvidence({});
-      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); setGuideSchool(null); reasons.current.clear();
+      setSecurity(null); setMember(null); setOpeningMember(null); setPauseTarget(null); setSelected(null); setDirectorySchool(null); setGuideSchool(null); setSchoologySchool(null); reasons.current.clear();
     };
     setLoading(true); setError(''); setFailed(false);
     try {
@@ -154,6 +162,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       accountRef.current = nextAccount; setAccountId(nextAccount);
       setReauth(!!session?.staff && !session.adminReady);
       setBetas(session?.betas ?? []);
+      setInstanceWatch(!!session?.instanceWatch);
       setAccess(session?.staff ?? null);
       if (!session?.adminReady) { revoke(); return; }
       // Only the lists this role may read are asked for; the rest stay empty.
@@ -285,6 +294,9 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
         <TabsTrigger value="roles" className={TAB_CLASS}>{owner || schoolManager ? 'Staff roles' : 'Your access'}</TabsTrigger>
         {owner && <TabsTrigger value="betas" className={TAB_CLASS}>Betas</TabsTrigger>}
         {owner && <TabsTrigger value="audit" className={TAB_CLASS}>Audit log</TabsTrigger>}
+        {/* Owner only, and only while the owner is in the site-analytics beta (the provider above holds their betas). */}
+        {owner && <Beta id={ANALYTICS_BETA}><TabsTrigger value="analytics" className={TAB_CLASS}>Analytics</TabsTrigger></Beta>}
+        {owner && instanceWatch && <Beta id={INSTANCE_WATCH_BETA}><TabsTrigger value="copies" className={TAB_CLASS}>Copies</TabsTrigger></Beta>}
       </TabsList></div>
       {may('schools.edit') && <TabsContent value="schools" className="grid gap-5">
       <Section id="schools-title" title="Schools" icon="school" description={`${pluralize(schools.length, 'school')} · ${approved} approved`} action={<div className="relative min-w-[180px]"><Icon name="search" size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input small className="max-w-[240px] pl-8" aria-label="Filter schools" placeholder="Filter by name or town" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>}>
@@ -296,7 +308,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
             <TableCell className="tabular-nums">{entry.memberCount}</TableCell>
             <TableCell><div className="flex flex-wrap gap-1">{entry.approved ? <Chip tone="success" icon="check">Approved</Chip> : <Chip tone="warning">Unreviewed</Chip>}{entry.supportLocked && <Chip icon="lock">Support locked</Chip>}{entry.memberLocked && <Chip icon="users">Member lock</Chip>}{entry.feedPlatforms.map((platform) => <Chip key={`calendar-${platform}`} tone="outline" icon="calendar">{guideName('calendar', platform, undefined)}</Chip>)}{entry.schedulePlatforms.map((platform) => <Chip key={`schedule-${platform}`} tone="outline" icon="clock">{guideName('schedule', platform, undefined)}</Chip>)}</div></TableCell>
             <TableCell className="tabular-nums">{entry.version}</TableCell>
-            <TableCell className="text-right"><div className="inline-flex gap-1.5"><Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" onClick={() => setGuideSchool(entry.id)} aria-label={`Setup guide for ${entry.name}`}>Setup</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
+            <TableCell className="text-right"><div className="inline-flex flex-wrap justify-end gap-1.5">{owner && <Button size="sm" onClick={() => setSchoologySchool(entry)} aria-label={`Schoology for ${entry.name}`}>Schoology</Button>}<Button size="sm" onClick={() => setDirectorySchool(entry.id)} aria-label={`Class directory for ${entry.name}`}>Classes</Button><Button size="sm" onClick={() => setGuideSchool(entry.id)} aria-label={`Setup guide for ${entry.name}`}>Setup</Button><Button size="sm" variant="soft" onClick={() => setSelected(entry.id)} aria-label={`Review ${entry.name}`}>Review</Button></div></TableCell>
           </TableRow>)}</TableBody>
         </Table></div>}
       </Section>
@@ -424,11 +436,14 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
       </TabsContent>}
       {owner && <TabsContent value="betas" className="grid gap-5">{tab === 'betas' && <BetaAdmin accountId={accountId} onAccessLost={accessLost} />}</TabsContent>}
       {owner && <TabsContent value="audit" className="grid gap-5">{tab === 'audit' && <AuditLogSection onOpenMember={openMember} />}</TabsContent>}
+      {owner && <Beta id={ANALYTICS_BETA}><TabsContent value="analytics" className="grid min-w-0 gap-5">{tab === 'analytics' && <AnalyticsAdmin onAccessLost={accessLost} />}</TabsContent></Beta>}
+      {owner && instanceWatch && <Beta id={INSTANCE_WATCH_BETA}><TabsContent value="copies" className="grid min-w-0 gap-5">{tab === 'copies' && <InstanceAdmin onAccessLost={accessLost} />}</TabsContent></Beta>}
       </Tabs>
     </main>
     {may('schools.edit') && directorySchool && schools.some(entry => entry.id === directorySchool) && <SchoolDirectory schoolId={directorySchool} online onClose={() => setDirectorySchool(null)} />}
     {may('schools.edit') && guideSchool && accountId && schools.some((entry) => entry.id === guideSchool) && <SchoolGuideSheet key={guideSchool} school={schools.find((entry) => entry.id === guideSchool)!} accountId={accountId} onClose={() => setGuideSchool(null)} onSaved={refresh} />}
     {may('schools.edit') && school && <ReviewSheet key={school.id} school={school} canSetDomains={may('verification')} canForceLogos={may('proposals')} onClose={() => setSelected(null)} onSaved={refresh} />}
+    {owner && schoologySchool && accountId && <AdminSchoology key={schoologySchool.id} school={schoologySchool} accountId={accountId} onClose={() => setSchoologySchool(null)} />}
     {may('members.view') && openingMember && <OpenMemberModal key={openingMember.userId} target={openingMember} onClose={() => setOpeningMember(null)}
       onOpen={(reason) => { reasons.current.set(openingMember.userId, reason); setMember({ ...openingMember, reason }); setOpeningMember(null); }} />}
     {may('members.view') && member && accountId && access && <MemberRecord key={member.userId} accountId={accountId} access={access} target={member} reason={member.reason} schools={schools} refreshKey={memberKey}
@@ -439,6 +454,7 @@ export function Admin({ initial }: { initial?: AdminBoot }) {
 
 /** `canSetDomains`: email domains verify students, so only roles with verification may change them (Service.updateSchool). */
 function ReviewSheet({ school, canSetDomains, canForceLogos, onClose, onSaved }: { school: School; canSetDomains: boolean; canForceLogos: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+  const bellScheduleModes = useBeta('admin-bell-schedule');
   const [draft, setDraft] = useState<Schedule>(() => structuredClone(school.schedule));
   const [approved, setApproved] = useState(school.approved);
   const [supportLocked, setSupportLocked] = useState(school.supportLocked);
@@ -467,7 +483,7 @@ function ReviewSheet({ school, canSetDomains, canForceLogos, onClose, onSaved }:
       </div>
       <Field label="School email domains" htmlFor="school-domains" hint={canSetDomains ? 'Students who sign in with a Google address on one of these domains are verified automatically, including current members the next time they open Quasar. Separate several with commas.' : 'These verify students automatically, so changing them needs the verification permission.'}><Input id="school-domains" placeholder="students.example.org, example.org" value={domains} disabled={!canSetDomains} onChange={(event) => setDomains(event.target.value)} /></Field>
     </Panel>
-    <ScheduleEditor value={draft} onChange={next => setDraft(applySchoolDefaultEdits(draft, next))} disabled={pending} initialSection="preview" exceptionEditor={{ count: schoolExceptionGroups(draft).length, content: <SchoolExceptions value={draft} onChange={setDraft} disabled={pending} /> }} />
+    <ScheduleEditor value={draft} onChange={next => setDraft(current => applySchoolDefaultEdits(current, next))} disabled={pending} initialSection={bellScheduleModes ? 'days' : 'preview'} bellScheduleModes={bellScheduleModes} exceptionEditor={{ count: schoolExceptionGroups(draft).length, content: <SchoolExceptions value={draft} onChange={setDraft} disabled={pending} /> }} />
     {error && <Callout tone="danger" icon="alert" role="alert">{error}</Callout>}
   </Modal>;
 }

@@ -139,12 +139,3 @@ export function AttentionGap({ zone, className, as: Tag = 'div', minWidth = 96, 
     </div>}
   </Tag>;
 }
-
-/** Fill the unused final-row columns, including the wide two-column gap. */
-export function AttentionClassCells({ count }: { count: number }) {
-  return <>
-    {count % 2 !== 0 && <AttentionGap as="li" zone="classes-grid" copies={1} className="hidden sm:block lg:hidden" />}
-    {count % 3 === 1 && <AttentionGap as="li" zone="classes-grid" copies={2} className="hidden lg:block lg:col-span-2" />}
-    {count % 3 === 2 && <AttentionGap as="li" zone="classes-grid" copies={1} className="hidden lg:block" />}
-  </>;
-}

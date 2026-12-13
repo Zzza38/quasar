@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # Some unit tests (chat-persistence) drive a headless Chromium.
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
       - run: npm run build
         env:

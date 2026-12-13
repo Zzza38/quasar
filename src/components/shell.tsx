@@ -14,7 +14,11 @@ import type { NowCardStyle } from '@/lib/now-split';
 import { NotificationSettings } from './notification-settings';
 import { Button, Callout, Eyebrow, Hint, Modal, Spacer } from './primitives';
 import { AvatarSettings } from './avatar-settings';
-import { BetasButton } from './betas';
+import { BetasButton, useBeta } from './betas';
+import { AI_BETA } from '@/domain/ai';
+import { AiSettings } from './ai-tasks';
+import { OwnStatusRow, StatusSettingsPanel, avatarStatus, useOwnStatus } from './status';
+import { statusText } from '@/domain/status';
 import { DockCountDescriptions, DockGroupSwitch, PhoneDock, useDockMemory } from './phone-dock';
 import { MemberAvatar } from './member-avatar';
 import { Badge } from './ui/badge';
@@ -76,7 +80,9 @@ export function Brand({ compact, className, markSize = 32, href = '/', onClick }
 
 /** The signed-in student's picture (or gradient initial) in the sidebar, top bar and account sheet (docs/CHAT.md §13). */
 function UserAvatar({ user, size = 'sm', className }: { user: { displayName: string; email: string; avatar?: string | null }; size?: 'sm' | 'md' | 'lg'; className?: string }) {
-  return <MemberAvatar name={user.displayName || user.email || 'Q'} src={user.avatar ?? null} size={size} className={className} />;
+  // Status indicators: the student's own dot, invisible included (hollow grey), like Discord's own avatar.
+  const own = useOwnStatus();
+  return <MemberAvatar name={user.displayName || user.email || 'Q'} src={user.avatar ?? null} size={size} className={className} status={avatarStatus(own)} />;
 }
 
 /* ---------- Sync status ---------- */
@@ -204,6 +210,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
   // Phones reach Messages and School through the dock's People and Classes tabs (phone-dock.tsx).
   const dockMemory = useDockMemory(view);
   const displayName = context.user.displayName || 'Your account';
+  const ownStatus = useOwnStatus();
   const conflictsAnchor = () => scrollToId('conflicts', true);
   const retry = () => void session.synchronize();
   // Move focus to the heading after a view change so screen readers announce it. Keep focus in a dialog
@@ -288,7 +295,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
         </div>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" tooltip={displayName} onClick={() => setAccount(true)} aria-haspopup="dialog" className="h-14 rounded-2xl bg-card px-2.5 shadow-card ring-1 ring-foreground/[0.06] hover:bg-muted group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-full group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none group-data-[collapsible=icon]:ring-0">
+            <SidebarMenuButton size="lg" tooltip={displayName} onClick={() => setAccount(true)} aria-haspopup="dialog" aria-label={[displayName, context.school?.name ?? context.user.email, ownStatus && statusText(ownStatus)].filter(Boolean).join(', ')} className="h-14 rounded-2xl bg-card px-2.5 shadow-card ring-1 ring-foreground/[0.06] hover:bg-muted group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-full group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none group-data-[collapsible=icon]:ring-0">
               <UserAvatar user={context.user} className="size-8" />
               <span className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden"><strong className="truncate text-[13.5px] font-bold">{displayName}</strong><span className="truncate text-xs text-muted-foreground">{context.school?.name ?? context.user.email}</span></span>
               <Icon name="settings" size={16} className="text-muted-foreground group-data-[collapsible=icon]:hidden" />
@@ -304,7 +311,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
         <Brand onClick={home} markSize={28} className="min-h-11 gap-2 text-base" />
         <div className="flex shrink-0 items-center gap-0.5">
           <StatusPill sync={sync} online={online} onRetry={retry} onConflicts={conflictsAnchor} iconOnly />
-          <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => setAccount(true)} aria-label="Account" aria-haspopup="dialog">
+          <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => setAccount(true)} aria-label={ownStatus ? `Account, ${statusText(ownStatus)}` : 'Account'} aria-haspopup="dialog">
             <UserAvatar user={context.user} className="size-7" />
           </button>
         </div>
@@ -335,7 +342,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
       <SheetContent side="right" className="gap-0 border-l-0 p-0 text-foreground shadow-pop data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader className="border-b px-5 py-4">
           <SheetTitle className="text-[17px] font-bold">Account</SheetTitle>
-          <SheetDescription className="sr-only">Your profile, appearance, notifications, betas and sign-out.</SheetDescription>
+          <SheetDescription className="sr-only">Your profile, status, appearance, notifications, betas and sign-out.</SheetDescription>
         </SheetHeader>
         {/* auto-rows-max: the summary hides its overflow, so without it the rows would share the fixed height and clip instead of scrolling. */}
         <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
@@ -344,6 +351,8 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
             <div className="min-w-0"><strong className="block truncate text-[16px] font-bold">{displayName}</strong><Hint className="truncate">{context.user.fullName}</Hint><Hint className="truncate">{context.user.email}</Hint></div>
             <AttentionGap zone="account-profile" minWidth={96} className="flex-1 self-stretch" />
           </div>
+          {/* Status indicators: your status under your name, like Discord's. */}
+          <OwnStatusRow />
           {context.user.displayName && <div data-attention-zone="account-photo" className="grid gap-3"><Eyebrow>Profile photo</Eyebrow><AvatarSettings accountId={context.user.id} online={online} onChanged={session.initialize}
             user={{ displayName: context.user.displayName, avatar: context.user.avatar ?? null, avatarSource: context.user.avatarSource ?? 'none', hasGooglePicture: context.user.hasGooglePicture ?? false }} /></div>}
           <dl className="grid shrink-0 overflow-hidden rounded-2xl bg-muted/80 text-sm ring-1 ring-inset ring-foreground/[0.04] *:flex *:items-center *:justify-between *:gap-3 *:px-4 *:py-2.5 *:not-first:border-t *:not-first:border-foreground/[0.05]">
@@ -355,8 +364,10 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           </dl>
           {(gradeSettings || schoolSwitch) && <div className="grid gap-3"><Eyebrow>School</Eyebrow>{gradeSettings}{schoolSwitch}</div>}
           <div data-attention-zone="account-look" className="grid gap-3"><Eyebrow>Look</Eyebrow><ThemePicker /><NowCardSetting accountId={context.user.id} value={nowCard} online={online} onChange={onNowCard} /></div>
+          <div className="grid gap-3"><Eyebrow>Status</Eyebrow><StatusSettingsPanel /></div>
           <div className="grid gap-3"><Eyebrow>Notifications</Eyebrow><NotificationSettings accountId={context.user.id} online={online} chatPush={chatPush} onChatPush={onChatPush} /></div>
           {calendarSettings && calendarSettings(openAddFeed)}
+          <AiAccountBlock />
           <BetasButton accountId={context.user.id} betas={context.betas ?? []} online={online} onChanged={session.initialize} />
           <div className="grid gap-2 border-t pt-5">
             <Button icon="info" onClick={() => { window.location.assign('/help'); }}>Help and FAQ</Button>
@@ -401,4 +412,10 @@ export function CenteredNotice({ title, children, action }: { title: ReactNode; 
       {action}
     </CardContent></Card>
   </div>;
+}
+
+/** The AI block (ai-tasks beta). AiSettings renders nothing outside the beta, so the heading goes with it. */
+function AiAccountBlock() {
+  const beta = useBeta(AI_BETA);
+  return beta ? <div className="grid gap-3"><Eyebrow>AI</Eyebrow><AiSettings /></div> : null;
 }
