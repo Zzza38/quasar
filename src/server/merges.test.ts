@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { openDatabase, type Db } from './db';
 import { Service } from './service';
@@ -94,6 +94,10 @@ describe('Merging tasks', () => {
 });
 
 describe('AI duplicate check', () => {
+  // The check skips tasks due more than AI_DEDUP_RECENT_DAYS ago, so pin the clock near the fixture's due dates.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-01T16:00:00Z')); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('merges what it is sure of, leaves the rest as suggestions, and skips an unchanged list', async () => {
     const f = fixture();
     f.put('mine', { title: 'ch 5 hw', dueDate: '2026-11-03', completed: false });
