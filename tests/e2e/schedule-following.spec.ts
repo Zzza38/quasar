@@ -217,7 +217,7 @@ test('school following works without beta membership and keeps personal edits ac
   expect(savedPersonal.assignments).toEqual({ A: 'Biology' });
   expect(savedPersonal.customSchedule).toBeNull();
   expect(savedPersonal.cycleDayOverrides[0].slots).toBeUndefined();
-  await page.getByRole('button', { name: /^Follower 0 / }).click();
+  await page.getByRole('button', { name: /^Follower 0,/ }).click();
   const account = page.getByRole('dialog', { name: 'Account', exact: true });
   await expect(account.getByRole('list', { name: 'Your betas' })).toHaveCount(0);
   await account.getByRole('button', { name: 'Close', exact: true }).click();
