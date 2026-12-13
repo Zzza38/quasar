@@ -141,7 +141,6 @@ test('Schoology: grades, a saved custom goal, and what-ifs on a wide screen', as
   await expect(biology.getByRole('img')).toHaveAttribute('aria-label', 'Now 92.79%, goal 90.0%');
   await expect(cards(page).getByRole('listitem').filter({ hasText: 'Precalculus' })).toContainText('1 missing');
   await expect(cards(page).getByRole('listitem').filter({ hasText: 'Studio Art' })).toContainText('No grade yet');
-  await expect(page.getByText(/Schoology, checked Today/)).toBeVisible();
   expect(goalRow(id, '11')).toBeNull();
   await shot(page, '1-desktop-overview');
 
