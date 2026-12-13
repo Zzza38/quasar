@@ -155,7 +155,7 @@ export function nowCardBase(dot: string): string {
   return heroBase(/^#[0-9a-fA-F]{6}$/.test(dot) ? dot : NEUTRAL_HERO);
 }
 
-function NowCard({ cardStyle, next, following, previous, now, today, onSetup, onFixSchedule, privateSchedule, hasSetup, noSchedule }: { cardStyle: NowCardStyle; next: ReturnType<typeof nextClass>; following: ReturnType<typeof nextClass>; previous: ResolvedPeriod | null; now: Date; today: string; onSetup: () => void; onFixSchedule: () => void; privateSchedule: boolean; hasSetup: boolean; noSchedule: boolean }) {
+export function NowCard({ cardStyle, next, following, previous, now, today, onSetup, onFixSchedule, privateSchedule, hasSetup, noSchedule }: { cardStyle: NowCardStyle; next: ReturnType<typeof nextClass>; following: ReturnType<typeof nextClass>; previous: ResolvedPeriod | null; now: Date; today: string; onSetup: () => void; onFixSchedule: () => void; privateSchedule: boolean; hasSetup: boolean; noSchedule: boolean }) {
   if (!next) return <Card role="region" aria-label="Next class"><CardContent className="grid gap-2 py-2">
     <Eyebrow>Up next</Eyebrow>
     <h2 className="text-xl">{noSchedule ? 'Your schedule has no periods yet' : 'No upcoming periods'}</h2>
@@ -375,7 +375,7 @@ function Roll({ char, still }: { char: string; still: boolean }) {
  * and lunch rows into buttons named "Change {label}". `tag` may return plain text, shown as a chip, or
  * its own element (for example a button), which stays clickable above the row button.
  */
-export function Timeline({ periods, now, compact, timeZone, tag, onPeriodSelect }: { periods: ResolvedPeriod[]; now: Date; compact?: boolean; timeZone?: string; tag?: (period: ResolvedPeriod) => ReactNode; onPeriodSelect?: (period: ResolvedPeriod) => void }) {
+export function Timeline({ periods, now, compact, timeZone, tag, onPeriodSelect, periodAction }: { periods: ResolvedPeriod[]; now: Date; compact?: boolean; timeZone?: string; tag?: (period: ResolvedPeriod) => ReactNode; onPeriodSelect?: (period: ResolvedPeriod) => void; periodAction?: (period: ResolvedPeriod) => string }) {
   const nowMs = now.getTime();
   const nowLabel = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone }).format(now);
   // Where the "now" marker sits when the current moment falls between periods.
@@ -399,7 +399,7 @@ export function Timeline({ periods, now, compact, timeZone, tag, onPeriodSelect 
         </div>}
         <div className={cn('relative grid grid-cols-[64px_1fr] items-stretch gap-3 rounded-2xl px-2.5 py-2.5 transition-colors', status === 'now' && 'bg-now-soft ring-1 ring-inset ring-now/30', status !== 'now' && (selectable || status === 'future') && 'hover:bg-muted/70')}>
           {/* Stretched over the row; the tag sits above it so both stay clickable without nesting buttons. */}
-          {selectable && <button type="button" aria-label={`Change ${period.label}`} title={`Change ${period.label}`} className="absolute inset-0 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => onPeriodSelect(period)} />}
+          {selectable && <button type="button" aria-label={periodAction?.(period) ?? `Change ${period.label}`} title={periodAction?.(period) ?? `Change ${period.label}`} className="absolute inset-0 cursor-pointer rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" onClick={() => onPeriodSelect(period)} />}
           <div className="grid content-start text-[12.5px] tabular-nums text-muted-foreground"><strong className={cn('text-[13.5px] font-bold', status === 'now' ? 'text-now-foreground' : dim ? 'text-muted-foreground' : 'text-foreground')}>{formatTime(period.start)}</strong>{!compact && <span>{formatTime(period.end)}</span>}</div>
           <div className="flex min-w-0 items-start gap-3">
             <span className={cn('w-1.5 min-h-[36px] shrink-0 self-stretch rounded-full', dim && 'opacity-40')} style={{ background: color.dot }} />
