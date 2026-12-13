@@ -138,3 +138,34 @@ test('betas popup: a member opens Betas from Account and joins a public beta wit
   await expect(popup).toHaveCount(0);
   await expect(account.getByRole('button', { name: /^Betas/ })).toBeVisible();
 });
+
+test('the mobile offline icon expands in place for sync details members', async ({ browser }) => {
+  const { member } = seed();
+  const key = 'sync-details';
+  const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
+  writeBetaRegistry(createBeta(readBetaRegistry(listPath), { key, name: 'Sync details' }), listPath);
+  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+  try {
+    db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(key, member, new Date().toISOString());
+  } finally { db.close(); }
+
+  const page = await signedIn(browser, member, true);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+  await page.context().setOffline(true);
+  const label = 'Offline · saved on this device';
+  const pill = page.getByRole('button', { name: label });
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await pill.tap();
+    await expect(pill.getByText(label)).toBeVisible();
+    await expect.poll(() => pill.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+    await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeInViewport({ ratio: 1 });
+    await pill.tap();
+    await expect(pill.getByText(label)).toBeHidden();
+  }
+  await pill.tap();
+  await page.keyboard.press('Escape');
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+});
