@@ -152,6 +152,16 @@ test('the mobile offline and saved icons expand in place for sync details member
   const page = await signedIn(browser, member, true);
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+  const saved = page.getByRole('button', { name: 'Saved. All changes synced' });
+  await saved.tap();
+  await expect(saved.getByText('All changes synced')).toBeVisible();
+  // An open explanation must outlast the normal three-second dismissal.
+  await page.waitForTimeout(3200);
+  await expect(saved).toHaveAttribute('aria-expanded', 'true');
+  await saved.tap();
+  await expect(saved).toHaveAttribute('aria-expanded', 'false');
+  await expect(saved).toBeHidden({ timeout: 5000 });
+
   await page.context().setOffline(true);
   const label = 'Offline · saved on this device';
   const pill = page.getByRole('button', { name: label });
@@ -168,15 +178,4 @@ test('the mobile offline and saved icons expand in place for sync details member
   await pill.tap();
   await page.keyboard.press('Escape');
   await expect(pill).toHaveAttribute('aria-expanded', 'false');
-
-  await page.context().setOffline(false);
-  const saved = page.getByRole('button', { name: 'Saved. All changes synced' });
-  await saved.tap();
-  await expect(saved.getByText('All changes synced')).toBeVisible();
-  // An open explanation must outlast the normal three-second dismissal.
-  await page.waitForTimeout(3200);
-  await expect(saved).toHaveAttribute('aria-expanded', 'true');
-  await saved.tap();
-  await expect(saved).toHaveAttribute('aria-expanded', 'false');
-  await expect(saved).toBeHidden({ timeout: 5000 });
 });
