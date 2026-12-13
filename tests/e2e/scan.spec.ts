@@ -157,9 +157,18 @@ test('scans a two-photo timetable, lets the student review it, and places the cl
   await expect(cards).toHaveCount(2);
   await expect(cards.filter({ hasText: 'Algebra II' })).toContainText('Room 204 · Ms. Ortiz');
   await expect(cards.filter({ hasText: 'World History' })).toContainText('Room 119 · Mr. Adeyemi');
-  await expect(cards.filter({ hasText: 'World History' }).getByText('B', { exact: true })).toBeVisible();
-  await expect(cards.filter({ hasText: 'World History' }).getByText('D', { exact: true })).toBeVisible();
-  await expect(cards.filter({ hasText: 'Algebra II' }).getByText('C', { exact: true })).toHaveCount(0);
+  // Each board row says how many rotation days the class meets: B and D together cover every day,
+  // while A alone (Algebra without C) meets 7 of the 10.
+  await expect(cards.filter({ hasText: 'World History' }).getByText('Every day', { exact: true })).toBeVisible();
+  await expect(cards.filter({ hasText: 'Algebra II' }).getByText('7 of 10', { exact: true })).toBeVisible();
+  const placed = () => {
+    const db = openDatabase(process.env.E2E_DATABASE_PATH!);
+    try {
+      const data = new Service(db).entity(fixture.id, 'personal')!.data as { classes: Array<{ id: string; name: string }>; assignments: Record<string, string> };
+      return Object.fromEntries(Object.entries(data.assignments).map(([period, id]) => [period, data.classes.find(cls => cls.id === id)?.name]));
+    } finally { db.close(); }
+  };
+  expect(placed()).toEqual({ A: 'Algebra II', B: 'World History', D: 'World History' });
   await page.screenshot({ path: testInfo.outputPath('scan-placed.png'), fullPage: true });
 });
 
