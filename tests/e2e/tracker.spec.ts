@@ -295,7 +295,7 @@ test('school switching requires confirmation and keeps saved classes and tasks',
   await account.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
   await switchSchool.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('account-switch-school.png'), animations: 'disabled' });
   await switchSchool.click();
@@ -310,7 +310,7 @@ test('school switching requires confirmation and keeps saved classes and tasks',
   await confirm.click();
   await expect(page.getByRole('button', { name: 'Edit Biology', exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
   await expect(account.getByText('Maple High', { exact: true })).toBeVisible();
   await account.getByRole('button', { name: 'Close', exact: true }).click();
   await page.goto('/tasks');
@@ -704,7 +704,7 @@ test('custom accent controls persist, follow appearance and restore presets', as
   await page.goto('/');
   const sparkle = page.getByRole('link', { name: 'Quasar home', exact: true }).locator('svg > path');
   await expect(sparkle).toHaveCSS('fill', 'rgb(79, 70, 229)');
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
   const hex = dialog(page).getByRole('textbox', { name: 'Custom accent hex color' });
   await hex.fill('#facc15');
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'custom');
@@ -716,7 +716,7 @@ test('custom accent controls persist, follow appearance and restore presets', as
   await expect(sparkle).toHaveCSS('fill', 'rgb(79, 70, 229)');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'custom');
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
   await expect(hex).toHaveValue('#facc15');
   await hex.fill('#zzzzzz');
   await hex.blur();
@@ -1800,7 +1800,7 @@ test('existing students choose their grade and see lunch throughout the second r
   await showWeek(page, 2);
   await expect(page.getByRole('group', { name: 'Day 10 time canvas', exact: true }).getByRole('button', { name: 'Day 10, 12:00–12:40 PM: Lunch', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
   await choose(dialog(page).getByLabel('Your grade', { exact: true }), 'Grade 10');
   await expect(dialog(page).getByLabel('Your grade', { exact: true })).toHaveText('Grade 10');
   // Close the sheet explicitly rather than racing Escape against the select's dismissal.
