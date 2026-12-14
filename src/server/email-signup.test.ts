@@ -64,6 +64,13 @@ it('invalidates replaced, exhausted and expired codes', async () => {
   expect(verifyEmailCode(db, expired)).toBeNull();
 });
 
+it('reserves secondary Google addresses after a permanent merge', async () => {
+  db.prepare("INSERT INTO users(id,google_sub,email,created_at) VALUES('one','google','primary@example.org','now')").run();
+  db.prepare("INSERT INTO google_logins VALUES('second','one',?)").run(email);
+  expect(verifyEmailCode(db, await request())).toBe('GoogleAccount');
+  expect(db.prepare('SELECT * FROM users').all()).toHaveLength(1);
+});
+
 it('never converts Google accounts or admits the owner', async () => {
   db.prepare("INSERT INTO users(id,google_sub,email,created_at) VALUES('one','google',?,'now')").run(email);
   expect(verifyEmailCode(db, await request())).toBe('GoogleAccount');

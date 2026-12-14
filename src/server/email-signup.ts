@@ -81,7 +81,7 @@ export function verifyEmailCode(db: Db, input: unknown) {
     const accounts = db.prepare('SELECT id,google_sub,suspended_at,session_epoch FROM users WHERE lower(email)=?')
       .all(email) as { id: string; google_sub: string; suspended_at: string | null; session_epoch: number }[];
     const existing = accounts[0];
-    if (accounts.length > 1 || email === process.env.OWNER_EMAIL?.trim().toLowerCase() ||
+    if (accounts.length > 1 || db.prepare('SELECT 1 FROM google_logins WHERE lower(email)=?').get(email) || email === process.env.OWNER_EMAIL?.trim().toLowerCase() ||
         (existing && !existing.google_sub.startsWith('email:'))) return 'GoogleAccount';
     if (existing?.suspended_at) return 'Suspended';
     const id = existing?.id ?? randomUUID();
