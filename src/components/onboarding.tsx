@@ -20,7 +20,7 @@ import { Card, CardContent } from './ui/card';
 import { Label } from './ui/label';
 
 type Step = 'names' | 'school' | 'create' | 'choice';
-const STEP_TITLES = ['Your name', 'Your school', 'Your schedule', 'Your classes', 'Your homework'];
+const STEP_TITLES = ['Name', 'School', 'Schedule', 'Classes', 'Homework'];
 export const SETUP_STEPS = STEP_TITLES.length;
 export const STEP_CLASSES = 4;
 export const STEP_FEED = 5;
@@ -52,14 +52,16 @@ export function Frame({ step, total = SETUP_STEPS, title, description, children,
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-6 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Brand />
-          {showProgress && <ol className="flex items-center gap-1.5" aria-label={`Step ${step} of ${total}`}>
+          {showProgress && <ol className="@container flex w-full py-1" aria-label={`Step ${step} of ${total}`}>
             {STEP_TITLES.slice(0, total).map((label, index) => {
               const number = index + 1;
               const state = number < step ? 'done' : number === step ? 'current' : 'todo';
-              return <li key={label} className="flex items-center gap-1.5" aria-current={state === 'current' ? 'step' : undefined}>
+              return <li key={label} className="relative flex min-w-0 flex-1 flex-col items-center gap-2" aria-current={state === 'current' ? 'step' : undefined}>
                 <span className={cn('grid size-6 place-items-center rounded-full text-[11px] font-extrabold transition-colors', state === 'current' ? 'bg-primary text-primary-foreground shadow-[0_0_0_4px_color-mix(in_srgb,var(--primary)_22%,transparent)]' : state === 'done' ? 'bg-success-soft text-success' : 'bg-muted text-muted-foreground')}>{state === 'done' ? <Icon name="check" size={12} strokeWidth={3} /> : number}</span>
-                <span className={cn('text-xs font-semibold max-sm:hidden', state === 'current' ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
-                {number < total && <span aria-hidden="true" className="mx-1 h-px w-4 bg-border" />}
+                <span className={cn('sr-only text-xs font-semibold @min-[26rem]:not-sr-only', state === 'current' ? 'text-foreground' : 'text-muted-foreground')}>
+                  <span className="sr-only">Your </span>{label}
+                </span>
+                {number < total && <span aria-hidden="true" className="absolute top-3 left-[calc(50%+1.25rem)] w-[calc(100%-2.5rem)] h-px bg-border" />}
               </li>;
             })}
           </ol>}
