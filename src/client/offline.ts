@@ -270,6 +270,38 @@ export async function clearOfflineAccount(accountId: string, { requireEmptyQueue
   }
 }
 
+/**
+ * Removes this browser's saved copy of every account except `keep` that has nothing waiting to upload, and returns
+ * their ids. The WebGFA tool (docs/WEBGFA.md) runs it when nobody, or a different account, is signed in: WebGFA's
+ * logout never runs Quasar's sign-out, so this is what keeps one WebGFA user's data from the next one on a shared
+ * browser. A copy with waiting changes stays until its own account comes back and uploads them; the app only ever
+ * opens the signed-in account's copy, so it is never shown to anyone else.
+ */
+export async function forgetIdleAccounts(keep: string | null): Promise<string[]> {
+  const database = await connect();
+  const removed: string[] = [];
+  try {
+    const transaction = database.transaction(["workspaces", "meta"], "readwrite");
+    const workspaces = transaction.objectStore("workspaces");
+    for (const state of await workspaces.getAll()) {
+      if (state.accountId === keep || state.queue.length) continue;
+      await workspaces.delete(state.accountId);
+      removed.push(state.accountId);
+    }
+    const last = await transaction.objectStore("meta").get("lastAccountId");
+    if (last && removed.includes(last)) await transaction.objectStore("meta").delete("lastAccountId");
+    await transaction.done;
+    if (removed.length && typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(DATABASE);
+      for (const accountId of removed) channel.postMessage({ accountId, cleared: true });
+      channel.close();
+    }
+    return removed;
+  } finally {
+    database.close();
+  }
+}
+
 /** Clears a sign-out marker owned by `token`, for a handle that was closed before it could release its own. */
 async function releaseSignOut(accountId: string, token: string): Promise<void> {
   const database = await connect();

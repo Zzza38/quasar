@@ -1,5 +1,6 @@
 'use client';
 
+import { withBase } from '@/lib/base-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utils';
 import { useReducedMotion } from '@/client/reduced-motion';
@@ -23,7 +24,7 @@ const TILES: Record<string, { count: number; direction: 'rows' | 'columns' }> = 
   'account-look': { count: 2, direction: 'columns' },
 };
 // Tiles alternate between these muted clips, offset per zone so single-tile zones differ too.
-const SOURCES = ['/mods/attention-span.mp4', '/mods/slime-asmr.mp4'];
+const SOURCES = [withBase('/mods/attention-span.mp4'), withBase('/mods/slime-asmr.mp4')];
 const sourceFor = (zone: string, index: number) => SOURCES[([...zone].reduce((sum, char) => sum + char.charCodeAt(0), 0) + index) % SOURCES.length]!;
 const GAP = 8;
 const MIN_HEIGHT = 32;

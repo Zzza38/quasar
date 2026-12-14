@@ -24,9 +24,11 @@ import { StatusProvider } from './status';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
+import { WebgfaGate } from './webgfa';
 import { Button, Callout } from './primitives';
 import { useWorkspace, type InitialBoot } from './use-workspace';
 import { routeFromLocation, viewPath, type Route } from '@/lib/routes';
+import { IN_WEBGFA, withoutBase } from '@/lib/base-path';
 import { ClassesView } from './views/classes';
 import { ScheduleView } from './views/schedule';
 import { SchoolView } from './views/school';
@@ -145,11 +147,14 @@ function useHydrated(): boolean {
  */
 export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; initialRoute?: Route }) {
   const session = useWorkspace(initial);
+  // The server's signed-out screen for this page load. Used once: after a later sign-out the gate asks the server again.
+  const gateBoot = useRef(initial?.kind === 'webgfa' ? { screen: initial.screen, username: initial.username } : undefined);
+  useEffect(() => { if (!session.authRequired) gateBoot.current = undefined; }, [session.authRequired]);
   const route = usePathRoute(initialRoute);
   const pathname = usePathname();
   // The session can expire, and the URL can change, without a new document or server metadata.
   useEffect(() => {
-    document.title = session.authRequired && window.location.pathname === '/' ? SITE_TITLE : SITE_NAME;
+    document.title = session.authRequired && withoutBase(window.location.pathname) === '/' ? SITE_TITLE : SITE_NAME;
   }, [session.authRequired, pathname]);
   const now = useNow(30_000, initial?.kind === 'workspace' ? initial.renderedAt : undefined);
   const hydrated = useHydrated();
@@ -197,7 +202,11 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     return () => container.removeEventListener('message', onMessage);
   }, []);
 
-  if (session.authRequired) return <Welcome message={session.error || undefined} signInReturn={initial?.kind === 'signed-out' ? { error: initial.signInError, callbackPath: initial.callbackPath } : undefined} />;
+  if (session.authRequired) {
+    // Inside WebGFA (docs/WEBGFA.md) WebGFA signs people in, so its own short screens replace the Google landing page.
+    if (IN_WEBGFA) return <WebgfaGate initial={gateBoot.current} message={session.error || undefined} onSignedIn={session.initialize} />;
+    return <Welcome message={session.error || undefined} signInReturn={initial?.kind === 'signed-out' ? { error: initial.signInError, callbackPath: initial.callbackPath } : undefined} />;
+  }
   // No loader: the page stays a plain background until the device cache or the server answers, so nothing flashes
   // before the app paints (not even the sign-in gradient, which would read as a loading screen).
   if (session.loading && !context) return <div className="min-h-dvh" aria-busy="true" />;

@@ -3,9 +3,10 @@ import { clearReceived, removeReceived } from '@/client/received-cache';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { removeStaleWorkers, serviceWorkerEnabled } from '@/client/service-worker-support';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
 import { signOut } from 'next-auth/react';
 import { api, errorMessage, isTransportFailure, isUnauthorized, type Workspace } from '@/client/api';
-import { clearOfflineAccount, getLastAccountId, openWorkspace, requestPersistentStorage, storagePersistence, type OfflineWorkspace, type WorkspaceSnapshot } from '@/client/offline';
+import { clearOfflineAccount, forgetIdleAccounts, getLastAccountId, openWorkspace, requestPersistentStorage, storagePersistence, type OfflineWorkspace, type WorkspaceSnapshot } from '@/client/offline';
 import { TASK_CLIENT_VERSION } from '@/domain/task';
 import { PERSONAL_SCHEDULE_CLIENT_VERSION } from '@/domain/schedule';
 import type { EntityKind } from '@/domain/sync';
@@ -38,9 +39,10 @@ function legacyTransportError(message: string) {
 /** Whether the offline copy is ready, after first installing the service worker and refreshing its shells when `prepare` is set. */
 async function offlineStatus(prepare: boolean): Promise<boolean> {
   try {
+    if (IN_WEBGFA) return false;
     if (!serviceWorkerEnabled) { await removeStaleWorkers(); return false; }
     if (!('serviceWorker' in navigator)) return false;
-    const registration = prepare ? await navigator.serviceWorker.register('/sw.js') : await navigator.serviceWorker.getRegistration();
+    const registration = prepare ? await navigator.serviceWorker.register(withBase('/sw.js')) : await navigator.serviceWorker.getRegistration();
     if (!registration) return false;
     let worker = registration.active;
     if (!worker) {
@@ -83,7 +85,11 @@ export type SyncState =
 export type InitialBoot =
   | { kind: 'signed-out'; signInError: string | null; callbackPath: string; renderedAt: number }
   | { kind: 'workspace'; workspace: Workspace; renderedAt: number }
-  | { kind: 'none'; renderedAt: number };
+  | { kind: 'none'; renderedAt: number }
+  /** The WebGFA tool build signed out (docs/WEBGFA.md): a WebGFA guest, an account to create, or a suspended one. */
+  | { kind: 'webgfa'; screen: WebgfaScreen; username: string | null; renderedAt: number };
+
+export type WebgfaScreen = 'guest' | 'new' | 'suspended';
 
 /** The server's copy of an account as a snapshot, shown until the device store (with this device's waiting changes) takes over. */
 export function serverSnapshot(workspace: Workspace): WorkspaceSnapshot {
@@ -237,7 +243,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
   const [statuses, setStatuses] = useState<WorkspaceStatuses>(() => boot.kind === 'workspace' ? boot.workspace.community.statuses ?? [] : []);
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(() => boot.kind === 'workspace' ? serverSnapshot(boot.workspace) : null);
   const [loading, setLoading] = useState(boot.kind === 'none');
-  const [authRequired, setAuthRequired] = useState(boot.kind === 'signed-out');
+  const [authRequired, setAuthRequired] = useState(boot.kind === 'signed-out' || boot.kind === 'webgfa');
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -275,6 +281,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
   const requireSignIn = useCallback((message = '') => {
     clearReceived();
     detach(); setContext(null); setSnapshot(null); setClassmates([]); setAuthRequired(true); setLoading(false); setError(message);
+    if (IN_WEBGFA) void forgetIdleAccounts(null).then((removed) => removed.forEach(clearSetupState), () => undefined);
   }, [detach]);
 
   const attach = useCallback(async (store: OfflineWorkspace) => {
@@ -376,7 +383,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
     // drops it at once when it belongs to another account.
     // A refresh of a workspace already on screen skips this and only reloads it from the server below.
     try {
-      const cachedId = workspaceRef.current || provided || !cachePaint ? null : await getLastAccountId();
+      const cachedId = workspaceRef.current || provided || !cachePaint || IN_WEBGFA ? null : await getLastAccountId();
       if (generation !== generationRef.current) return false;
       if (cachedId) {
         const store = await openWorkspace(cachedId);
@@ -409,6 +416,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
       // The device store's awaits above take real time, so the browser may have gone offline since the server answered.
       setContext(persistedContext(fresh)); setClassmates(fresh.community.classmates); setStatuses(fresh.community.statuses ?? []); setAuthRequired(false); if (navigator.onLine) setOnline(true);
       if (!offlinePreparedRef.current) void prepareOffline();
+      if (IN_WEBGFA) void forgetIdleAccounts(fresh.user.id).then((removed) => removed.forEach(clearSetupState), () => undefined);
       // Only reads the current state: asking can show a permission prompt (Firefox), so that waits for a save.
       void storagePersistence().then(setStoragePersistent);
       return true;
@@ -417,7 +425,8 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
       if (isUnauthorized(err)) { requireSignIn('Sign in again to continue. Your waiting changes are preserved.'); return false; }
       if (isTransportFailure(err)) {
         try {
-          const accountId = authenticatedId ?? await getLastAccountId();
+          // Inside WebGFA the last account used here may be another person's, so only the signed-in account's copy opens.
+          const accountId = authenticatedId ?? (IN_WEBGFA ? null : await getLastAccountId());
           if (generation !== generationRef.current) return false;
           if (accountId) {
             const store = workspaceRef.current?.accountId === accountId ? workspaceRef.current : await openWorkspace(accountId);
@@ -454,6 +463,10 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
     // (the neutral offline shell, or a server that could not decide) the boot is the usual cache-first load.
     if (boot.kind === 'workspace') void followLatest(() => load({ fresh: boot.workspace }), latestLoadRef).then((loaded) => { if (loaded) void synchronize({ background: true }); });
     else if (boot.kind === 'signed-out') void followLatest(() => load({ cachePaint: false }), latestLoadRef);
+    // Inside WebGFA a signed-out page is final: nobody else's device copy opens behind it, and the copies of accounts
+    // that were signed in here before (and have nothing waiting to upload) are removed, since WebGFA's logout never
+    // runs Quasar's sign-out.
+    else if (boot.kind === 'webgfa') void forgetIdleAccounts(null).then((removed) => removed.forEach(clearSetupState), () => undefined);
     else void initialize();
     const onOnline = () => { setOnline(true); void initialize(); };
     const onOffline = () => setOnline(false);
@@ -508,7 +521,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
         attached: (candidate) => workspaceRef.current === candidate,
         synchronize: () => synchronize({ duringLogout: true }),
         unsubscribePush: async (accountId) => {
-          if (!('serviceWorker' in navigator && 'PushManager' in window)) return;
+          if (IN_WEBGFA || !('serviceWorker' in navigator && 'PushManager' in window)) return;
           const registration = await navigator.serviceWorker.getRegistration('/');
           const subscription = await registration?.pushManager.getSubscription();
           if (!subscription) return;
@@ -521,7 +534,7 @@ export function useWorkspace(initial?: InitialBoot): WorkspaceSession {
       });
       if (outcome !== 'signed-out') { setAskingLogout(false); requireSignIn(outcome.kept); return; }
       setContext(null); setSnapshot(null); setClassmates([]); setAuthRequired(true); setAskingLogout(false);
-      window.location.assign('/');
+      window.location.assign(withBase('/'));
     } catch (err) {
       setError(isTransportFailure(err) ? 'Could not finish signing out. Reconnect and try again. Your saved data and waiting changes are preserved.' : errorMessage(err));
     } finally {

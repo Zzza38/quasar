@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { ParentSummaryView } from '@/components/parent-summary-view';
@@ -36,8 +37,8 @@ export default async function SummaryPage({ params }: { params: Promise<{ token:
   return <main className="min-h-dvh bg-background px-4 pb-14 pt-8 text-foreground sm:pt-14">
     <div className="mx-auto grid w-full max-w-xl gap-6">
       <div>
-        <img src="/brand/quasar-full.svg" alt="Quasar" className="h-7 w-auto dark:hidden" />
-        <img src="/brand/quasar-full-dark.svg" alt="Quasar" className="hidden h-7 w-auto dark:block" />
+        <img src={withBase('/brand/quasar-full.svg')} alt="Quasar" className="h-7 w-auto dark:hidden" />
+        <img src={withBase('/brand/quasar-full-dark.svg')} alt="Quasar" className="hidden h-7 w-auto dark:block" />
       </div>
       {view.state === 'ok' ? <ParentSummaryView summary={view.summary} /> : <section className="grid gap-2 rounded-2xl bg-card p-5 ring-1 ring-inset ring-foreground/[0.06]">
         <h1 className="text-xl font-bold tracking-tight">{notice!.title}</h1>

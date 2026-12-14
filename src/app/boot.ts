@@ -6,6 +6,9 @@ import { getDb } from '@/server/db';
 import { Service } from '@/server/service';
 import { BetaService } from '@/server/betas';
 import { siteOrigin } from '@/server/site';
+import { headers } from 'next/headers';
+import { IN_WEBGFA } from '@/lib/base-path';
+import { readBridge, webgfaState } from '@/server/webgfa';
 
 export type SearchParams = Record<string, string | string[] | undefined>;
 const first = (value: string | string[] | undefined): string | null => (Array.isArray(value) ? value[0] ?? null : value ?? null);
@@ -31,6 +34,12 @@ export async function initialBoot(searchParams: SearchParams): Promise<InitialBo
   const renderedAt = Date.now();
   try {
     const userId = await bootUserId();
+    if (!userId && IN_WEBGFA) {
+      // The tool's own signed-out screens (docs/WEBGFA.md): a WebGFA guest, an account to create, or a suspended one.
+      const state = webgfaState(getDb(), readBridge(await headers()));
+      const screen = state.kind === 'new' || state.kind === 'suspended' ? state.kind : 'guest';
+      return { kind: 'webgfa', screen, username: state.kind === 'guest' || state.kind === 'linked' ? null : state.username, renderedAt };
+    }
     if (!userId) {
       return { kind: 'signed-out', signInError: signInErrorMessage(first(searchParams.error)), callbackPath: signInReturnPath(first(searchParams.callbackUrl), siteOrigin()), renderedAt };
     }

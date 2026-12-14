@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import { z } from 'zod';
 
 /**
@@ -188,7 +189,7 @@ export function platformNames(kind: GuideKind, set: GuideSet | undefined): strin
 }
 
 /** Where a guide screenshot is served (src/app/api/guide-images). */
-export const guideImageUrl = (id: string) => `/api/guide-images/${id}`;
+export const guideImageUrl = (id: string) => withBase(`/api/guide-images/${id}`);
 
 /** The image ids a guide shows, for keeping uploads that are still in use. */
 export function guideImages(guide: SetupGuide): string[] {

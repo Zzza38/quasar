@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage, isUnauthorized } from '@/client/api';
 import { CHAT } from '@/domain/chat';
+import { withBase } from '@/lib/base-path';
 import { Icon } from './icon';
 import { Brand } from './shell';
 import { AppearanceToggle } from './theme-picker';
@@ -63,7 +64,7 @@ export function Help() {
     <div className="mx-auto grid w-full max-w-[760px] gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <Brand href="/" />
-        <div className="flex items-center gap-2"><AppearanceToggle /><a href="/" className="text-sm font-semibold text-primary hover:underline" onClick={(event) => {
+        <div className="flex items-center gap-2"><AppearanceToggle /><a href={withBase('/')} className="text-sm font-semibold text-primary hover:underline" onClick={(event) => {
           // Help opens in the same tab from Account; going back keeps the view the student came from.
           if (window.history.length > 1 && document.referrer.startsWith(window.location.origin)) { event.preventDefault(); window.history.back(); }
         }}>Back to Quasar</a></div>
