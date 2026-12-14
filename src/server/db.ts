@@ -1121,6 +1121,12 @@ function migrate(db: Db): void {
   chatPolishColumns(db);
   analyticsTables(db);
   statusTables(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS webgfa_accounts (
+      webgfa_key TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+      username TEXT NOT NULL, signup_email TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+  `);
 }
 
 /**

@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { IN_WEBGFA } from '@/lib/base-path';
+import { authFromBridge, readBridge } from './webgfa';
 import { getServerSession, type NextAuthOptions, type Session } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import { getDb, type Db } from './db';
@@ -65,6 +68,11 @@ export async function getAuth(): Promise<Auth> {
 }
 /** Captures this request's signed session, then rechecks expiry and account revocation on every call. */
 export async function getAuthValidator(): Promise<() => Auth> {
+  if (IN_WEBGFA) {
+    const bridge = readBridge(await headers());
+    const db = getDb();
+    return () => authFromBridge(db, bridge);
+  }
   const session = await getServerSession(authOptions);
   const db = getDb();
   return () => authFromSession(db, session);

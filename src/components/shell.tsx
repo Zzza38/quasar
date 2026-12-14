@@ -28,6 +28,8 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupConte
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import type { SyncState, WorkspaceSession } from './use-workspace';
 import { OPEN_ACCOUNT_EVENT } from './setup-checklist';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
+import { WebgfaSignOutHint } from './webgfa';
 
 const VIEW_ICONS: Record<View, IconName> = { today: 'home', schedule: 'calendar', tasks: 'tasks', classes: 'book', school: 'school', people: 'users', messages: 'message' };
 const NAV_KEY = 'quasar.navigationCollapsed';
@@ -65,14 +67,14 @@ export function BrandMark({ size = 32, className }: { size?: number; className?:
 export function BrandLockup({ height = 120, className }: { height?: number; className?: string }) {
   return <span aria-label="Quasar" role="img" className={cn('inline-block shrink-0 select-none', className)} style={{ height, aspectRatio: '940 / 920' }}>
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src="/brand/quasar-full.svg" alt="" aria-hidden="true" draggable={false} className="h-full w-full dark:hidden" />
+    <img src={withBase('/brand/quasar-full.svg')} alt="" aria-hidden="true" draggable={false} className="h-full w-full dark:hidden" />
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    <img src="/brand/quasar-full-dark.svg" alt="" aria-hidden="true" draggable={false} className="hidden h-full w-full dark:block" />
+    <img src={withBase('/brand/quasar-full-dark.svg')} alt="" aria-hidden="true" draggable={false} className="hidden h-full w-full dark:block" />
   </span>;
 }
 
 export function Brand({ compact, className, markSize = 32, href = '/', onClick }: { compact?: boolean; className?: string; markSize?: number; href?: string; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
-  return <a className={cn('inline-flex items-center gap-2.5 text-[17px] font-extrabold tracking-tight text-foreground no-underline hover:no-underline', className)} href={href} onClick={onClick} aria-label="Quasar home">
+  return <a className={cn('inline-flex items-center gap-2.5 text-[17px] font-extrabold tracking-tight text-foreground no-underline hover:no-underline', className)} href={withBase(href)} onClick={onClick} aria-label="Quasar home">
     <BrandMark size={markSize} />
     {!compact && <span>Quasar</span>}
   </a>;
@@ -295,9 +297,9 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
         </div>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" tooltip={displayName} onClick={() => setAccount(true)} aria-haspopup="dialog" aria-label={[displayName, context.school?.name ?? context.user.email, ownStatus && statusText(ownStatus)].filter(Boolean).join(', ')} className="h-14 rounded-2xl bg-card px-2.5 shadow-card ring-1 ring-foreground/[0.06] hover:bg-muted group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-full group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none group-data-[collapsible=icon]:ring-0">
+            <SidebarMenuButton size="lg" tooltip={displayName} onClick={() => setAccount(true)} aria-haspopup="dialog" aria-label={[displayName, context.school?.name ?? (context.user.webgfaEmail ?? context.user.email), ownStatus && statusText(ownStatus)].filter(Boolean).join(', ')} className="h-14 rounded-2xl bg-card px-2.5 shadow-card ring-1 ring-foreground/[0.06] hover:bg-muted group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-full group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none group-data-[collapsible=icon]:ring-0">
               <UserAvatar user={context.user} className="size-8" />
-              <span className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden"><strong className="truncate text-[13.5px] font-bold">{displayName}</strong><span className="truncate text-xs text-muted-foreground">{context.school?.name ?? context.user.email}</span></span>
+              <span className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden"><strong className="truncate text-[13.5px] font-bold">{displayName}</strong><span className="truncate text-xs text-muted-foreground">{context.school?.name ?? (context.user.webgfaEmail ?? context.user.email)}</span></span>
               <Icon name="settings" size={16} className="text-muted-foreground group-data-[collapsible=icon]:hidden" />
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -342,13 +344,13 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
       <SheetContent side="right" className="gap-0 border-l-0 p-0 text-foreground shadow-pop data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader className="border-b px-5 py-4">
           <SheetTitle className="text-[17px] font-bold">Account</SheetTitle>
-          <SheetDescription className="sr-only">Your profile, status, appearance, notifications, betas and sign-out.</SheetDescription>
+          <SheetDescription className="sr-only">{IN_WEBGFA ? 'Your profile, status, appearance, notifications, betas and sign-in.' : 'Your profile, status, appearance, notifications, betas and sign-out.'}</SheetDescription>
         </SheetHeader>
         {/* auto-rows-max: the summary hides its overflow, so without it the rows would share the fixed height and clip instead of scrolling. */}
         <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <div data-attention-zone="account-profile" className="flex items-center gap-3.5">
             <UserAvatar user={context.user} size="lg" />
-            <div className="min-w-0"><strong className="block truncate text-[16px] font-bold">{displayName}</strong><Hint className="truncate">{context.user.fullName}</Hint><Hint className="truncate">{context.user.email}</Hint></div>
+            <div className="min-w-0"><strong className="block truncate text-[16px] font-bold">{displayName}</strong><Hint className="truncate">{context.user.fullName}</Hint><Hint className="truncate">{(context.user.webgfaEmail ?? context.user.email)}</Hint></div>
             <AttentionGap zone="account-profile" minWidth={96} className="flex-1 self-stretch" />
           </div>
           {/* Status indicators: your status under your name, like Discord's. */}
@@ -359,7 +361,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
             <div><dt className="text-muted-foreground">School</dt><dd className="text-right font-semibold">{context.school?.name ?? 'Not chosen yet'}</dd></div>
             {context.school && <div><dt className="text-muted-foreground">Verification</dt><dd className="text-right font-semibold">{context.community?.verification.status === 'verified' ? 'Verified' : context.community?.verification.status === 'pending' ? 'Under review' : 'Not verified'}</dd></div>}
             <div><dt className="text-muted-foreground">Sync</dt><dd className="text-right font-semibold">{statusLabel(sync)}</dd></div>
-            <div><dt className="text-muted-foreground">Works offline</dt><dd className="text-right font-semibold">{session.offlineReady === true ? 'Yes, on this device' : session.offlineReady === null ? 'Getting ready…' : session.offlineSupported ? 'Not yet' : 'Not in this browser'}</dd></div>
+            <div><dt className="text-muted-foreground">Works offline</dt><dd className="text-right font-semibold">{IN_WEBGFA ? 'Not inside WebGFA' : session.offlineReady === true ? 'Yes, on this device' : session.offlineReady === null ? 'Getting ready…' : session.offlineSupported ? 'Not yet' : 'Not in this browser'}</dd></div>
             {session.storagePersistent === false && <div><dt className="text-muted-foreground">Device storage</dt><dd className="text-right font-semibold">The browser may clear it if space runs low</dd></div>}
           </dl>
           {(gradeSettings || schoolSwitch) && <div className="grid gap-3"><Eyebrow>School</Eyebrow>{gradeSettings}{schoolSwitch}</div>}
@@ -370,12 +372,15 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           <AiAccountBlock />
           <BetasButton accountId={context.user.id} betas={context.betas ?? []} online={online} onChanged={session.initialize} />
           <div className="grid gap-2 border-t pt-5">
-            <Button icon="info" onClick={() => { window.location.assign('/help'); }}>Help and FAQ</Button>
+            <Button icon="info" onClick={() => { window.location.assign(withBase('/help')); }}>Help and FAQ</Button>
             {/* A context saved before staff roles has no `staff` (see CONTEXT_VERSION); the owner still has isAdmin. */}
-            {(context.isAdmin || !!context.staff) && <Button icon="inbox" onClick={() => { window.location.assign('/admin'); }}>Open support admin</Button>}
-            <Button icon="logout" variant="secondary" disabled={session.logout.pending || !online || session.writing} title={!online ? 'Connect to the internet to sign out safely.' : undefined} onClick={() => { setAccount(false); session.requestLogout(); }}>Sign out</Button>
-            {!online && <Hint>Signing out removes this account’s saved data from this device, so it needs a connection to make sure everything is uploaded first.</Hint>}
-            {snapshot && snapshot.pending > 0 && online && <Hint>{snapshot.pending === 1 ? '1 change is' : `${snapshot.pending} changes are`} still waiting to sync. You will be asked what to do with them.</Hint>}
+            {/* The support tools need a recent Google sign-in, which the WebGFA tool never has. */}
+            {!IN_WEBGFA && (context.isAdmin || !!context.staff) && <Button icon="inbox" onClick={() => { window.location.assign('/admin'); }}>Open support admin</Button>}
+            {IN_WEBGFA ? <WebgfaSignOutHint /> : <>
+              <Button icon="logout" variant="secondary" disabled={session.logout.pending || !online || session.writing} title={!online ? 'Connect to the internet to sign out safely.' : undefined} onClick={() => { setAccount(false); session.requestLogout(); }}>Sign out</Button>
+              {!online && <Hint>Signing out removes this account’s saved data from this device, so it needs a connection to make sure everything is uploaded first.</Hint>}
+              {snapshot && snapshot.pending > 0 && online && <Hint>{snapshot.pending === 1 ? '1 change is' : `${snapshot.pending} changes are`} still waiting to sync. You will be asked what to do with them.</Hint>}
+            </>}
           </div>
         </div>
       </SheetContent>

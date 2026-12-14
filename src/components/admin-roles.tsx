@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import { useEffect, useState } from 'react';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { browserTimeZone, formatDate, formatTime, instantParts } from '@/lib/format';
@@ -59,7 +60,7 @@ function RoleCard({ role, permissions, schoolName, preview = false }: { role: St
         <li className="flex items-start gap-2"><Icon name="check" size={14} className="mt-0.5 text-muted-foreground" />Publish announcements to the school board</li>
       </>}
     </ul>
-    {!preview && role === 'chat-moderation' && scoped && <a className="justify-self-start text-sm font-semibold text-primary underline underline-offset-4" href="/messages?room=school">Open school chat</a>}
+    {!preview && role === 'chat-moderation' && scoped && <a className="justify-self-start text-sm font-semibold text-primary underline underline-offset-4" href={withBase('/messages?room=school')}>Open school chat</a>}
   </Panel>;
 }
 

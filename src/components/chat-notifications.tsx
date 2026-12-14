@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '@/client/api';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
 import { enablePush, loadPushSettings, pushSupported, rememberEnrollment, pushStorageKey, type PushServer } from './notification-settings';
 import { Button, Callout, Chip, Hint, Modal, Spacer } from './primitives';
 
@@ -18,7 +19,8 @@ const SNOOZE_MS = 24 * 60 * 60_000;
 export type NudgeReason = 'unsupported' | 'denied' | 'permission' | 'unsubscribed' | 'switched-off';
 
 export function nudgeReason({ supported, config, permission, enrolled, chatPush }: { supported: boolean; config: { enabled: boolean } | null; permission: NotificationPermission; enrolled: boolean | null; chatPush: boolean }): NudgeReason | null {
-  if (!config?.enabled) return null;
+  // Inside WebGFA push is never available (no service worker), so there is nothing the student could turn on here.
+  if (!config?.enabled || IN_WEBGFA) return null;
   if (!supported) return 'unsupported';
   if (permission === 'denied') return 'denied';
   if (!chatPush) return 'switched-off';
@@ -61,7 +63,7 @@ export function useChatNotifications(accountId: string, online: boolean, chatPus
     setConfig(null); setEnrolled(null); setError('');
     if (supported) setPermission(Notification.permission);
     if (!online) return;
-    void loadPushSettings(accountId, pushServer, supported ? () => navigator.serviceWorker.register('/sw.js') : null, (next) => { if (alive) setConfig(next); })
+    void loadPushSettings(accountId, pushServer, supported ? () => navigator.serviceWorker.register(withBase('/sw.js')) : null, (next) => { if (alive) setConfig(next); })
       .then((endpoint) => { if (alive && endpoint !== undefined) { rememberEnrollment(pushStorageKey(accountId), endpoint); setEnrolled(endpoint !== null); } })
       .catch(() => { if (alive) setEnrolled(false); });
     return () => { alive = false; };

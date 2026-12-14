@@ -1,3 +1,5 @@
+import { withBase } from '@/lib/base-path';
+import { WEBGFA_SUB_PREFIX, webgfaProfile } from './webgfa';
 import { materializePersonalSchedule } from '@/domain/legacy-personal-schedule';
 import { randomUUID, createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
@@ -31,7 +33,8 @@ export type User = { id: string; email: string; displayName: string; fullName: s
   /** Account → Look: how Today's Now card shows the next class (src/lib/now-split.ts). */
   nowCard: NowCardStyle;
   /** `nowCard === 'split'`, for a tab still running the build from when this was an on/off switch. */
-  nowSplit: boolean };
+  nowSplit: boolean;
+  webgfaUsername?: string; webgfaEmail?: string };
 /** users.now_card holds the card style as a number, as users.now_split did, whose column began as the split card's on/off switch. */
 const NOW_CARD_COLUMN: Record<NowCardStyle, number> = { classic: 0, split: 1, block: 2 };
 const nowCardOf = (stored: number): NowCardStyle => NOW_CARD_STYLES.find(style => NOW_CARD_COLUMN[style] === stored) ?? 'block';
@@ -43,10 +46,10 @@ export type School = { id: string; name: string; location: string; schedule: Sch
 /** What a school search returns: enough to pick a school, without its schedule (fetch that with `school(id)`). */
 export type SchoolSummary = Omit<School, 'schedule' | 'emailDomains' | 'feedPlatforms' | 'schedulePlatforms' | 'logo'>;
 /** The address of a school's published logo. The version changes with every new logo, so a browser may keep each one. */
-export const schoolLogoUrl = (schoolId: string, version: number | null | undefined): string | null => version ? `/api/school-logos/${schoolId}?v=${version}` : null;
+export const schoolLogoUrl = (schoolId: string, version: number | null | undefined): string | null => version ? withBase(`/api/school-logos/${schoolId}?v=${version}`) : null;
 /** The published logo's version for school row `s`, for schoolFromRow; NULL when the school has no logo. */
 const LOGO_VERSION = '(SELECT l.version FROM school_logos l WHERE l.school_id=s.id AND l.image IS NOT NULL) logo_version';
-type UserRow = { id: string; email: string; display_name: string; full_name: string; school_id: string | null; reviewed_version: number | null; google_name: string | null;
+type UserRow = { id: string; google_sub: string; email: string; display_name: string; full_name: string; school_id: string | null; reviewed_version: number | null; google_name: string | null;
   google_picture: string | null; avatar_version: number | null; avatar_hidden: number | null; avatar_mime: string | null; now_card: number };
 /** Uploaded pictures are small: the client resizes to 256 px and encodes as JPEG or WebP before sending (§13). */
 export const AVATAR_MAX_BYTES = 200_000;
@@ -196,7 +199,8 @@ export class Service {
     const row = this.db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
     if (!row) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     return { id: row.id, email: row.email, displayName: row.display_name, fullName: row.full_name, schoolId: row.school_id, suggestedNames: suggestNames(row.google_name ?? '', row.email),
-      avatar: avatarUrl(row), avatarSource: row.avatar_hidden ? 'none' : row.avatar_version ? 'upload' : usableGooglePicture(row.google_picture) ? 'google' : 'none', hasGooglePicture: usableGooglePicture(row.google_picture), nowCard: nowCardOf(row.now_card), nowSplit: nowCardOf(row.now_card) === 'split' };
+      avatar: avatarUrl(row), avatarSource: row.avatar_hidden ? 'none' : row.avatar_version ? 'upload' : usableGooglePicture(row.google_picture) ? 'google' : 'none', hasGooglePicture: usableGooglePicture(row.google_picture), nowCard: nowCardOf(row.now_card), nowSplit: nowCardOf(row.now_card) === 'split',
+      ...(row.google_sub.startsWith(WEBGFA_SUB_PREFIX) ? webgfaProfile(this.db, row.id) : {}) };
   }
   /* ---------- Profile pictures (docs/CHAT.md §13) ---------- */
 

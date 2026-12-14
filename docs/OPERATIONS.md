@@ -116,6 +116,8 @@ Set the VAPID variables in `.env.local` (see `.env.example`). Keep the private k
 
 The existing host now uses persistent user services `quasar.service` and `quasar-worker.service`, with unit files in `deploy/systemd/`. Inspect with `systemctl --user status`, and restart both after a verified build. The worker runs from source while the web service runs the built `.next` output, so after updating the checkout, build first and then restart both together; a worker restarted alone on newer source applies that source's migrations under the older web bundle (they are written to stay backward compatible, but keep the two in step). Cloudflare Tunnel forwards `quasar.ziona.dev` to loopback port 3003. Quasar's Tailscale route has been removed; other services' routes remain unchanged.
 
+The same checkout can also hold the WebGFA tool build in `.next-webgfa` (`npm run build:webgfa`), served by `quasar-webgfa.service` on loopback port 3013; see [WebGFA](WEBGFA.md). The two builds are independent: `npm run build` only rewrites `.next` and `npm run build:webgfa` only rewrites `.next-webgfa`, so a normal deploy is unchanged. When the tool is installed, rebuild and restart it alongside the main service so both run the same source and migrations.
+
 ## Upgrading an existing installation to Quasar
 
 New installations use `quasar.sqlite`, `quasar-data`, and `QUASAR_STANDALONE=1`. Existing installations must keep `DATABASE_PATH` pointing to their current database until it is migrated using the backup and restoration procedure above. The local environment file retains that explicit path. Do not rename a live SQLite file.
