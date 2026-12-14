@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import { randomUUID } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
@@ -90,7 +91,7 @@ export class SchoolLogoService {
       if (!thresholds.has(schoolId)) thresholds.set(schoolId, voteThreshold(this.verifiedMembers(schoolId)));
       return thresholds.get(schoolId)!;
     };
-    return rows.map((row) => ({ id: row.id, schoolId: row.school_id, schoolName: row.school_name, proposerId: row.proposer_id, proposerName: row.proposer_name, image: `/api/school-logos/proposals/${row.id}`,
+    return rows.map((row) => ({ id: row.id, schoolId: row.school_id, schoolName: row.school_name, proposerId: row.proposer_id, proposerName: row.proposer_name, image: withBase(`/api/school-logos/proposals/${row.id}`),
       status: row.status, createdAt: row.created_at, closedAt: row.closed_at, votesFor: row.votes_for, votesAgainst: row.votes_against,
       threshold: row.status !== 'open' && row.tally_threshold !== null ? row.tally_threshold : live(row.school_id), myVote: row.my_vote, byStaff: row.actor_id !== null, request: row.request === 1 }));
   }

@@ -1,3 +1,4 @@
+import { withBase, withoutBase } from '@/lib/base-path';
 import { ANALYTICS_ENDPOINT, ANALYTICS_PAGES, VITAL_NAMES, analyticsEventSchema, type AnalyticsEvent, type AnalyticsPage, type VitalName } from '@/domain/analytics';
 import { routeFromLocation, viewFromSegment } from '@/lib/routes';
 
@@ -25,7 +26,7 @@ const VITALS = new Set<string>(VITAL_NAMES);
  * else, including a path with more than one segment, is `other`.
  */
 export function pageForLocation(location: { pathname: string; hash?: string }): AnalyticsPage {
-  const segments = location.pathname.split('/').filter(Boolean);
+  const segments = withoutBase(location.pathname).split('/').filter(Boolean);
   if (segments.length > 1) return 'other';
   const [segment] = segments;
   if (segment && OTHER_PAGES.has(segment)) return segment as AnalyticsPage;
@@ -209,10 +210,10 @@ interface SendEnv {
 export function sendBatch(json: string, env: SendEnv = browserSendEnv()): void {
   if (env.onLine === false) return;
   try {
-    if (env.sendBeacon?.(ANALYTICS_ENDPOINT, new Blob([json], { type: 'text/plain' }))) return;
+    if (env.sendBeacon?.(withBase(ANALYTICS_ENDPOINT), new Blob([json], { type: 'text/plain' }))) return;
   } catch { /* fall through to fetch */ }
   try {
-    void env.fetch?.(ANALYTICS_ENDPOINT, { method: 'POST', body: json, keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'text/plain' } }).catch(() => undefined);
+    void env.fetch?.(withBase(ANALYTICS_ENDPOINT), { method: 'POST', body: json, keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'text/plain' } }).catch(() => undefined);
   } catch { /* dropped on purpose */ }
 }
 

@@ -1,3 +1,7 @@
+import { selectedWorkspace, workspaceSession } from './account-links';
+import { headers } from 'next/headers';
+import { IN_WEBGFA } from '@/lib/base-path';
+import { attachGoogleLogin, authFromBridge, readBridge } from './webgfa';
 import { getServerSession, type NextAuthOptions, type Session } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { verifyEmailCode } from './email-signup';
@@ -41,7 +45,7 @@ export const authOptions: NextAuthOptions = {
         return '/?error=EmailAccount';
       }
       // A suspended account is sent back to the landing page, which explains `?error=Suspended` (src/lib/sign-in.ts).
-      const suspended = profile.sub ? getDb().prepare('SELECT 1 FROM users WHERE google_sub=? AND suspended_at IS NOT NULL').get(profile.sub) : undefined;
+      const suspended = profile.sub ? getDb().prepare('SELECT 1 FROM users WHERE suspended_at IS NOT NULL AND (google_sub=? OR id=(SELECT user_id FROM google_logins WHERE google_sub=?))').get(profile.sub, profile.sub) : undefined;
       return suspended ? '/?error=Suspended' : true;
     },
     async jwt({ token, account, profile, user }) {
@@ -57,10 +61,23 @@ export const authOptions: NextAuthOptions = {
         // The Google profile picture (docs/CHAT.md §13): kept only when it is an https URL on Google's CDN.
         const claimed = (profile as { picture?: unknown }).picture;
         const picture = typeof claimed === 'string' && claimed.length <= 1024 && usableGooglePicture(claimed) ? claimed : '';
-        db.prepare(`INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)
-          ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, google_name=excluded.google_name, google_picture=excluded.google_picture`)
-          .run(randomUUID(), profile.sub, profile.email.toLowerCase(), googleName, picture, new Date().toISOString());
-        const user = db.prepare('SELECT id, session_epoch FROM users WHERE google_sub = ?').get(profile.sub) as { id: string; session_epoch: number };
+        const sub = profile.sub;
+        const email = profile.email.toLowerCase();
+        const user = db.transaction(() => {
+          if ('email_verified' in profile && profile.email_verified === true) attachGoogleLogin(db, sub, email);
+          // A secondary Google subject always signs into the same user. It must never
+          // overwrite the primary profile or recreate the retired account.
+          const linked = db.prepare('SELECT u.id, u.session_epoch FROM google_logins g JOIN users u ON u.id=g.user_id WHERE g.google_sub=?')
+            .get(sub) as { id: string; session_epoch: number } | undefined;
+          if (linked) {
+            db.prepare('UPDATE google_logins SET email=? WHERE google_sub=?').run(email, sub);
+            return linked;
+          }
+          db.prepare(`INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, google_name=excluded.google_name, google_picture=excluded.google_picture`)
+            .run(randomUUID(), sub, email, googleName, picture, new Date().toISOString());
+          return db.prepare('SELECT id, session_epoch FROM users WHERE google_sub = ?').get(sub) as { id: string; session_epoch: number };
+        }).immediate();
         token.userId = user.id;
         // Compared with users.session_epoch on every request (getAuth), so support can end every session at once.
         token.epoch = user.session_epoch;
@@ -91,9 +108,28 @@ export async function getAuth(): Promise<Auth> {
 }
 /** Captures this request's signed session, then rechecks expiry and account revocation on every call. */
 export async function getAuthValidator(): Promise<() => Auth> {
+  const { validate, sessionKey, signedAt } = await loginContext();
+  return () => {
+    const login = validate();
+    if (!login.userId || !sessionKey) return login;
+    const userId = selectedWorkspace(getDb(), login.userId, sessionKey, signedAt);
+    return userId === login.userId ? login : { userId, authAt: null };
+  };
+}
+
+// Always use the original sign-in when verifying or connecting an account.
+export async function loginContext() {
+  if (IN_WEBGFA) {
+    const bridge = readBridge(await headers());
+    const db = getDb();
+    return { validate: () => authFromBridge(db, bridge), sessionKey: bridge.trusted ? bridge.user?.session : undefined,
+      signedAt: bridge.trusted ? bridge.user?.signedAt ?? 0 : 0, verified: bridge.trusted && !!bridge.user?.emailVerified };
+  }
   const session = await getServerSession(authOptions);
   const db = getDb();
-  return () => authFromSession(db, session);
+  const signedAt = session?.authAt ?? 0;
+  return { validate: () => authFromSession(db, session), sessionKey: session?.user?.id && signedAt ? workspaceSession(session.user.id, signedAt) : undefined,
+    signedAt, verified: true };
 }
 export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
   const userId = session?.user?.id || null;

@@ -6,6 +6,9 @@ import { GRADES, gradeLabel, scheduleForGrade, scheduleSchema, type Grade, type 
 import { browserTimeZone, formatDate, pluralize, timeZones, todayIn, weekdayOf } from '@/lib/format';
 import { applyTypicalDay, buildStarter, CYCLE_LENGTH_MAX, CYCLE_LENGTH_MIN, nextSchoolDay, parseCycleLength, starterDays, TEMPLATES, typicalDaySlots, upcomingSchoolDays, type TemplateKind } from '@/lib/templates';
 import { cn } from '@/lib/utils';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
+import { AccountLinks } from './account-link';
+import { WebgfaSignOutHint } from './webgfa';
 import type { WorkspaceContext } from './app-state';
 import { Icon } from './icon';
 import { Days, describeIssues, Periods, Preview, ScheduleEditor, ScheduleSummary, SlotsEditor } from './schedule-editor';
@@ -24,7 +27,7 @@ export const STEP_FEED = 5;
 
 /** Opens the help page in a new tab. Shown on every setup screen and in the account sheet. */
 export function HelpLink({ className }: { className?: string }) {
-  return <a href="/help" target="_blank" rel="noopener" className={cn('inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground', className)}>
+  return <a href={withBase('/help')} target="_blank" rel="noopener" className={cn('inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground', className)}>
     <Icon name="info" size={15} />Help
   </a>;
 }
@@ -70,8 +73,12 @@ export function Frame({ step, total = SETUP_STEPS, title, description, children,
   </main>;
 }
 
-/** Setup footer sign-out. The email sits in its own wrapping hint so a long school address never widens the card. */
+/**
+ * Setup footer sign-out. The email sits in its own wrapping hint so a long school address never widens the card.
+ * Inside WebGFA there is no Quasar sign-out: the WebGFA session is the session, so the footer says so instead.
+ */
 export function SignOutButton({ email, onClick, disabled }: { email?: string; onClick: () => void; disabled?: boolean }) {
+  if (IN_WEBGFA) return <WebgfaSignOutHint className="min-w-0 max-w-[36ch]" />;
   return <>
     <Button variant="ghost" size="sm" icon="logout" onClick={onClick} disabled={disabled}>Sign out</Button>
     {email && <Hint className="min-w-0 break-all">{email}</Hint>}
@@ -89,7 +96,7 @@ export function Onboarding({ context, online, sessionNotice, onRefresh, onSignOu
   const signOut = <SignOutButton email={step === 'names' ? undefined : context.user.email} onClick={onSignOut} disabled={logoutPending || !online} />;
   // Steps stay mounted while offline so a half-built schedule survives a dropped connection; only their submit buttons wait.
   // The session notice is live (a failed sign-out, refresh or sync), so it shows whenever it is set, on every step.
-  const notice = <>{!online && <Callout tone="warning" icon="alert" role="status" title="You’re offline" actions={<Button size="sm" onClick={() => void onRefresh()}>Retry connection</Button>}>Your answers are kept here. Reconnect to continue setup.</Callout>}{sessionNotice}</>;
+  const notice = <>{!online && <Callout tone="warning" icon="alert" role="status" title="You’re offline" actions={<Button size="sm" onClick={() => void onRefresh()}>Retry connection</Button>}>Your answers are kept here. Reconnect to continue setup.</Callout>}{sessionNotice}<AccountLinks accountId={context.user.id} /></>;
   const shared = { online, notice, footer: schoolSwitch ? <Button variant="ghost" onClick={schoolSwitch.onCancel}>Cancel switch</Button> : signOut };
   const open = (school: School) => { setSelected(school); setStep('choice'); };
 
@@ -126,7 +133,7 @@ function NamesStep({ user, onSaved, online, notice, footer }: StepProps & { user
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const prefilled = !user.displayName && !!suggested.fullName;
-  return <Frame step={1} title={prefilled ? 'Is this you?' : 'What should we call you?'} description={prefilled ? 'We took these from your Google account. Change anything you like.' : 'Pick a name schoolmates will see, and add your full name for verified schoolmates.'} notice={notice} footer={footer}>
+  return <Frame step={1} title={prefilled ? 'Is this you?' : 'What should we call you?'} description={prefilled ? `We took these from your ${IN_WEBGFA ? 'WebGFA' : 'Google'} account. Change anything you like.` : 'Pick a name schoolmates will see, and add your full name for verified schoolmates.'} notice={notice} footer={footer}>
     <form className="grid gap-4" onSubmit={async (event) => {
       event.preventDefault(); setPending(true); setMessage('');
       try { await api.profile.save.mutate({ accountId: user.id, displayName: displayName.trim(), fullName: fullName.trim() }); await onSaved(); }
@@ -134,7 +141,7 @@ function NamesStep({ user, onSaved, online, notice, footer }: StepProps & { user
     }}>
       <Field label="Display name" htmlFor="display-name" hint="The name schoolmates see in class lists and on your profile."><Input id="display-name" required autoFocus={!prefilled} autoComplete="nickname" maxLength={80} placeholder="Maya" value={displayName} className="h-11" onChange={(event) => setDisplayName(event.target.value)} /></Field>
       <Field label="Full name" htmlFor="full-name" hint="Only verified schoolmates see this, and only once you are verified too."><Input id="full-name" required autoComplete="name" maxLength={160} placeholder="Maya Chen" value={fullName} className="h-11" onChange={(event) => setFullName(event.target.value)} /></Field>
-      <Hint className="break-all">Signed in as {user.email}.</Hint>
+      <Hint className="break-all">{IN_WEBGFA && user.webgfaUsername ? `Signed in through WebGFA as ${user.webgfaUsername} (${user.webgfaEmail}).` : `Signed in as ${user.email}.`}</Hint>
       {message && <Callout tone="danger" icon="alert" role="alert">{message}</Callout>}
       <div><Button type="submit" variant="primary" size="lg" busy={pending} disabled={!online || !displayName.trim() || !fullName.trim()} iconRight="arrowRight" autoFocus={prefilled}>{prefilled ? 'Yes, continue' : 'Continue'}</Button></div>
     </form>
