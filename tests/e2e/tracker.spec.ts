@@ -1,4 +1,4 @@
-import { test, expect, hydrating } from './fixtures';
+import { test, expect, hydrating, mobileAccountName } from './fixtures';
 import { type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
@@ -295,7 +295,7 @@ test('school switching requires confirmation and keeps saved classes and tasks',
   await account.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   await switchSchool.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('account-switch-school.png'), animations: 'disabled' });
   await switchSchool.click();
@@ -310,7 +310,7 @@ test('school switching requires confirmation and keeps saved classes and tasks',
   await confirm.click();
   await expect(page.getByRole('button', { name: 'Edit Biology', exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   await expect(account.getByText('Maple High', { exact: true })).toBeVisible();
   await account.getByRole('button', { name: 'Close', exact: true }).click();
   await page.goto('/tasks');
@@ -704,7 +704,7 @@ test('custom accent controls persist, follow appearance and restore presets', as
   await page.goto('/');
   const sparkle = page.getByRole('link', { name: 'Quasar home', exact: true }).locator('svg > path');
   await expect(sparkle).toHaveCSS('fill', 'rgb(79, 70, 229)');
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   const hex = dialog(page).getByRole('textbox', { name: 'Custom accent hex color' });
   await hex.fill('#facc15');
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'custom');
@@ -716,7 +716,7 @@ test('custom accent controls persist, follow appearance and restore presets', as
   await expect(sparkle).toHaveCSS('fill', 'rgb(79, 70, 229)');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-accent', 'custom');
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   await expect(hex).toHaveValue('#facc15');
   await hex.fill('#zzzzzz');
   await hex.blur();
@@ -739,7 +739,7 @@ test('accent drags keep the picker still, save on release and preserve hue at bl
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
-    await page.getByRole('button', { name: width === 390 ? 'Account' : /Browser Student/, exact: width === 390 }).click();
+    await page.getByRole('button', { name: width === 390 ? mobileAccountName : /Browser Student/ }).click();
     await dialog(page).getByRole('radio', { name: 'Ocean', exact: true }).click();
     const area = dialog(page).getByRole('group', { name: 'Saturation and brightness', exact: true });
     const hex = dialog(page).getByRole('textbox', { name: 'Custom accent hex color' });
@@ -1800,7 +1800,7 @@ test('existing students choose their grade and see lunch throughout the second r
   await showWeek(page, 2);
   await expect(page.getByRole('group', { name: 'Day 10 time canvas', exact: true }).getByRole('button', { name: 'Day 10, 12:00–12:40 PM: Lunch', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   await choose(dialog(page).getByLabel('Your grade', { exact: true }), 'Grade 10');
   await expect(dialog(page).getByLabel('Your grade', { exact: true })).toHaveText('Grade 10');
   // Close the sheet explicitly rather than racing Escape against the select's dismissal.
@@ -1937,6 +1937,12 @@ test('schedule lock persists and requires approval before editing', async ({ pag
 
 test('signed-out schedule and homework demos respond without an account', async ({ page }) => {
   await page.goto('/');
+  await page.locator('.sunrise').evaluate(async (hero) => {
+    const background = getComputedStyle(hero, '::before').backgroundImage;
+    const image = new Image();
+    image.src = background.slice(5, -2);
+    await image.decode();
+  });
   const schedule = page.getByRole('region', { name: 'Try a sample schedule' });
   await schedule.getByRole('button', { name: 'Snow day' }).click();
   await expect(schedule.getByText('No school today')).toBeVisible();

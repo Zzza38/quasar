@@ -21,7 +21,7 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: url('/brand/first-light.svg') center bottom/cover no-repeat;
+    background: url('./first-light.svg') center bottom/cover no-repeat;
   }
   @media (min-aspect-ratio: 23/10) {
     .sunrise:before {
