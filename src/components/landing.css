@@ -47,19 +47,11 @@
     gap: 22px;
     align-items: start;
   }
-  .preview .text-muted-foreground {
-    color: #b9b5ce;
-  }
   .preview .bg-now-soft {
-    background: #352c50;
     color: #faf6ff;
-    box-shadow: inset 0 0 0 1px #b99bf042;
   }
   .preview ol span[style] {
     filter: brightness(1.65) saturate(0.85);
-  }
-  .preview ol button:hover {
-    background: #d5beff14;
   }
   .preview ol button:focus-visible {
     outline: 2px solid #dbcaff;
@@ -306,6 +298,16 @@
     border-color: #ffbf71;
   }
   .workspace {
+    /* The demo is always dark, even when the page is light, so the app components inside it
+       need dark tokens here. data-appearance only switches the dark: variant, not the tokens. */
+    --background: #171625;
+    --foreground: #f6f4ff;
+    --muted: #2a2640;
+    --muted-foreground: #b9b5ce;
+    --now: #b99bf0;
+    --now-soft: #352c50;
+    --now-foreground: #dccbff;
+    --ring: #dbcaff;
     color-scheme: dark;
     background: #171625;
     color: #f6f4ff;
