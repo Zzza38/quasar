@@ -1,4 +1,4 @@
-import { test, expect, hydrating } from './fixtures';
+import { test, expect, hydrating, mobileAccountName } from './fixtures';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
@@ -144,7 +144,7 @@ test('ai-tasks beta: new tasks are sorted automatically, unclear labels are revi
   await expect(edit).toHaveCount(0);
 
   // Account shows what AI runs on and offers an own key, without ever showing one.
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: mobileAccountName }).click();
   const account = page.getByRole('dialog', { name: 'Account', exact: true });
   await expect(account.getByText('Quasar’s AI')).toBeVisible();
   await expect(account.getByText(/of 20 sorts and 29 of 30 breakdowns left/)).toBeVisible();

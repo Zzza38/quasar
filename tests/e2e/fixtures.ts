@@ -1,5 +1,8 @@
 import { test as base, type Page } from '@playwright/test';
 
+// The mobile button includes the student's status when one is active.
+export const mobileAccountName = /^Account(?:, .+)?$/;
+
 /**
  * Pages arrive rendered by the server, so a control can be on screen before React has hydrated and attached its
  * handlers; typing into it that early is lost. `<html data-hydrated>` is set once the page is interactive
