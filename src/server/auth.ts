@@ -1,6 +1,7 @@
+import { selectedWorkspace, workspaceSession } from './account-links';
 import { headers } from 'next/headers';
 import { IN_WEBGFA } from '@/lib/base-path';
-import { authFromBridge, readBridge } from './webgfa';
+import { attachGoogleLogin, authFromBridge, readBridge } from './webgfa';
 import { getServerSession, type NextAuthOptions, type Session } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import { getDb, type Db } from './db';
@@ -37,9 +38,14 @@ export const authOptions: NextAuthOptions = {
         // The Google profile picture (docs/CHAT.md §13): kept only when it is an https URL on Google's CDN.
         const claimed = (profile as { picture?: unknown }).picture;
         const picture = typeof claimed === 'string' && claimed.length <= 1024 && usableGooglePicture(claimed) ? claimed : '';
-        db.prepare(`INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)
-          ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, google_name=excluded.google_name, google_picture=excluded.google_picture`)
-          .run(randomUUID(), profile.sub, profile.email.toLowerCase(), googleName, picture, new Date().toISOString());
+        const sub = profile.sub;
+        const email = profile.email.toLowerCase();
+        db.transaction(() => {
+          if ('email_verified' in profile && profile.email_verified === true) attachGoogleLogin(db, sub, email);
+          db.prepare(`INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, google_name=excluded.google_name, google_picture=excluded.google_picture`)
+            .run(randomUUID(), sub, email, googleName, picture, new Date().toISOString());
+        }).immediate();
         const user = db.prepare('SELECT id, session_epoch FROM users WHERE google_sub = ?').get(profile.sub) as { id: string; session_epoch: number };
         token.userId = user.id;
         // Compared with users.session_epoch on every request (getAuth), so support can end every session at once.
@@ -68,14 +74,28 @@ export async function getAuth(): Promise<Auth> {
 }
 /** Captures this request's signed session, then rechecks expiry and account revocation on every call. */
 export async function getAuthValidator(): Promise<() => Auth> {
+  const { validate, sessionKey, signedAt } = await loginContext();
+  return () => {
+    const login = validate();
+    if (!login.userId || !sessionKey) return login;
+    const userId = selectedWorkspace(getDb(), login.userId, sessionKey, signedAt);
+    return userId === login.userId ? login : { userId, authAt: null };
+  };
+}
+
+// Always use the original sign-in when verifying or connecting an account.
+export async function loginContext() {
   if (IN_WEBGFA) {
     const bridge = readBridge(await headers());
     const db = getDb();
-    return () => authFromBridge(db, bridge);
+    return { validate: () => authFromBridge(db, bridge), sessionKey: bridge.trusted ? bridge.user?.session : undefined,
+      signedAt: bridge.trusted ? bridge.user?.signedAt ?? 0 : 0, verified: bridge.trusted && !!bridge.user?.emailVerified };
   }
   const session = await getServerSession(authOptions);
   const db = getDb();
-  return () => authFromSession(db, session);
+  const signedAt = session?.authAt ?? 0;
+  return { validate: () => authFromSession(db, session), sessionKey: session?.user?.id && signedAt ? workspaceSession(session.user.id, signedAt) : undefined,
+    signedAt, verified: true };
 }
 export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
   const userId = session?.user?.id || null;

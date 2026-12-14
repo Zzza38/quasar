@@ -1,5 +1,5 @@
-import { withBase } from '@/lib/base-path';
-import { WEBGFA_SUB_PREFIX, webgfaProfile } from './webgfa';
+import { withBase, IN_WEBGFA } from '@/lib/base-path';
+import { webgfaProfile } from './webgfa';
 import { materializePersonalSchedule } from '@/domain/legacy-personal-schedule';
 import { randomUUID, createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
@@ -200,7 +200,7 @@ export class Service {
     if (!row) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     return { id: row.id, email: row.email, displayName: row.display_name, fullName: row.full_name, schoolId: row.school_id, suggestedNames: suggestNames(row.google_name ?? '', row.email),
       avatar: avatarUrl(row), avatarSource: row.avatar_hidden ? 'none' : row.avatar_version ? 'upload' : usableGooglePicture(row.google_picture) ? 'google' : 'none', hasGooglePicture: usableGooglePicture(row.google_picture), nowCard: nowCardOf(row.now_card), nowSplit: nowCardOf(row.now_card) === 'split',
-      ...(row.google_sub.startsWith(WEBGFA_SUB_PREFIX) ? webgfaProfile(this.db, row.id) : {}) };
+      ...(IN_WEBGFA || row.google_sub.startsWith('webgfa:') ? webgfaProfile(this.db, row.id) : {}) };
   }
   /* ---------- Profile pictures (docs/CHAT.md §13) ---------- */
 

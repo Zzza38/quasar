@@ -1,9 +1,10 @@
+import { issueGoogleCode, LinkIssue, pairGoogle, selectedWorkspace, selectWorkspace } from './account-links';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type Db } from './db';
-import { authFromBridge, bridgeOrigin, createWebgfaAccount, parseUserHeader, readBridge, webgfaKey, webgfaState } from './webgfa';
+import { attachGoogleLogin, VerifyMailbox, authFromBridge, bridgeOrigin, createWebgfaAccount, parseUserHeader, readBridge, webgfaKey, webgfaState } from './webgfa';
 import { Service } from './service';
 
 const SECRET = 'a'.repeat(64);
@@ -97,4 +98,74 @@ describe('WebGFA accounts', () => {
     const me = service.user(userId);
     expect(me).toMatchObject({ email: '', webgfaUsername: user.username, webgfaEmail: user.email, suggestedNames: { displayName: 'quasar-preview-test', fullName: 'quasar-preview-test' } });
   });
+});
+
+describe('verified Google connections', () => {
+  const verified = { ...user, email: 'student@example.org', emailVerified: true };
+  const google = (id: string, email: string) => db.prepare(
+    'INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)'
+  ).run(id, id, email, 'Preserved', '', new Date().toISOString());
+
+  it('reuses only a verified, unique Google match and keeps the original profile', () => {
+    google('101', 'Student@example.org');
+    expect(() => createWebgfaAccount(db, { ...verified, emailVerified: false })).toThrow(VerifyMailbox);
+    expect(createWebgfaAccount(db, verified)).toEqual({ userId: '101', created: false });
+    expect(db.prepare('SELECT google_name FROM users').all()).toEqual([{ google_name: 'Preserved' }]);
+    expect(() => createWebgfaAccount(db, { ...verified, id: 'another' })).toThrow(LinkIssue);
+  });
+
+  it('refuses suspended and ambiguous matches', () => {
+    google('101', verified.email);
+    db.exec("UPDATE users SET suspended_at='now'");
+    expect(() => createWebgfaAccount(db, verified)).toThrow(LinkIssue);
+    db.exec('UPDATE users SET suspended_at=NULL');
+    google('102', verified.email);
+    expect(() => createWebgfaAccount(db, verified)).toThrow(LinkIssue);
+  });
+
+  it.each([false,true])('handles Google joining later with WebGFA verification %s', emailVerified => {
+    const { userId } = createWebgfaAccount(db, { ...verified, emailVerified });
+    attachGoogleLogin(db, '101', verified.email);
+    const id = db.prepare("SELECT id FROM users WHERE google_sub='101'").pluck().get();
+    expect(id).toBe(emailVerified ? userId : undefined);
+  });
+
+  it('requires recent proof from the right account and rejects expired or revoked codes', () => {
+    const { userId } = createWebgfaAccount(db, verified);
+    google('102', 'other@example.org');
+    const now = Date.now();
+    expect(() => issueGoogleCode(db, '102', now - 610000, now)).toThrow(LinkIssue);
+    const { code, email } = issueGoogleCode(db, '102', now, now);
+    expect(() => pairGoogle(db, userId, code, verified.email, 's', now)).toThrow(LinkIssue);
+    expect(() => pairGoogle(db, userId, code, email, 's', now + 600000)).toThrow(LinkIssue);
+    db.exec("UPDATE users SET session_epoch=1 WHERE id='102'");
+    expect(() => pairGoogle(db, userId, code, email, 's', now)).toThrow(LinkIssue);
+  });
+
+  it('preserves both accounts, isolates sessions, rejects reuse and checks revocation on switches', () => {
+    google('101', verified.email);
+    createWebgfaAccount(db, verified);
+    google('102', 'other@example.org');
+    const now = Date.now();
+    const { code, email } = issueGoogleCode(db, '102', now, now);
+    pairGoogle(db, '101', code, email, 'initiator', now);
+    expect(() => pairGoogle(db, '101', code, email, 'initiator', now)).toThrow(LinkIssue);
+    expect(selectedWorkspace(db, '102', 'old', now - 1)).toBe('102');
+    expect(selectedWorkspace(db, '102', 'fresh', now + 1)).toBe('101');
+    expect(() => selectWorkspace(db, '101', 'old', now - 1, '102')).toThrow(LinkIssue);
+    selectWorkspace(db, '101', 'initiator', now - 1, '102');
+    expect(selectedWorkspace(db, '101', 'initiator', now - 1)).toBe('102');
+    expect(selectedWorkspace(db, '101', 'elsewhere', now + 1)).toBe('101');
+    db.exec("UPDATE users SET session_epoch=1 WHERE id='102'");
+    expect(selectedWorkspace(db, '101', 'initiator', now - 1)).toBe('101');
+    expect(() => selectWorkspace(db, '101', 'fresh', now + 1, '102')).toThrow(LinkIssue);
+    expect(db.prepare('SELECT count(*) FROM users').pluck().get()).toBe(2);
+  });
+});
+
+it('keeps privileged Google logins out of the bridge and secondary verification', () => {
+  db.prepare("INSERT INTO users(id,google_sub,email,created_at) VALUES('staff','102',?,?)").run(user.email, new Date().toISOString());
+  db.exec("INSERT INTO staff_roles(user_id,role,granted_at) VALUES('staff','support','today')");
+  expect(() => createWebgfaAccount(db, { ...user, emailVerified: true })).toThrow(LinkIssue);
+  expect(() => issueGoogleCode(db, 'staff', Date.now())).toThrow(LinkIssue);
 });

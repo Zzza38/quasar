@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { EmailProof } from './account-link';
 import { errorMessage } from '@/client/api';
 import { withBase } from '@/lib/base-path';
 import { signInErrorMessage } from '@/lib/sign-in';
@@ -38,6 +39,7 @@ async function readState(): Promise<GateState> {
  */
 export function WebgfaGate({ initial, message, onSignedIn }: { initial?: { screen: WebgfaScreen; username: string | null }; message?: string; onSignedIn: () => Promise<unknown> }) {
   const [state, setState] = useState<GateState>(() => initial ?? { screen: 'loading' });
+  const [verify, setVerify] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -56,6 +58,8 @@ export function WebgfaGate({ initial, message, onSignedIn }: { initial?: { scree
     try {
       const response = await fetch(withBase('/api/webgfa'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create' }) });
       const body = await response.json().catch(() => null) as { status?: string; username?: string } | null;
+      if (body?.status === 'verify') { setVerify(true); return; }
+      if (body && 'error' in body && typeof body.error === 'string') { setError(body.error); return; }
       if (body?.status === 'linked') { await onSignedIn(); return; }
       if (body?.status === 'suspended') { setState({ screen: 'suspended', username: body.username ?? null }); return; }
       if (body?.status === 'guest') { setState({ screen: 'guest', username: null }); return; }
@@ -99,6 +103,10 @@ export function WebgfaGate({ initial, message, onSignedIn }: { initial?: { scree
       Quasar keeps your schedule and homework on your WebGFA account. Log in, then open Quasar from Tools again.
     </CenteredNotice>;
   }
+  if (verify) return <CenteredNotice title="Verify your email"
+    action={<EmailProof onVerified={() => { setVerify(false); void create(); }} />}>
+    Confirm your WebGFA email to open your existing Quasar workspace.
+  </CenteredNotice>;
   return <CenteredNotice title={error ? 'Quasar couldn’t open' : 'Setting up Quasar'}
     action={error ? <Button variant="primary" busy={pending} onClick={() => void create()}>Try again</Button> : undefined}>
     {error || 'Creating your account with your WebGFA email…'}

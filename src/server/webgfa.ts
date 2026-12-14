@@ -2,9 +2,10 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { IN_WEBGFA } from '@/lib/base-path';
+import { LinkIssue, protectedAccount, pairFor } from './account-links';
 import type { Db } from './db';
 
-export type WebgfaUser = { id: string; username: string; email: string };
+export type WebgfaUser = { id: string; username: string; email: string; emailVerified?: boolean; session?: string; signedAt?: number };
 /** What WebGFA vouched for on this request. `trusted` is false unless the bridge secret matched in tool mode. */
 export type Bridge =
   | { trusted: false }
@@ -20,6 +21,9 @@ const userSchema = z.strictObject({
   // Printable text only, so the name can't smuggle control characters into logs or the support screens.
   username: z.string().min(1).max(100).regex(/^[^\p{Cc}\p{Cf}]+$/u),
   id: z.uuid(),
+  emailVerified: z.boolean().optional(),
+  signedAt: z.number().int().nonnegative().optional(),
+  session: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   email: z.email().max(254).toLowerCase(),
 });
 
@@ -77,9 +81,10 @@ export function webgfaKey(user: WebgfaUser): string {
   return user.id;
 }
 
-type AccountRow = { user_id: string; suspended_at: string | null };
+type AccountRow = { user_id: string; suspended_at: string | null; email: string; google_sub: string; staff: number };
+const accountColumns = `u.id user_id, u.suspended_at, u.email, u.google_sub, EXISTS(SELECT 1 FROM staff_roles WHERE user_id=u.id) staff`;
 function linkedAccount(db: Db, user: WebgfaUser): AccountRow | undefined {
-  return db.prepare('SELECT w.user_id, u.suspended_at FROM webgfa_accounts w JOIN users u ON u.id=w.user_id WHERE w.webgfa_key=?').get(webgfaKey(user)) as AccountRow | undefined;
+  return db.prepare(`SELECT ${accountColumns} FROM webgfa_accounts w JOIN users u ON u.id=w.user_id WHERE w.webgfa_key=?`).get(webgfaKey(user)) as AccountRow | undefined;
 }
 
 /**
@@ -96,7 +101,7 @@ export function webgfaState(db: Db, bridge: Bridge): WebgfaState {
   if (!bridge.trusted || !bridge.user) return { kind: 'guest' };
   const row = linkedAccount(db, bridge.user);
   if (!row) return { kind: 'new', username: bridge.user.username };
-  if (row.suspended_at) return { kind: 'suspended', username: bridge.user.username };
+  if (row.suspended_at || protectedAccount(row)) return { kind: 'suspended', username: bridge.user.username };
   return { kind: 'linked', userId: row.user_id, username: bridge.user.username };
 }
 
@@ -114,12 +119,25 @@ export function createWebgfaAccount(db: Db, user: WebgfaUser, now = new Date()):
   return db.transaction(() => {
     const existing = linkedAccount(db, user);
     if (existing) return { userId: existing.user_id, created: false };
+    const matches = db.prepare(`SELECT ${accountColumns} FROM users u WHERE lower(u.email)=? AND google_sub NOT LIKE 'webgfa:%' LIMIT 2`)
+      .all(user.email.toLowerCase()) as AccountRow[];
+    if (matches.length && !user.emailVerified) throw new VerifyMailbox();
+    const matched = matches[0];
+    if (matched) {
+      if (matches.length !== 1 || matched.suspended_at || protectedAccount(matched) || pairFor(db, matched.user_id)
+        || db.prepare('SELECT 1 FROM webgfa_accounts WHERE user_id=?').get(matched.user_id))
+        throw new LinkIssue('This address cannot be linked automatically. Sign in on Quasar to check the account.');
+      db.prepare('INSERT INTO webgfa_accounts(webgfa_key,user_id,username,signup_email,created_at) VALUES(?,?,?,?,?)')
+        .run(user.id, matched.user_id, user.username, user.email, now.toISOString());
+      return { userId: matched.user_id, created: false };
+    }
     const userId = randomUUID();
     const at = now.toISOString();
     // users.email is a Google identity used for owner and school permissions. Keep the signup contact separate.
     db.prepare('INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)')
       .run(userId, `${WEBGFA_SUB_PREFIX}${randomUUID()}`, '', user.username.slice(0, 160), '', at);
     db.prepare('INSERT INTO webgfa_accounts(webgfa_key,user_id,username,signup_email,created_at) VALUES(?,?,?,?,?)').run(webgfaKey(user), userId, user.username, user.email, at);
+    if (user.emailVerified) db.prepare('INSERT INTO verified_webgfa_signups VALUES(?,?)').run(userId, user.email.toLowerCase());
     return { userId, created: true };
   }).immediate();
 }
@@ -127,4 +145,18 @@ export function createWebgfaAccount(db: Db, user: WebgfaUser, now = new Date()):
 export function webgfaProfile(db: Db, userId: string) {
   return db.prepare('SELECT username AS webgfaUsername, signup_email AS webgfaEmail FROM webgfa_accounts WHERE user_id=?').get(userId) as
     { webgfaUsername: string; webgfaEmail: string } | undefined;
+}
+
+export class VerifyMailbox extends Error {}
+
+// Called inside the Google sign-in transaction, after Google has verified the address.
+export function attachGoogleLogin(db: Db, sub: string, email: string) {
+  if (protectedAccount({ google_sub: sub, email, staff: 0 }) ||
+      db.prepare('SELECT 1 FROM users WHERE google_sub=? OR lower(email)=?').get(sub, email)) return;
+  const rows = db.prepare(`SELECT ${accountColumns} FROM verified_webgfa_signups v JOIN users u ON v.user_id=u.id
+    WHERE v.email=? AND u.google_sub LIKE 'webgfa:%' LIMIT 2`).all(email) as AccountRow[];
+  const row = rows[0];
+  if (rows.length !== 1 || row.suspended_at || protectedAccount(row)) return;
+  db.prepare('UPDATE users SET google_sub=?, email=? WHERE id=?').run(sub, email, row.user_id);
+  db.prepare('DELETE FROM verified_webgfa_signups WHERE user_id=?').run(row.user_id);
 }

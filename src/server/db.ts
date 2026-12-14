@@ -1122,6 +1122,24 @@ function migrate(db: Db): void {
   analyticsTables(db);
   statusTables(db);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS verified_webgfa_signups (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS account_pairs (
+      main TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, second TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      linked_at INTEGER NOT NULL, main_epoch INTEGER NOT NULL, second_epoch INTEGER NOT NULL, initiating_session TEXT NOT NULL, CHECK(main<>second)
+    );
+    CREATE TRIGGER IF NOT EXISTS revoke_account_pair AFTER UPDATE OF session_epoch ON users
+      WHEN NEW.session_epoch <> OLD.session_epoch BEGIN
+        DELETE FROM account_pairs WHERE main=NEW.id OR second=NEW.id;
+        DELETE FROM google_pair_codes WHERE user_id=NEW.id;
+      END;
+    CREATE TABLE IF NOT EXISTS workspace_choices (
+      session TEXT PRIMARY KEY, selected TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS google_pair_codes (
+      hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS webgfa_accounts (
       webgfa_key TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
       username TEXT NOT NULL, signup_email TEXT NOT NULL, created_at TEXT NOT NULL

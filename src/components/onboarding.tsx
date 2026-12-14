@@ -7,6 +7,7 @@ import { browserTimeZone, formatDate, pluralize, timeZones, todayIn, weekdayOf }
 import { applyTypicalDay, buildStarter, CYCLE_LENGTH_MAX, CYCLE_LENGTH_MIN, nextSchoolDay, parseCycleLength, starterDays, TEMPLATES, typicalDaySlots, upcomingSchoolDays, type TemplateKind } from '@/lib/templates';
 import { cn } from '@/lib/utils';
 import { IN_WEBGFA, withBase } from '@/lib/base-path';
+import { AccountLinks } from './account-link';
 import { WebgfaSignOutHint } from './webgfa';
 import type { WorkspaceContext } from './app-state';
 import { Icon } from './icon';
@@ -95,7 +96,7 @@ export function Onboarding({ context, online, sessionNotice, onRefresh, onSignOu
   const signOut = <SignOutButton email={step === 'names' ? undefined : context.user.email} onClick={onSignOut} disabled={logoutPending || !online} />;
   // Steps stay mounted while offline so a half-built schedule survives a dropped connection; only their submit buttons wait.
   // The session notice is live (a failed sign-out, refresh or sync), so it shows whenever it is set, on every step.
-  const notice = <>{!online && <Callout tone="warning" icon="alert" role="status" title="You’re offline" actions={<Button size="sm" onClick={() => void onRefresh()}>Retry connection</Button>}>Your answers are kept here. Reconnect to continue setup.</Callout>}{sessionNotice}</>;
+  const notice = <>{!online && <Callout tone="warning" icon="alert" role="status" title="You’re offline" actions={<Button size="sm" onClick={() => void onRefresh()}>Retry connection</Button>}>Your answers are kept here. Reconnect to continue setup.</Callout>}{sessionNotice}<AccountLinks accountId={context.user.id} /></>;
   const shared = { online, notice, footer: schoolSwitch ? <Button variant="ghost" onClick={schoolSwitch.onCancel}>Cancel switch</Button> : signOut };
   const open = (school: School) => { setSelected(school); setStep('choice'); };
 
@@ -140,7 +141,7 @@ function NamesStep({ user, onSaved, online, notice, footer }: StepProps & { user
     }}>
       <Field label="Display name" htmlFor="display-name" hint="The name schoolmates see in class lists and on your profile."><Input id="display-name" required autoFocus={!prefilled} autoComplete="nickname" maxLength={80} placeholder="Maya" value={displayName} className="h-11" onChange={(event) => setDisplayName(event.target.value)} /></Field>
       <Field label="Full name" htmlFor="full-name" hint="Only verified schoolmates see this, and only once you are verified too."><Input id="full-name" required autoComplete="name" maxLength={160} placeholder="Maya Chen" value={fullName} className="h-11" onChange={(event) => setFullName(event.target.value)} /></Field>
-      <Hint className="break-all">{IN_WEBGFA ? `Signed in through WebGFA as ${user.webgfaUsername} (${user.webgfaEmail}).` : `Signed in as ${user.email}.`}</Hint>
+      <Hint className="break-all">{IN_WEBGFA && user.webgfaUsername ? `Signed in through WebGFA as ${user.webgfaUsername} (${user.webgfaEmail}).` : `Signed in as ${user.email}.`}</Hint>
       {message && <Callout tone="danger" icon="alert" role="alert">{message}</Callout>}
       <div><Button type="submit" variant="primary" size="lg" busy={pending} disabled={!online || !displayName.trim() || !fullName.trim()} iconRight="arrowRight" autoFocus={prefilled}>{prefilled ? 'Yes, continue' : 'Continue'}</Button></div>
     </form>

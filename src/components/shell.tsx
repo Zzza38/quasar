@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/t
 import type { SyncState, WorkspaceSession } from './use-workspace';
 import { OPEN_ACCOUNT_EVENT } from './setup-checklist';
 import { IN_WEBGFA, withBase } from '@/lib/base-path';
+import { AccountLinks } from './account-link';
 import { WebgfaSignOutHint } from './webgfa';
 
 const VIEW_ICONS: Record<View, IconName> = { today: 'home', schedule: 'calendar', tasks: 'tasks', classes: 'book', school: 'school', people: 'users', messages: 'message' };
@@ -369,6 +370,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           <div className="grid gap-3"><Eyebrow>Status</Eyebrow><StatusSettingsPanel /></div>
           <div className="grid gap-3"><Eyebrow>Notifications</Eyebrow><NotificationSettings accountId={context.user.id} online={online} chatPush={chatPush} onChatPush={onChatPush} /></div>
           {calendarSettings && calendarSettings(openAddFeed)}
+          <AccountLinks accountId={context.user.id} />
           <AiAccountBlock />
           <BetasButton accountId={context.user.id} betas={context.betas ?? []} online={online} onChanged={session.initialize} />
           <div className="grid gap-2 border-t pt-5">

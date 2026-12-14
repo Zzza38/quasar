@@ -2,7 +2,8 @@ import { headers } from 'next/headers';
 import { IN_WEBGFA } from '@/lib/base-path';
 import { getDb } from '@/server/db';
 import { json, refuseUnsafePost, smallJson } from '@/server/request-checks';
-import { createWebgfaAccount, readBridge, webgfaState, type WebgfaState } from '@/server/webgfa';
+import { LinkIssue } from '@/server/account-links';
+import { VerifyMailbox, createWebgfaAccount, readBridge, webgfaState, type WebgfaState } from '@/server/webgfa';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,6 +30,12 @@ export async function POST(req: Request) {
   if (!body || typeof body !== 'object' || (body as { action?: unknown }).action !== 'create') return json({ error: 'Unknown request' }, 400);
   if (!bridge.user) return json({ status: 'guest' }, 401);
   const db = getDb();
-  createWebgfaAccount(db, bridge.user);
+  try {
+    createWebgfaAccount(db, bridge.user);
+  } catch (error) {
+    if (error instanceof VerifyMailbox) return json({ status: 'verify' }, 409);
+    if (error instanceof LinkIssue) return json({ error: error.message }, 409);
+    throw error;
+  }
   return json(publicState(webgfaState(db, bridge)));
 }
