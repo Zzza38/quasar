@@ -1,5 +1,5 @@
 import { issueGoogleCode, LinkIssue, pairGoogle, selectedWorkspace, selectWorkspace } from './account-links';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ const tool = { tool: true, secret: SECRET };
 let dir: string;
 let db: Db;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'quasar-webgfa-')); db = openDatabase(join(dir, 'test.sqlite')); });
-afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 describe('the WebGFA bridge', () => {
   it('trusts the headers only in tool mode with the matching secret', () => {
@@ -134,6 +134,28 @@ describe('verified Google connections', () => {
     attachGoogleLogin(db, '101', verified.email);
     const id = db.prepare("SELECT id FROM users WHERE google_sub='101'").pluck().get();
     expect(id).toBe(emailVerified ? userId : undefined);
+  });
+
+  it.each(['email', 'subject', 'staff'])('explains a protected Google sign-in by %s only to its recent login', protection => {
+    google('101', verified.email);
+    if (protection === 'email') vi.stubEnv('OWNER_EMAIL', 'Student@example.org');
+    if (protection === 'subject') vi.stubEnv('OWNER_GOOGLE_SUB', '101');
+    if (protection === 'staff') db.exec("INSERT INTO staff_roles(user_id,role,granted_at) VALUES('101','support','today')");
+    const now = Date.now();
+    expect(() => issueGoogleCode(db, '101', now, now)).toThrow(/owner and staff.*Choose another Google account/);
+    expect(() => issueGoogleCode(db, '101', now - 610000, now)).toThrow(/Sign in with Google again/);
+    expect(() => pairGoogle(db, '101', 'bad', verified.email, 'session')).toThrow('This account cannot be connected.');
+    expect(db.prepare('SELECT count(*) FROM google_pair_codes').pluck().get()).toBe(0);
+  });
+
+  it('gives different instructions for email-only and already connected sign-ins', () => {
+    google('email:101', 'other@example.org');
+    google('102', verified.email);
+    createWebgfaAccount(db, verified);
+    const now = Date.now();
+    expect(() => issueGoogleCode(db, 'email:101', now, now)).toThrow(/need a Google sign-in/);
+    expect(() => issueGoogleCode(db, '102', now, now)).toThrow(/already connected.*Choose another Google account/);
+    expect(db.prepare('SELECT count(*) FROM google_pair_codes').pluck().get()).toBe(0);
   });
 
   it('requires recent proof from the right account and rejects expired or revoked codes', () => {

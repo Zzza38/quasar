@@ -51,6 +51,7 @@ export function VerifyGoogle({ email }: { email: string | null }) {
 export function EmailProof({ onVerified }: { onVerified: () => void }) {
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
+  const [recipient, setRecipient] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function check(action: 'send' | 'verify') {
@@ -61,14 +62,21 @@ export function EmailProof({ onVerified }: { onVerified: () => void }) {
       });
       if (!response.ok) throw new Error(await response.text());
       const body = await response.json();
-      if (body.sent) { setSent(true); setCode(''); }
+      if (body.sent) { setRecipient(body.email || ''); setSent(true); setCode(''); }
       else if (body.verified) onVerified();
     } catch (err) { setError(message(err)); }
     finally { setPending(false); }
   }
   return <div className="grid gap-3">
+    {!sent && <Hint>Tap <strong>Send code</strong>. WebGFA will email a 6-digit code to the address you use for WebGFA.</Hint>}
     {sent && <>
-      <Input aria-label="Verification code" placeholder="Six-digit email code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={event => setCode(event.target.value)} />
+      <ol className="list-decimal space-y-2 pl-5 text-left text-sm [overflow-wrap:anywhere]" aria-live="polite">
+        <li>Keep this tab open. In another tab, open {recipient ? <strong>{recipient}</strong> : 'the inbox for your WebGFA email'}.</li>
+        <li>Find the newest email from <strong>WebGFA</strong> called <strong>“Verify your email for Quasar”</strong>.</li>
+        <li>Come back here, enter the 6 digits from that email and tap <strong>Verify email</strong>. The code expires in 15 minutes.</li>
+      </ol>
+      <Hint>Can’t find it? In Gmail, tap <strong>More</strong> in the left menu, then <strong>Spam</strong>. Open the WebGFA email you requested and tap <strong>Report not spam</strong>. It will move to your inbox.</Hint>
+      <Input aria-label="Verification code" placeholder="6-digit code from WebGFA" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
       <Button variant="primary" busy={pending} disabled={code.length !== 6} onClick={() => void check('verify')}>Verify email</Button>
     </>}
     <Button busy={pending} onClick={() => void check('send')}>{sent ? 'Send another code' : 'Send code'}</Button>
@@ -130,10 +138,10 @@ export function AccountLinks({ accountId }: { accountId: string }) {
     </> : status.logins.length ? <Hint>One account. Additional Google sign-in: {status.logins.join(', ')}</Hint>
     : !open ? <Button onClick={() => setOpen(true)}>Connect another Google account</Button>
       : !status.verified ? <>
-        <Hint>Confirm your WebGFA email first.</Hint>
+        <Hint>First, verify your WebGFA email. Then you can connect your other Google account.</Hint>
         <EmailProof onVerified={() => setStatus({ ...status, verified: true })} />
       </> : <>
-        <Hint>Verify the other Google account in Quasar, then enter its email and one-time code here. Both logins will have access to both workspaces and can permanently merge them.</Hint>
+        <Hint>Tap Verify with Google and choose the other Google account. Tap Get one-time code, copy it, then come back here. Enter that Google email and paste the new code below. Both logins will have access to both workspaces and can permanently merge them.</Hint>
         <LinkButton asChild variant="secondary"><a href={status.verifyUrl} target="_blank" rel="noopener noreferrer">Verify with Google</a></LinkButton>
         <Input type="email" aria-label="Google email" placeholder="Google email" value={email} onChange={event => setEmail(event.target.value)} />
         <Input aria-label="One-time connection code" autoComplete="off" placeholder="One-time connection code" value={code} onChange={event => setCode(event.target.value)} />

@@ -60,11 +60,17 @@ export function selectWorkspace(db: Db, id: string, session: string, signedAt: n
 
 /** A code can only be minted from the Google login itself, never from a delegated workspace. */
 export function issueGoogleCode(db: Db, id: string, authAt: number | null, now = Date.now()) {
-  const user = eligible(db, id);
-  if (!authAt || now < authAt || now - authAt > lifetime || !user.email || user.google_sub.startsWith('webgfa:'))
-    throw new LinkIssue('Sign in with Google again to verify this account.');
+  // Explain restrictions only to the person who just signed in. Other flows can inspect a second account.
+  if (!authAt || now < authAt || now - authAt > lifetime)
+    throw new LinkIssue('Sign in with Google again, then tap Get one-time code within 10 minutes.');
+  const user = member(db, id);
+  if (!user || user.suspended_at) throw new LinkIssue('This Quasar account is unavailable. Choose another Google account.');
+  if (!user.email || user.google_sub.startsWith('webgfa:') || user.google_sub.startsWith('email:'))
+    throw new LinkIssue('You need a Google sign-in to get a code. Choose another Google account.');
+  if (protectedAccount(user))
+    throw new LinkIssue('Quasar owner and staff accounts cannot connect to WebGFA. Tap Choose another Google account and sign in with a regular account you own.');
   if (pairFor(db, id) || db.prepare('SELECT 1 FROM webgfa_accounts WHERE user_id=?').get(id))
-    throw new LinkIssue('This Google account is already connected.');
+    throw new LinkIssue('This Google account is already connected. Tap Choose another Google account and select one you haven’t connected yet.');
   const code = randomBytes(18).toString('base64url');
   db.prepare('DELETE FROM google_pair_codes WHERE expires_at<=? OR user_id=?').run(now, id);
   db.prepare('INSERT INTO google_pair_codes VALUES(?,?,?,?)').run(digest(code), id, user.session_epoch, now + lifetime);
