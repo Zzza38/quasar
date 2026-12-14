@@ -47,3 +47,62 @@ it('accepts proof only through the bridge and only for the displayed account', a
   expect((await post({ action: 'switch', current: userId, target: 'second' })).status).toBe(200);
   expect((await (await post({ action: 'status' })).json()).current).toBe('second');
 });
+
+it('requires a current preview for the selected workspace and rejects replay', async () => {
+  const { userId: current } = createWebgfaAccount(db, member);
+  headers.set('x-webgfa-user', Buffer.from(JSON.stringify({ ...member, emailVerified: true })).toString('base64url'));
+  db.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('second','123','other@example.org','today')");
+  const proof = issueGoogleCode(db, 'second', Date.now());
+  expect((await post({ action: 'connect', current, ...proof })).ok).toBe(true);
+  db.prepare("INSERT INTO entities VALUES('second','task','task',1,?,0)").run(JSON.stringify({
+    title: 'Read', completed: false, classId: null, notes: '', dueDate: null, dueTime: null,
+  }));
+  const plan = await (await post({ action: 'preview', current })).json();
+  expect(plan).toMatchObject({ tasks: 1, from: proof.email, into: member.email });
+  const data = { action: 'merge', current };
+  expect((await post(data)).status).toBe(400);
+  expect((await post({ ...data, token: 'wrong' })).status).toBe(409);
+  expect((await post({ ...data, token: plan.token })).ok).toBe(true);
+  expect((await post({ ...data, token: plan.token })).status).toBe(409);
+  expect(await (await post({ action: 'status' })).json()).toMatchObject({ current, paired: false, choices: [], logins: [proof.email] });
+});
+
+it('resolves both verified Google subjects and WebGFA to one profile after merging', async () => {
+  db.exec(`INSERT INTO users(id,google_sub,email,created_at) VALUES
+    ('main','100','student@example.org','today'),('second','200','other@example.org','today')`);
+  const verified = { ...member, emailVerified: true };
+  createWebgfaAccount(db, verified);
+  headers.set('x-webgfa-user', Buffer.from(JSON.stringify(verified)).toString('base64url'));
+  const proof = issueGoogleCode(db, 'second', Date.now());
+  await post({ action: 'connect', current: 'main', ...proof });
+  await post({ action: 'switch', current: 'main', target: 'second' });
+  const { token } = await (await post({ action: 'preview', current: 'second' })).json();
+  expect((await post({ action: 'merge', current: 'second', token })).ok).toBe(true);
+  const { authOptions } = await import('@/server/auth');
+  const jwt = authOptions.callbacks!.jwt!;
+  for (const [sub,email] of [['100',member.email],['200',proof.email]]) {
+    const result = await jwt({ token: {}, account: { provider: 'google', type: 'oauth', providerAccountId: sub },
+      user: { id: sub }, profile: { sub, email, email_verified: true } } as Parameters<typeof jwt>[0]);
+    expect(result.userId).toBe('second');
+  }
+  expect(db.prepare('SELECT id,email FROM users').all()).toEqual([{ id: 'second', email: proof.email }]);
+  expect(await (await post({ action: 'status' })).json()).toMatchObject({ current: 'second', paired: false, choices: [] });
+});
+
+it('remembers a verified WebGFA address when its first Google sign-in follows the merge', async () => {
+  const verified = { ...member, emailVerified: true };
+  const { userId: current } = createWebgfaAccount(db, verified);
+  headers.set('x-webgfa-user', Buffer.from(JSON.stringify(verified)).toString('base64url'));
+  db.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('second','200','other@example.org','today')");
+  const proof = issueGoogleCode(db, 'second', Date.now());
+  await post({ action: 'connect', current, ...proof });
+  await post({ action: 'switch', current, target: 'second' });
+  const { token } = await (await post({ action: 'preview', current: 'second' })).json();
+  expect((await post({ action: 'merge', current: 'second', token })).ok).toBe(true);
+  const { authOptions } = await import('@/server/auth');
+  const jwt = authOptions.callbacks!.jwt!;
+  const result = await jwt({ token: {}, account: { provider: 'google', type: 'oauth', providerAccountId: '100' },
+    user: { id: '100' }, profile: { sub: '100', email: member.email, email_verified: true } } as Parameters<typeof jwt>[0]);
+  expect(result.userId).toBe('second');
+  expect(db.prepare('SELECT id FROM users').all()).toEqual([{ id: 'second' }]);
+});

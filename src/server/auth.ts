@@ -28,7 +28,7 @@ export const authOptions: NextAuthOptions = {
     async signIn({ account, profile }) {
       if (!(account?.provider === 'google' && !!profile && 'email_verified' in profile && profile.email_verified === true)) return false;
       // A suspended account is sent back to the landing page, which explains `?error=Suspended` (src/lib/sign-in.ts).
-      const suspended = profile.sub ? getDb().prepare('SELECT 1 FROM users WHERE google_sub=? AND suspended_at IS NOT NULL').get(profile.sub) : undefined;
+      const suspended = profile.sub ? getDb().prepare('SELECT 1 FROM users WHERE suspended_at IS NOT NULL AND (google_sub=? OR id=(SELECT user_id FROM google_logins WHERE google_sub=?))').get(profile.sub, profile.sub) : undefined;
       return suspended ? '/?error=Suspended' : true;
     },
     async jwt({ token, account, profile }) {
@@ -40,13 +40,21 @@ export const authOptions: NextAuthOptions = {
         const picture = typeof claimed === 'string' && claimed.length <= 1024 && usableGooglePicture(claimed) ? claimed : '';
         const sub = profile.sub;
         const email = profile.email.toLowerCase();
-        db.transaction(() => {
+        const user = db.transaction(() => {
           if ('email_verified' in profile && profile.email_verified === true) attachGoogleLogin(db, sub, email);
+          // A secondary Google subject always signs into the same user. It must never
+          // overwrite the primary profile or recreate the retired account.
+          const linked = db.prepare('SELECT u.id, u.session_epoch FROM google_logins g JOIN users u ON u.id=g.user_id WHERE g.google_sub=?')
+            .get(sub) as { id: string; session_epoch: number } | undefined;
+          if (linked) {
+            db.prepare('UPDATE google_logins SET email=? WHERE google_sub=?').run(email, sub);
+            return linked;
+          }
           db.prepare(`INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)
             ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, google_name=excluded.google_name, google_picture=excluded.google_picture`)
             .run(randomUUID(), sub, email, googleName, picture, new Date().toISOString());
+          return db.prepare('SELECT id, session_epoch FROM users WHERE google_sub = ?').get(sub) as { id: string; session_epoch: number };
         }).immediate();
-        const user = db.prepare('SELECT id, session_epoch FROM users WHERE google_sub = ?').get(profile.sub) as { id: string; session_epoch: number };
         token.userId = user.id;
         // Compared with users.session_epoch on every request (getAuth), so support can end every session at once.
         token.epoch = user.session_epoch;

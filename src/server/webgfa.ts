@@ -119,8 +119,9 @@ export function createWebgfaAccount(db: Db, user: WebgfaUser, now = new Date()):
   return db.transaction(() => {
     const existing = linkedAccount(db, user);
     if (existing) return { userId: existing.user_id, created: false };
-    const matches = db.prepare(`SELECT ${accountColumns} FROM users u WHERE lower(u.email)=? AND google_sub NOT LIKE 'webgfa:%' LIMIT 2`)
-      .all(user.email.toLowerCase()) as AccountRow[];
+    const matches = db.prepare(`SELECT ${accountColumns} FROM users u WHERE (lower(u.email)=? AND google_sub NOT LIKE 'webgfa:%')
+      OR u.id IN (SELECT user_id FROM google_logins WHERE lower(email)=?) LIMIT 2`)
+      .all(user.email.toLowerCase(), user.email.toLowerCase()) as AccountRow[];
     if (matches.length && !user.emailVerified) throw new VerifyMailbox();
     const matched = matches[0];
     if (matched) {
@@ -152,11 +153,17 @@ export class VerifyMailbox extends Error {}
 // Called inside the Google sign-in transaction, after Google has verified the address.
 export function attachGoogleLogin(db: Db, sub: string, email: string) {
   if (protectedAccount({ google_sub: sub, email, staff: 0 }) ||
-      db.prepare('SELECT 1 FROM users WHERE google_sub=? OR lower(email)=?').get(sub, email)) return;
+      db.prepare('SELECT 1 FROM users WHERE google_sub=? OR lower(email)=?').get(sub, email) ||
+      db.prepare('SELECT 1 FROM google_logins WHERE google_sub=? OR lower(email)=?').get(sub, email)) return;
   const rows = db.prepare(`SELECT ${accountColumns} FROM verified_webgfa_signups v JOIN users u ON v.user_id=u.id
-    WHERE v.email=? AND u.google_sub LIKE 'webgfa:%' LIMIT 2`).all(email) as AccountRow[];
+    WHERE v.email=? LIMIT 2`).all(email) as AccountRow[];
   const row = rows[0];
   if (rows.length !== 1 || row.suspended_at || protectedAccount(row)) return;
-  db.prepare('UPDATE users SET google_sub=?, email=? WHERE id=?').run(sub, email, row.user_id);
+  if (row.google_sub.startsWith(WEBGFA_SUB_PREFIX)) {
+    db.prepare('UPDATE users SET google_sub=?, email=? WHERE id=?').run(sub, email, row.user_id);
+  } else {
+    // A WebGFA-only profile can merge into a Google profile before its first Google sign-in.
+    db.prepare('INSERT INTO google_logins VALUES(?,?,?)').run(sub, row.user_id, email);
+  }
   db.prepare('DELETE FROM verified_webgfa_signups WHERE user_id=?').run(row.user_id);
 }

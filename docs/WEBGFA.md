@@ -8,7 +8,15 @@ The tool uses a separate Next.js build with the same Quasar database. On first u
 
 WebGFA assigns a random UUID per account. Changing the signup address does not change that ID. A new user who recycles an old name or email receives a different ID. Quasar stores the WebGFA email at signup as `webgfa_accounts.signup_email` and shows it in Account. On first use a verified email reuses the matching Google account. Older WebGFA logins without recorded verification must confirm the mailbox with a code before matching. Without a Google match the tool creates a workspace with no Google privileges. A subsequent verified Google sign-in can adopt that workspace if WebGFA verified its signup address. Ambiguous matches, owner and staff accounts, suspended accounts and accounts already bound to someone else cannot be automatically linked.
 
-To add a second Google login, choose **Connect another Google account** in the tool during setup or in Account. Verify the second account at the regular Quasar site's `/verify-google` page. Enter its email and one-time code in WebGFA. Only use your own accounts. Each login grants access to both workspaces. Codes expire after ten minutes, require a recent Google sign-in and are stored as hashes. The two schedules, schools and histories stay separate. New logins start on the primary workspace. Switching applies to that session only. Revoking sessions on either account breaks the pairing.
+To add a second Google login, choose **Connect another Google account** in the tool during setup or in Account. Verify the second account at the regular Quasar site's `/verify-google` page. Enter its email and one-time code in WebGFA. Only use your own accounts. Each login grants access to both workspaces. Codes expire after ten minutes, require a recent Google sign-in and are stored as hashes. By default the two workspaces stay separate and new logins start on the primary workspace. Switching applies to that session only. Revoking sessions on either account breaks the pairing.
+
+### Permanent account merge
+
+Sync both accounts first. Switch to the account whose profile, school and settings you want to keep. Choose **Preview merge** to review both addresses and the active school. **Keep separate** cancels the preview. **Confirm permanent merge** combines the accounts in one transaction and removes the other user record. Both Google sign-ins and WebGFA now open the same account. There is no switcher or undo. Session revocation no longer separates the logins.
+
+The merge keeps task IDs, calendar links, reminders, recurring series and history. It combines classes and fills compatible empty periods. The selected timetable wins conflicts. Quasar supports one active school. Friends, messages, group memberships, blocks, moderation restrictions, subscriptions and connected services follow the merged user. Conversations with the same friend combine. Messages between the two accounts become a private group called Saved messages.
+
+Existing parent links expire so they cannot expose new data without consent. Create a new link after merging. Sign in again on Google devices. If both accounts have billing profiles, AI keys, Schoology connections, schedule feeds or the same calendar subscription, resolve the conflict first. A failed merge leaves both accounts unchanged.
 
 ## Proxy contract
 
