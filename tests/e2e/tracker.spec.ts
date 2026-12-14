@@ -1937,6 +1937,12 @@ test('schedule lock persists and requires approval before editing', async ({ pag
 
 test('signed-out schedule and homework demos respond without an account', async ({ page }) => {
   await page.goto('/');
+  await page.locator('.sunrise').evaluate(async (hero) => {
+    const background = getComputedStyle(hero, '::before').backgroundImage;
+    const image = new Image();
+    image.src = background.slice(5, -2);
+    await image.decode();
+  });
   const schedule = page.getByRole('region', { name: 'Try a sample schedule' });
   await schedule.getByRole('button', { name: 'Snow day' }).click();
   await expect(schedule.getByText('No school today')).toBeVisible();
