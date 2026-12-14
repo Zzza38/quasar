@@ -1,4 +1,6 @@
 import { getServerSession, type NextAuthOptions, type Session } from 'next-auth';
+import CredentialsProvider from 'next-auth/providers/credentials';
+import { verifyEmailCode } from './email-signup';
 import GoogleProvider from 'next-auth/providers/google';
 import { getDb, type Db } from './db';
 import { usableGooglePicture } from './avatars';
@@ -12,6 +14,17 @@ export const authOptions: NextAuthOptions = {
     clientId: process.env.GOOGLE_CLIENT_ID || '',
     clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
     authorization: { params: { scope: 'openid email profile', prompt: 'select_account' } }
+  }), CredentialsProvider({
+    id: 'email-code',
+    name: 'Email code',
+    credentials: { email: {}, challenge: {}, invite: {}, code: {} },
+    async authorize(credentials) {
+      let result;
+      try { result = verifyEmailCode(getDb(), credentials); }
+      catch { return null; }
+      if (typeof result === 'string') throw new Error(result);
+      return result;
+    },
   })],
   session: { strategy: 'jwt', maxAge: SESSION_MAX_AGE_MS / 1000 },
   // A failed or refused sign-in returns to the landing page, which explains the `?error=` code
@@ -22,12 +35,22 @@ export const authOptions: NextAuthOptions = {
   pages: { signIn: '/', error: '/' },
   callbacks: {
     async signIn({ account, profile }) {
+      if (account?.provider === 'email-code') return true;
       if (!(account?.provider === 'google' && !!profile && 'email_verified' in profile && profile.email_verified === true)) return false;
+      if (profile.email && getDb().prepare("SELECT 1 FROM users WHERE email=? AND google_sub LIKE 'email:%'").get(profile.email.toLowerCase())) {
+        return '/?error=EmailAccount';
+      }
       // A suspended account is sent back to the landing page, which explains `?error=Suspended` (src/lib/sign-in.ts).
       const suspended = profile.sub ? getDb().prepare('SELECT 1 FROM users WHERE google_sub=? AND suspended_at IS NOT NULL').get(profile.sub) : undefined;
       return suspended ? '/?error=Suspended' : true;
     },
-    async jwt({ token, account, profile }) {
+    async jwt({ token, account, profile, user }) {
+      if (account?.provider === 'email-code') {
+        token.userId = user.id;
+        token.epoch = (user as typeof user & { epoch: number }).epoch;
+        // Staff actions still require recent Google authentication.
+        token.emailAuthAt = Date.now();
+      }
       if (account?.provider === 'google' && profile?.sub && profile.email) {
         const db = getDb();
         const googleName = typeof profile.name === 'string' ? profile.name.trim().slice(0, 160) : '';
@@ -49,6 +72,9 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (session.user) session.user.id = typeof token.userId === 'string' ? token.userId : '';
       session.epoch = typeof token.epoch === 'number' ? token.epoch : 0;
+      if (typeof token.emailAuthAt === 'number' && Date.now() - token.emailAuthAt > SESSION_MAX_AGE_MS) {
+        session.user.id = '';
+      }
       session.authAt = typeof token.authAt === 'number' ? token.authAt : null;
       return session;
     }

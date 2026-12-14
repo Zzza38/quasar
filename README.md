@@ -21,7 +21,13 @@ npm run dev
 
 Open `http://localhost:3000`. Create a Google OAuth **Web application** client, configure its consent screen/test users, and add `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `NEXTAUTH_URL`, and a strong `NEXTAUTH_SECRET` in `.env.local`. Generate a secret with `openssl rand -base64 32`. Set `OWNER_EMAIL` to the owner's verified Google email to enable `/admin`; roles are enforced by the server. Names are entered during onboarding independently of Google profile names.
 
-Google credentials and a public domain are required for real sign-in and deployment; neither is supplied in this repository. Schedule logic and synchronization tests run without credentials.
+Google credentials are required for Google sign-in and owner access. Schedule logic and synchronization tests run without credentials.
+
+### Email signup beta
+
+Set `GMAIL_USER` to the primary Google account and `GMAIL_APP_PASSWORD` to a dedicated [Google app password](https://myaccount.google.com/apppasswords). To send from an alias, verify it in Gmail's "Send mail as" settings and set `GMAIL_FROM` to that address. Restart the server after changing these settings.
+
+Open `/?beta=email-signup` while signed out. New testers enter the private beta invite and their email address. Returning members can leave the invite blank. The server sends a six-digit code that expires in ten minutes or after five wrong guesses. A new code replaces the old one. The server allows one send per minute and five per hour per address, with a total limit of 60 per hour. Accounts created through Google still require Google sign-in.
 
 ```sh
 npm test

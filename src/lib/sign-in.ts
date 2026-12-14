@@ -8,6 +8,7 @@
 export function signInErrorMessage(code: string | null): string | null {
   if (!code) return null;
   if (code === 'AccessDenied') return 'Google hasn’t verified the email address on that account, so Quasar can’t sign you in with it. Verify it with Google, or continue with a different Google account.';
+  if (code === 'EmailAccount') return 'This account uses email codes. Continue with email to sign in.';
   if (code === 'Suspended') return 'Support suspended this account. Contact support if you think this is a mistake.';
   if (code === 'Configuration') return 'Sign-in isn’t working right now. Please try again later.';
   return 'Sign-in didn’t finish. Try again, or continue with a different Google account.';

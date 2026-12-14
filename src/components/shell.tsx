@@ -14,7 +14,7 @@ import type { NowCardStyle } from '@/lib/now-split';
 import { NotificationSettings } from './notification-settings';
 import { Button, Callout, Eyebrow, Hint, Modal, Spacer } from './primitives';
 import { AvatarSettings } from './avatar-settings';
-import { BetasButton, useBeta } from './betas';
+import { Beta, BetasButton, useBeta } from './betas';
 import { AI_BETA } from '@/domain/ai';
 import { AiSettings } from './ai-tasks';
 import { OwnStatusRow, StatusSettingsPanel, avatarStatus, useOwnStatus } from './status';
@@ -368,6 +368,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           <div className="grid gap-3"><Eyebrow>Notifications</Eyebrow><NotificationSettings accountId={context.user.id} online={online} chatPush={chatPush} onChatPush={onChatPush} /></div>
           {calendarSettings && calendarSettings(openAddFeed)}
           <AiAccountBlock />
+          <Beta id="email-signup"><Hint>Signing in with email on another device? Use <a className="underline" href="/?beta=email-signup">the email signup link</a> and leave the invite blank.</Hint></Beta>
           <BetasButton accountId={context.user.id} betas={context.betas ?? []} online={online} onChanged={session.initialize} />
           <div className="grid gap-2 border-t pt-5">
             <Button icon="info" onClick={() => { window.location.assign('/help'); }}>Help and FAQ</Button>
