@@ -1,4 +1,4 @@
-import { test, expect, hydrating } from './fixtures';
+import { test, expect, hydrating, mobileAccountName } from './fixtures';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
@@ -58,7 +58,7 @@ test('betas: one from the beta list shows its code to the owner; a member joins 
   // The member types a wrong code, then the right one in another case and spacing.
   const member = await signedIn(browser, f.member, true);
   await member.goto('/');
-  await member.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   await member.getByRole('dialog', { name: 'Account', exact: true }).getByRole('button', { name: /^Betas/ }).click();
   const account = member.getByRole('dialog', { name: 'Betas', exact: true });
   const code = account.getByRole('textbox', { name: 'Beta code' });
@@ -103,7 +103,7 @@ test('betas: one from the beta list shows its code to the owner; a member joins 
   await expect(mine.getByText(name)).toBeVisible();
   await member.goto('/schedule?beta=off');
   await expect(member).toHaveURL(/\/schedule$/);
-  await member.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   await member.getByRole('dialog', { name: 'Account', exact: true }).getByRole('button', { name: /^Betas/ }).click();
   await expect(account.getByRole('textbox', { name: 'Beta code' })).toBeVisible();
   await expect(account.getByRole('list', { name: 'Your betas' })).toHaveCount(0);
@@ -118,7 +118,7 @@ test('betas popup: a member opens Betas from Account and joins a public beta wit
 
   const member = await signedIn(browser, f.member, true);
   await member.goto('/');
-  await member.getByRole('button', { name: /^Account(?:, .+)?$/ }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   const account = member.getByRole('dialog', { name: 'Account', exact: true });
   // Account has a single Betas row; the code field and the public list live in the popup.
   await expect(account.getByRole('textbox', { name: 'Beta code' })).toHaveCount(0);
