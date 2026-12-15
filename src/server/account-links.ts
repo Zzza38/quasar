@@ -3,6 +3,9 @@ import type { Db } from './db';
 
 export class LinkIssue extends Error {}
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+// Pre-rollout codes were consent to pairing only. Domain-separate new proofs so
+// neither an old tab nor a previously issued code can opt someone into merging.
+const mergeDigest = (code: string) => digest('permanent-merge-v1:' + code);
 const lifetime = 10 * 60_000;
 type Member = { id: string; email: string; google_sub: string; session_epoch: number; suspended_at: string | null; staff: number };
 
@@ -18,7 +21,8 @@ export function protectedAccount(row: Pick<Member, 'staff' | 'email' | 'google_s
 
 function eligible(db: Db, id: string) {
   const row = member(db, id);
-  if (!row || row.suspended_at || protectedAccount(row)) throw new LinkIssue('This account cannot be connected.');
+  if (!row || row.suspended_at || protectedAccount(row) ||
+      db.prepare('SELECT 1 FROM owner_webgfa_merges WHERE owner=?').get(id)) throw new LinkIssue('This account cannot be connected.');
   return row;
 }
 
@@ -60,6 +64,10 @@ export function selectWorkspace(db: Db, id: string, session: string, signedAt: n
 
 /** A code can only be minted from the Google login itself, never from a delegated workspace. */
 export function issueGoogleCode(db: Db, id: string, authAt: number | null, now = Date.now()) {
+  return db.transaction(() => mintGoogleCode(db, id, authAt, now)).immediate();
+}
+
+function mintGoogleCode(db: Db, id: string, authAt: number | null, now: number) {
   // Explain restrictions only to the person who just signed in. Other flows can inspect a second account.
   if (!authAt || now < authAt || now - authAt > lifetime)
     throw new LinkIssue('Sign in with Google again, then tap Get one-time code within 10 minutes.');
@@ -73,7 +81,7 @@ export function issueGoogleCode(db: Db, id: string, authAt: number | null, now =
     throw new LinkIssue('This Google account is already connected. Tap Choose another Google account and select one you haven’t connected yet.');
   const code = randomBytes(18).toString('base64url');
   db.prepare('DELETE FROM google_pair_codes WHERE expires_at<=? OR user_id=?').run(now, id);
-  db.prepare('INSERT INTO google_pair_codes VALUES(?,?,?,?)').run(digest(code), id, user.session_epoch, now + lifetime);
+  db.prepare('INSERT INTO google_pair_codes VALUES(?,?,?,?)').run(mergeDigest(code), id, user.session_epoch, now + lifetime);
   return { code, email: user.email };
 }
 
@@ -82,8 +90,8 @@ export function pairGoogle(db: Db, main: string, code: string, expectedEmail: st
     const primary = eligible(db, main);
     if (db.prepare('SELECT 1 FROM owner_workspace_access WHERE main=? AND expires_at>?').get(main, now))
       throw new LinkIssue('Disconnect your Quasar owner workspace before connecting another Google account.');
-    const proof = db.prepare('SELECT user_id,epoch FROM google_pair_codes WHERE hash=? AND expires_at>?').get(digest(code), now) as { user_id: string; epoch: number } | undefined;
-    if (!proof) throw new LinkIssue('This code is invalid or expired.');
+    const proof = db.prepare('SELECT user_id,epoch FROM google_pair_codes WHERE hash=? AND expires_at>?').get(mergeDigest(code), now) as { user_id: string; epoch: number } | undefined;
+    if (!proof) throw new LinkIssue('This code is invalid, expired or from the old connection flow. Get a new code on Quasar.');
     const other = eligible(db, proof.user_id);
     if (other.email.toLowerCase() !== expectedEmail.trim().toLowerCase() || other.session_epoch !== proof.epoch || other.id === main || pairFor(db, main) || pairFor(db, other.id)
       || db.prepare('SELECT 1 FROM webgfa_accounts WHERE user_id=?').get(other.id))

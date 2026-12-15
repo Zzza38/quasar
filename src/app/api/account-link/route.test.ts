@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openDatabase, type Db } from '@/server/db';
 import { createWebgfaAccount } from '@/server/webgfa';
-import { issueGoogleCode } from '@/server/account-links';
+import { issueGoogleCode, pairGoogle } from '@/server/account-links';
 import { POST } from './route';
 
 const headers = vi.hoisted(() => new Headers());
@@ -35,25 +35,29 @@ it('accepts proof only through the bridge and only for the displayed account', a
   const { userId } = createWebgfaAccount(db, member);
   db.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('second','123','other@example.org','today')");
   const proof = issueGoogleCode(db, 'second', Date.now());
-  const data = { action: 'connect', current: userId, emailVerified: true, ...proof };
+  const data = { action: 'connect-merge', current: userId, emailVerified: true, ...proof };
   expect((await post(data)).status).toBe(403);
   headers.set('x-webgfa-user', Buffer.from(JSON.stringify({ ...member, emailVerified: true })).toString('base64url'));
   expect((await post(data, 'https://other.example.org')).status).toBe(403);
   expect((await post({ ...data, current: 'second' })).status).toBe(409);
   expect((await post({ action: 'issue' })).ok).toBe(false);
+  expect((await post({ ...data, action: 'connect' })).status).toBe(409);
   expect((await post(data)).status).toBe(200);
   expect((await post(data)).status).toBe(409);
-  expect((await (await post({ action: 'status' })).json()).choices).toHaveLength(2);
-  expect((await post({ action: 'switch', current: userId, target: 'second' })).status).toBe(200);
+  expect((await (await post({ action: 'status' })).json()).choices).toHaveLength(0);
+  expect((await post({ action: 'switch', current: userId, target: 'second' })).status).toBe(409);
   expect((await (await post({ action: 'status' })).json()).current).toBe('second');
 });
 
-it('requires a current preview for the selected workspace and rejects replay', async () => {
+it('still requires an explicit merge preview for old pairs and rejects replay', async () => {
   const { userId: current } = createWebgfaAccount(db, member);
   headers.set('x-webgfa-user', Buffer.from(JSON.stringify({ ...member, emailVerified: true })).toString('base64url'));
   db.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('second','123','other@example.org','today')");
   const proof = issueGoogleCode(db, 'second', Date.now());
-  expect((await post({ action: 'connect', current, ...proof })).ok).toBe(true);
+  pairGoogle(db, current, proof.code, proof.email, member.session);
+  expect((await (await post({ action: 'status' })).json()).choices).toHaveLength(2);
+  expect((await post({ action: 'switch', current, target: 'second' })).ok).toBe(true);
+  expect((await post({ action: 'switch', current: 'second', target: current })).ok).toBe(true);
   db.prepare("INSERT INTO entities VALUES('second','task','task',1,?,0)").run(JSON.stringify({
     title: 'Read', completed: false, classId: null, notes: '', dueDate: null, dueTime: null,
   }));
@@ -74,10 +78,7 @@ it('resolves both verified Google subjects and WebGFA to one profile after mergi
   createWebgfaAccount(db, verified);
   headers.set('x-webgfa-user', Buffer.from(JSON.stringify(verified)).toString('base64url'));
   const proof = issueGoogleCode(db, 'second', Date.now());
-  await post({ action: 'connect', current: 'main', ...proof });
-  await post({ action: 'switch', current: 'main', target: 'second' });
-  const { token } = await (await post({ action: 'preview', current: 'second' })).json();
-  expect((await post({ action: 'merge', current: 'second', token })).ok).toBe(true);
+  expect((await post({ action: 'connect-merge', current: 'main', ...proof })).ok).toBe(true);
   const { authOptions } = await import('@/server/auth');
   const jwt = authOptions.callbacks!.jwt!;
   for (const [sub,email] of [['100',member.email],['200',proof.email]]) {
@@ -95,10 +96,7 @@ it('remembers a verified WebGFA address when its first Google sign-in follows th
   headers.set('x-webgfa-user', Buffer.from(JSON.stringify(verified)).toString('base64url'));
   db.exec("INSERT INTO users(id,google_sub,email,created_at) VALUES('second','200','other@example.org','today')");
   const proof = issueGoogleCode(db, 'second', Date.now());
-  await post({ action: 'connect', current, ...proof });
-  await post({ action: 'switch', current, target: 'second' });
-  const { token } = await (await post({ action: 'preview', current: 'second' })).json();
-  expect((await post({ action: 'merge', current: 'second', token })).ok).toBe(true);
+  expect((await post({ action: 'connect-merge', current, ...proof })).ok).toBe(true);
   const { authOptions } = await import('@/server/auth');
   const jwt = authOptions.callbacks!.jwt!;
   const result = await jwt({ token: {}, account: { provider: 'google', type: 'oauth', providerAccountId: '100' },

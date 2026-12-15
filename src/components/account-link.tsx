@@ -13,7 +13,7 @@ type Preview = {
 };
 type Status = {
   logins: string[]; current: string; choices: { id: string; label: string; owner?: boolean }[];
-  verifyUrl: string; verified: boolean; paired: boolean;
+  verifyUrl: string; verified: boolean; paired: boolean; webgfaUsername?: string; webgfaEmail?: string;
   ownerMerged?: boolean; ownerCandidate?: boolean; ownerTarget?: string; protectedPair?: boolean; limitedOwner?: boolean; expiresAt?: number;
 };
 async function request<T>(data: Record<string, string>): Promise<T> {
@@ -26,6 +26,14 @@ async function request<T>(data: Record<string, string>): Promise<T> {
 }
 const message = (err: unknown) => err instanceof Error ? err.message : 'Try again.';
 
+function MergeWarning() {
+  return <>
+    <strong>Submitting the code in WebGFA permanently merges both Quasar accounts. This cannot be undone.</strong>{' '}
+    If only one account is set up, Quasar keeps that profile and its settings. Otherwise it keeps the Google profile and settings. Different schools block the merge.
+    {' '}Both logins will share tasks, calendars, private messages and connected services. Sync first. Parent links expire.
+  </>;
+}
+
 export function VerifyGoogle({ email, owner, ownerTarget, ownerMerged }: { email: string | null; owner?: boolean; ownerTarget?: string; ownerMerged?: boolean }) {
   const [protectedCode, setProtectedCode] = useState(false);
   const [code, setCode] = useState('');
@@ -34,7 +42,7 @@ export function VerifyGoogle({ email, owner, ownerTarget, ownerMerged }: { email
   async function issue() {
     setBusy(true); setError('');
     try {
-      const proof = await request<{ code: string; email: string; protected?: boolean }>({ action: 'issue' });
+      const proof = await request<{ code: string; email: string; protected?: boolean }>({ action: owner ? 'issue' : 'issue-merge' });
       if (proof.email !== email) throw new Error('Google account changed. Reload this page.');
       setProtectedCode(!!proof.protected);
       setCode(proof.code);
@@ -46,7 +54,7 @@ export function VerifyGoogle({ email, owner, ownerTarget, ownerMerged }: { email
   }>
     Google and WebGFA open the same Quasar account. You don’t need a code. Admin tools are available only on the Quasar site.
   </CenteredNotice>;
-  return <CenteredNotice title="Connect Google to WebGFA" action={<div className="grid gap-3">
+  return <CenteredNotice title={owner || protectedCode ? 'Connect Google to WebGFA' : 'Merge Quasar accounts'} action={<div className="grid gap-3">
     {code ? <Input aria-label="One-time connection code" readOnly value={code} onFocus={e => e.target.select()} /> : <>
       {email && <Button variant="primary" busy={busy} onClick={() => void issue()}>Get one-time code</Button>}
       <Button onClick={() => void signIn('google', { callbackUrl: '/verify-google' }, { prompt: 'select_account', max_age: '0' })}>
@@ -55,11 +63,16 @@ export function VerifyGoogle({ email, owner, ownerTarget, ownerMerged }: { email
     </>}
     {error && <Hint tone="danger" role="alert">{error}</Hint>}
   </div>}>
-    {!email ? 'Sign in to the Google account you want to add.' : owner || protectedCode ? <>
+    {owner || protectedCode ? !email ? 'Sign in to the Google account you want to add.' : <>
       {code ? 'Copy this code and return to Quasar in WebGFA.' : 'Get a code to open your Quasar workspace in WebGFA.'}{' '}
       Only enter it while signed in to {ownerTarget ? <strong className="[overflow-wrap:anywhere]">{ownerTarget}</strong> : 'your own account'} on WebGFA, with the Google email <strong className="[overflow-wrap:anywhere]">{email}</strong>.
       {' '}WebGFA can access your schedule and tasks for up to 30 days. Owner tools stay on the Quasar site. The code expires in 10 minutes. Never share it.
-    </> : <>Only enter this code in your own WebGFA account. It allows permanent merging of all data, including private messages, for <strong>{email}</strong> and expires in 10 minutes. Never send it to anyone.</>}
+    </> : <>
+      {email ? <span className="block mb-2 [overflow-wrap:anywhere]">Google account: <strong>{email}</strong></span>
+        : <span className="block mb-2">Choose your other Google account.</span>}
+      <MergeWarning />
+      {email && <span className="block mt-2">{code ? 'Copy the code into Quasar on your own WebGFA account.' : 'Get a code and enter it only in your own WebGFA account.'} It expires in 10 minutes. Never share it.</span>}
+    </>}
   </CenteredNotice>;
 }
 
@@ -164,21 +177,29 @@ export function AccountLinks({ accountId }: { accountId: string }) {
         <Button busy={busy} onClick={() => void submit({ action: 'preview' })}>Preview merge</Button>
       </>}
       </>}
-    </> : status.logins.length && !status.ownerCandidate ? <Hint>One account. Additional Google sign-in: {status.logins.join(', ')}</Hint>
-    : !open ? <Button onClick={() => setOpen(true)}>{status.ownerCandidate ? 'Connect your Google account' : 'Connect another Google account'}</Button>
+    </> : <>
+      {status.logins.length > 0 && !status.ownerCandidate && <Hint className="[overflow-wrap:anywhere]">One account. Additional Google sign-in: {status.logins.join(', ')}</Hint>}
+      {IN_WEBGFA && (!open ? <Button onClick={() => setOpen(true)}>{status.ownerCandidate ? 'Connect your Google account' : 'Connect another Google account'}</Button>
       : !status.verified ? <>
-        <Hint>First, verify your WebGFA email. Then you can connect your Google account.</Hint>
+        <Hint>First, verify your WebGFA email. {status.ownerCandidate ? 'Then you can connect your Google account.' : 'This step alone won’t merge your accounts.'}</Hint>
         <EmailProof onVerified={() => setStatus({ ...status, verified: true })} />
       </> : <>
         {status.ownerCandidate ? <Hint className="[overflow-wrap:anywhere]">
           Tap <strong>Verify with Google</strong> and choose your Quasar Google account. Check that the WebGFA name is <strong>{status.ownerTarget || 'your username'}</strong>.
           {' '}Tap <strong>Get one-time code</strong>. Copy it, come back here and enter the Google email and code below. Access lasts up to 30 days. Owner tools stay on the Quasar site.
-        </Hint> : <Hint>Tap Verify with Google and choose the other Google account. Tap Get one-time code, copy it, then come back here. Enter that Google email and paste the new code below. Both logins will have access to both workspaces and can permanently merge them.</Hint>}
+        </Hint> : <>
+          <Hint className="[overflow-wrap:anywhere]">Check your WebGFA account: <strong>{status.webgfaUsername}</strong> {status.webgfaEmail}</Hint>
+          <Hint><MergeWarning /></Hint>
+          <Hint>Tap <strong>Verify with Google</strong>. Choose the other Google account and tap <strong>Get one-time code</strong>. Come back here, enter that Google email and paste the code within 10 minutes. Only use accounts you own.</Hint>
+        </>}
         <LinkButton asChild variant="secondary"><a href={status.verifyUrl} target="_blank" rel="noopener noreferrer">Verify with Google</a></LinkButton>
         <Input type="email" aria-label="Google email" placeholder="Google email" value={email} onChange={event => setEmail(event.target.value)} />
         <Input aria-label="One-time connection code" autoComplete="off" placeholder="One-time connection code" value={code} onChange={event => setCode(event.target.value)} />
-        <Button variant="primary" disabled={!email.trim() || !code.trim()} busy={busy} onClick={() => void submit({ action: 'connect', code, email })}>Connect accounts</Button>
-      </>}
+        <Button variant="primary" disabled={!email.trim() || !code.trim()} busy={busy} onClick={() => void submit({ action: status.ownerCandidate ? 'connect' : 'connect-merge', code, email })}>
+          {status.ownerCandidate ? 'Connect accounts' : 'Verify and merge permanently'}
+        </Button>
+      </>)}
+    </>}
     {error && <Hint role="alert" tone="danger">{error}</Hint>}
   </div>;
 }
