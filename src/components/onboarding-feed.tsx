@@ -1,23 +1,23 @@
 'use client';
 
-import type { FeedSubscription } from '@/server/calendar';
-import { platformNames, type GuideSet } from '@/domain/setup-guides';
+import type { AppState } from './app-state';
+import { useBeta } from './betas';
+import { SchoologySetup } from './schoology-setup';
+import { platformNames } from '@/domain/setup-guides';
 import { FeedGuide, FeedSubscribeForm } from './setup-guide';
 import { Frame, STEP_FEED } from './onboarding';
 import { Icon } from './icon';
 import { Button, Chip, Hint, Panel, Spacer } from './primitives';
 
-/**
- * The optional last setup step: connect the school portal's iCal link so homework arrives as tasks by itself. The
- * guide shows the platforms support set for the school, or all of them.
- */
-export function FeedStep({ userId, online, timeZone, subscriptions, guides, onSubscribed, onDone, footer, notice }: {
-  userId: string; online: boolean; timeZone: string; subscriptions: FeedSubscription[]; guides?: GuideSet; onSubscribed: () => Promise<unknown>; onDone: () => void; footer: React.ReactNode; notice?: React.ReactNode;
+export function FeedStep({ state, onDone, footer, notice }: {
+  state: AppState; onDone: () => void; footer: React.ReactNode; notice?: React.ReactNode;
 }) {
+  const { online, timeZone, context, refresh: onSubscribed } = state;
+  const { user: { id: userId }, subscriptions = [], feedGuides: guides } = context;
+  const schoologyFirst = useBeta('schoology-first');
   const connected = subscriptions.length > 0;
   const names = platformNames('calendar', guides);
-  return <Frame step={STEP_FEED} wide title="Get homework in automatically" description={`Connect ${names || 'your school’s calendar'} once and your assignments show up as tasks on their own. It takes about two minutes.`} notice={notice} footer={footer}>
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+  const calendar = <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <Panel className="grid gap-3">
         <strong className="text-sm font-bold">1. Copy your calendar link</strong>
         <FeedGuide guides={guides} />
@@ -34,10 +34,14 @@ export function FeedStep({ userId, online, timeZone, subscriptions, guides, onSu
         {/* defaultName is only the starting value: a step reopened with a calendar already connected starts blank, and the form clears the name itself after each connect. */}
         <FeedSubscribeForm accountId={userId} online={online} schoolTimeZone={timeZone} id="setup-feed" onSubscribed={onSubscribed} autoFocus={false} defaultName={connected ? '' : 'School homework'} />
       </Panel>
-    </div>
+    </div>;
+  return <Frame step={STEP_FEED} wide title="Get homework in automatically" description={schoologyFirst
+    ? 'Choose one way to import your assignments as tasks.'
+    : `Connect ${names || 'your school’s calendar'} once and your assignments show up as tasks on their own. It takes about two minutes.`} notice={notice} footer={footer}>
+    {schoologyFirst ? <SchoologySetup state={state}>{calendar}</SchoologySetup> : calendar}
     <div className="flex flex-wrap items-center gap-2">
       <Spacer />
-      {connected
+      {connected || (schoologyFirst && context.schoologyConnected)
         ? <Button variant="primary" size="lg" iconRight="arrowRight" onClick={onDone}>Finish setup</Button>
         : <Button variant="secondary" size="lg" iconRight="arrowRight" onClick={onDone}>Skip for now</Button>}
     </div>
