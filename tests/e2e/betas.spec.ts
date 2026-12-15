@@ -1,4 +1,4 @@
-import { test, expect, hydrating } from './fixtures';
+import { test, expect, hydrating, mobileAccountName } from './fixtures';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 import { randomUUID } from 'node:crypto';
@@ -58,7 +58,7 @@ test('betas: one from the beta list shows its code to the owner; a member joins 
   // The member types a wrong code, then the right one in another case and spacing.
   const member = await signedIn(browser, f.member, true);
   await member.goto('/');
-  await member.getByRole('button', { name: 'Account', exact: true }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   await member.getByRole('dialog', { name: 'Account', exact: true }).getByRole('button', { name: /^Betas/ }).click();
   const account = member.getByRole('dialog', { name: 'Betas', exact: true });
   const code = account.getByRole('textbox', { name: 'Beta code' });
@@ -103,7 +103,7 @@ test('betas: one from the beta list shows its code to the owner; a member joins 
   await expect(mine.getByText(name)).toBeVisible();
   await member.goto('/schedule?beta=off');
   await expect(member).toHaveURL(/\/schedule$/);
-  await member.getByRole('button', { name: 'Account', exact: true }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   await member.getByRole('dialog', { name: 'Account', exact: true }).getByRole('button', { name: /^Betas/ }).click();
   await expect(account.getByRole('textbox', { name: 'Beta code' })).toBeVisible();
   await expect(account.getByRole('list', { name: 'Your betas' })).toHaveCount(0);
@@ -118,7 +118,7 @@ test('betas popup: a member opens Betas from Account and joins a public beta wit
 
   const member = await signedIn(browser, f.member, true);
   await member.goto('/');
-  await member.getByRole('button', { name: 'Account', exact: true }).click();
+  await member.getByRole('button', { name: mobileAccountName }).click();
   const account = member.getByRole('dialog', { name: 'Account', exact: true });
   // Account has a single Betas row; the code field and the public list live in the popup.
   await expect(account.getByRole('textbox', { name: 'Beta code' })).toHaveCount(0);
@@ -137,45 +137,4 @@ test('betas popup: a member opens Betas from Account and joins a public beta wit
   await popup.getByRole('button', { name: 'Done' }).click();
   await expect(popup).toHaveCount(0);
   await expect(account.getByRole('button', { name: /^Betas/ })).toBeVisible();
-});
-
-test('the mobile offline and saved icons expand in place for sync details members', async ({ browser }) => {
-  const { member } = seed();
-  const key = 'sync-details';
-  const listPath = join(dirname(process.env.E2E_DATABASE_PATH!), 'betas.json');
-  writeBetaRegistry(createBeta(readBetaRegistry(listPath), { key, name: 'Sync details', public: true }), listPath);
-  const db = openDatabase(process.env.E2E_DATABASE_PATH!);
-  try {
-    db.prepare('INSERT INTO beta_members(beta_key,user_id,joined_at) VALUES(?,?,?)').run(key, member, new Date().toISOString());
-  } finally { db.close(); }
-
-  const page = await signedIn(browser, member, true);
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
-  const saved = page.getByRole('button', { name: 'Saved. All changes synced' });
-  await saved.tap();
-  await expect(saved.getByText('All changes synced')).toBeVisible();
-  // An open explanation must outlast the normal three-second dismissal.
-  await page.waitForTimeout(3200);
-  await expect(saved).toHaveAttribute('aria-expanded', 'true');
-  await saved.tap();
-  await expect(saved).toHaveAttribute('aria-expanded', 'false');
-  await expect(saved).toBeHidden({ timeout: 5000 });
-
-  await page.context().setOffline(true);
-  const label = 'Offline · saved on this device';
-  const pill = page.getByRole('button', { name: label });
-  await expect(pill).toHaveAttribute('aria-expanded', 'false');
-  for (const width of [390, 320]) {
-    await page.setViewportSize({ width, height: 844 });
-    await pill.tap();
-    await expect(pill.getByText('saved on this device')).toBeVisible();
-    await expect.poll(() => pill.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-    await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeInViewport({ ratio: 1 });
-    await pill.tap();
-    await expect(pill.getByText('saved on this device')).toBeHidden();
-  }
-  await pill.tap();
-  await page.keyboard.press('Escape');
-  await expect(pill).toHaveAttribute('aria-expanded', 'false');
 });

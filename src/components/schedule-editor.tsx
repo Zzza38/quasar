@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { Icon, type IconName } from './icon';
 import { ScheduleGrid } from './schedule-grid';
 import { ScheduleTimeInput } from './schedule-time-input';
-import { Button, Callout, ChoiceGroup, ChoiceItem, Chip, Field, Hint, IconButton, Input, Modal, Panel, Select, Spacer, Toggle, WeekStrip, WeekdayPicker } from './primitives';
+import { Button, Callout, ChoiceGroup, ChoiceItem, Chip, Field, Hint, IconButton, Input, Modal, Panel, Segmented, Select, Spacer, Toggle, WeekStrip, WeekdayPicker } from './primitives';
 import { Label } from './ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
@@ -94,7 +94,7 @@ export function SlotsEditor({ slots, periods, onChange, disabled, emptyText = 'N
 
 /* ---------- Editor ---------- */
 
-export function ScheduleEditor({ value, onChange, disabled, personal, initialSection = 'basics', exceptionEditor }: { personal?: PersonalSchedule; value: Schedule; onChange: (value: Schedule) => void; disabled?: boolean; initialSection?: Section; exceptionEditor?: { content: ReactNode; count: number } }) {
+export function ScheduleEditor({ value, onChange, disabled, personal, initialSection = 'basics', exceptionEditor, bellScheduleModes }: { personal?: PersonalSchedule; value: Schedule; onChange: (value: Schedule) => void; disabled?: boolean; initialSection?: Section; exceptionEditor?: { content: ReactNode; count: number }; bellScheduleModes?: boolean }) {
   const [section, setSection] = useState<Section>(initialSection);
   const issues = useMemo(() => describeIssues(value), [value]);
   const set = (patch: Partial<Schedule>) => onChange({ ...value, ...patch });
@@ -125,7 +125,10 @@ export function ScheduleEditor({ value, onChange, disabled, personal, initialSec
     </Callout>}
     <TabsContent value="basics"><Basics value={value} set={set} disabled={disabled} sameAdvance={matching && !customAdvance} setCustomAdvance={setCustomAdvance} /></TabsContent>
     <TabsContent value="periods"><Periods value={value} set={set} disabled={disabled} /></TabsContent>
-    <TabsContent value="days"><Days value={value} set={set} disabled={disabled} personal={personal} /></TabsContent>
+    <TabsContent value="days">{bellScheduleModes && value.cycleDays.length > 1
+      ? <BellScheduleDays value={value} set={set} disabled={disabled} />
+      : <Days value={value} set={set} disabled={disabled} personal={personal} />}
+    </TabsContent>
     <TabsContent value="exceptions">{exceptionEditor?.content ?? <Exceptions value={value} set={set} disabled={disabled} />}</TabsContent>
     <TabsContent value="preview"><Preview value={value} /></TabsContent>
   </Tabs>;
@@ -239,6 +242,73 @@ export function copyTimesToAllDays(days: CycleDay[], sourceId: string): { cycleD
     return { ...day, slots };
   });
   return { cycleDays, dropped };
+}
+
+function sameBellSchedule(days: CycleDay[]): boolean {
+  const first = days[0].slots;
+  return days.every(({ slots }) => slots.length === first.length && slots.every((slot, index) => {
+    const reference = first[index];
+    return slot.periodId === reference.periodId && slot.start === reference.start && slot.end === reference.end;
+  }));
+}
+
+export function applySharedBellSchedule(days: CycleDay[], source: CycleDay, slots: ScheduleSlot[]): CycleDay[] {
+  const sourcePositions = new Map(source.slots.map((slot, index) => [slot.id, index]));
+  const shared = sameBellSchedule(days);
+  return days.map(day => {
+    if (day.id === source.id) return { ...day, slots };
+    const matching = new Map<string, ScheduleSlot[]>();
+    if (!shared) {
+      for (const slot of day.slots) {
+        const entries = matching.get(slot.periodId) ?? [];
+        entries.push(slot);
+        matching.set(slot.periodId, entries);
+      }
+    }
+    return { ...day, slots: slots.map(slot => {
+      const position = sourcePositions.get(slot.id);
+      const id = shared
+        ? (position === undefined ? undefined : day.slots[position]?.id)
+        : matching.get(slot.periodId)?.shift()?.id;
+      return { ...slot, id: id ?? randomId() };
+    }) };
+  });
+}
+
+function BellScheduleDays({ value, set, disabled }: { value: Schedule; set: (patch: Partial<Schedule>) => void; disabled?: boolean }) {
+  const shared = sameBellSchedule(value.cycleDays);
+  const [separate, setSeparate] = useState(!shared);
+  const [copyFrom, setCopyFrom] = useState<string | null>(null);
+  const source = value.cycleDays.find(day => day.id === copyFrom) ?? value.cycleDays[0];
+  const editSeparately = separate || !shared;
+  return <div className="grid gap-4">
+    <Segmented label="Bell schedule by day" value={editSeparately ? 'separate' : 'shared'} disabled={disabled}
+      options={[{ value: 'shared', label: 'Same order and times' }, { value: 'separate', label: 'Edit each day' }]}
+      onChange={mode => {
+        if (mode === 'shared' && !shared) setCopyFrom(value.cycleDays[0].id);
+        else { setSeparate(mode === 'separate'); setCopyFrom(null); }
+      }} />
+    {copyFrom !== null && <Callout tone="warning" title="Use one bell schedule for all rotation days?" actions={<>
+      <Button size="sm" variant="primary" disabled={disabled} onClick={() => {
+        set({ cycleDays: applySharedBellSchedule(value.cycleDays, source, source.slots) });
+        setSeparate(false);
+        setCopyFrom(null);
+      }}>Use this schedule</Button>
+      <Button size="sm" disabled={disabled} onClick={() => setCopyFrom(null)}>Cancel</Button>
+    </>}>
+      <Field label="Copy the order and times from" htmlFor="shared-bell-source">
+        <Select id="shared-bell-source" value={source.id} disabled={disabled} onChange={event => setCopyFrom(event.target.value)}>
+          {value.cycleDays.map(day => <option key={day.id} value={day.id}>{day.label}</option>)}
+        </Select>
+      </Field>
+      <Hint>This replaces the regular periods and times on the other rotation days. Those days still appear on the calendar.</Hint>
+    </Callout>}
+    {editSeparately ? <Days value={value} set={set} disabled={disabled} /> : <Panel className="grid gap-3">
+      <Hint>Edits apply to every regular rotation day. Special dates have their own schedules under Exceptions.</Hint>
+      <SlotsEditor slots={source.slots} periods={value.periods} disabled={disabled}
+        onChange={slots => set({ cycleDays: applySharedBellSchedule(value.cycleDays, source, slots) })} />
+    </Panel>}
+  </div>;
 }
 
 export function Days({ value, set, disabled, personal }: { personal?: PersonalSchedule; value: Schedule; set: (patch: Partial<Schedule>) => void; disabled?: boolean }) {

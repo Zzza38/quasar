@@ -17,18 +17,25 @@ import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
 import { CenteredNotice, LogoutDialog, Shell } from './shell';
 import { AnnouncementPopup } from './announcements';
-import { BetaProvider } from './betas';
+import { Beta, BetaProvider } from './betas';
+import { clearGradeCache } from '@/client/grade-cache';
+import { SchoologySync } from './schoology-grades';
+import { StatusProvider } from './status';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
+import { WebgfaGate } from './webgfa';
 import { Button, Callout } from './primitives';
 import { useWorkspace, type InitialBoot } from './use-workspace';
 import { routeFromLocation, viewPath, type Route } from '@/lib/routes';
+import { IN_WEBGFA, withoutBase } from '@/lib/base-path';
 import { ClassesView } from './views/classes';
 import { ScheduleView } from './views/schedule';
 import { SchoolView } from './views/school';
 import { TasksView } from './views/tasks';
 import { TodayView } from './views/today';
+import { AiAutoSort } from './ai-tasks';
+import { AiAutoDedup } from './duplicates';
 import { PeopleView } from './views/people-now';
 import { MessagesView } from './views/messages';
 import { CHAT_ACTIVITY_EVENT, clearChatMemory, resumeChatSends } from './use-chat';
@@ -140,11 +147,14 @@ function useHydrated(): boolean {
  */
 export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; initialRoute?: Route }) {
   const session = useWorkspace(initial);
+  // The server's signed-out screen for this page load. Used once: after a later sign-out the gate asks the server again.
+  const gateBoot = useRef(initial?.kind === 'webgfa' ? { screen: initial.screen, username: initial.username } : undefined);
+  useEffect(() => { if (!session.authRequired) gateBoot.current = undefined; }, [session.authRequired]);
   const route = usePathRoute(initialRoute);
   const pathname = usePathname();
   // The session can expire, and the URL can change, without a new document or server metadata.
   useEffect(() => {
-    document.title = session.authRequired && window.location.pathname === '/' ? SITE_TITLE : SITE_NAME;
+    document.title = session.authRequired && withoutBase(window.location.pathname) === '/' ? SITE_TITLE : SITE_NAME;
   }, [session.authRequired, pathname]);
   const now = useNow(30_000, initial?.kind === 'workspace' ? initial.renderedAt : undefined);
   const hydrated = useHydrated();
@@ -158,6 +168,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const [, rereadSetup] = useState(0);
   const [switchingFrom, setSwitchingFrom] = useState<string | null>(null);
   const userId = context?.user.id;
+  const schoologyConnected = context?.schoologyConnected;
+  useEffect(() => { if (userId && schoologyConnected === false) clearGradeCache(userId); }, [userId, schoologyConnected]);
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
   const scheduleLock = useScheduleLock(userId, personal, saveUnlocked);
@@ -190,7 +202,11 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     return () => container.removeEventListener('message', onMessage);
   }, []);
 
-  if (session.authRequired) return <Welcome message={session.error || undefined} signInReturn={initial?.kind === 'signed-out' ? { error: initial.signInError, callbackPath: initial.callbackPath } : undefined} />;
+  if (session.authRequired) {
+    // Inside WebGFA (docs/WEBGFA.md) WebGFA signs people in, so its own short screens replace the Google landing page.
+    if (IN_WEBGFA) return <WebgfaGate initial={gateBoot.current} message={session.error || undefined} onSignedIn={session.initialize} />;
+    return <Welcome message={session.error || undefined} signInReturn={initial?.kind === 'signed-out' ? { error: initial.signInError, callbackPath: initial.callbackPath } : undefined} />;
+  }
   // No loader: the page stays a plain background until the device cache or the server answers, so nothing flashes
   // before the app paints (not even the sign-in gradient, which would read as a loading screen).
   if (session.loading && !context) return <div className="min-h-dvh" aria-busy="true" />;
@@ -289,6 +305,9 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
 
   // A context saved by a build before betas existed has none (see CONTEXT_VERSION).
   return <BetaProvider key={schoolKey} accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
+    {context.schoologyConnected && <SchoologySync accountId={accountId} online={session.online} synchronize={session.synchronize} />}
+    {/* Status indicators: your own status and friends', for the shell and every view. */}
+    <StatusProvider state={state}>
     <Shell session={session} context={context} view={route.view} navigate={route.navigate} taskCount={openTasks} chatUnread={state.chatUnread} immersive={immersive}
     chatPush={context.community?.chatPush ?? true} onChatPush={onChatPush}
     nowCard={nowCardStyle(context.user)} onNowCard={onNowCard}
@@ -313,6 +332,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
         onOpenClasses={() => route.navigate('classes')} />}
     </div>
     {scheduleLock.dialog}
+    <AiAutoSort state={state} />
+    <AiAutoDedup state={state} />
     {state.online && !(route.view === 'school' && route.params.get('section') === 'announcements') &&
       <AnnouncementPopup key={school.id} accountId={accountId} openBoard={() => route.navigate('school', { section: 'announcements' })} />}
     {route.view === 'today' && <TodayView state={state} />}
@@ -322,5 +343,5 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     {route.view === 'school' && <SchoolView state={state} />}
     {route.view === 'people' && <PeopleView state={state} />}
     {route.view === 'messages' && <MessagesView state={state} />}
-  </Shell></BetaProvider>;
+  </Shell></StatusProvider></BetaProvider>;
 }

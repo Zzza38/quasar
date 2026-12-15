@@ -32,3 +32,18 @@ describe('view paths', () => {
     expect(at('/', '', '#conflicts')).toEqual({ view: 'today', query: '', legacyHash: false });
   });
 });
+
+describe('view paths under a base path (the WebGFA tool build)', () => {
+  const base = '/tools/quasar';
+  it('puts every view under the base path', () => {
+    expect(viewPath('today', undefined, base)).toBe('/tools/quasar');
+    expect(viewPath('tasks', undefined, base)).toBe('/tools/quasar/tasks');
+    expect(viewPath('messages', { room: 'global' }, base)).toBe('/tools/quasar/messages?room=global');
+  });
+  it('strips the base path before reading the view', () => {
+    expect(routeFromLocation({ pathname: '/tools/quasar', search: '', hash: '' }, base).view).toBe('today');
+    expect(routeFromLocation({ pathname: '/tools/quasar/', search: '', hash: '' }, base).view).toBe('today');
+    expect(routeFromLocation({ pathname: '/tools/quasar/people', search: '?tab=x', hash: '' }, base)).toEqual({ view: 'people', query: 'tab=x', legacyHash: false });
+    expect(routeFromLocation({ pathname: '/tools/quasar', search: '', hash: '#classes' }, base)).toEqual({ view: 'classes', query: '', legacyHash: true });
+  });
+});

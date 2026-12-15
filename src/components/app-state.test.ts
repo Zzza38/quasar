@@ -31,9 +31,10 @@ describe('personalSaver', () => {
 
 describe('persistedContext', () => {
   const classmates = [{ id: 'friend-1', displayName: 'Maya Marker', avatar: null, personal: { ...emptyPersonalSchedule(), classes: [{ id: 'biology', name: 'zebra biology marker' }], assignments: { A: 'biology' } } }];
+  const statuses = [{ id: 'friend-1', auto: true, rules: { D: { availability: 'busy' as const, location: 'quokka library marker' } }, manual: { availability: 'away' as const, location: 'wombat gym marker', until: null } }];
   const workspace = {
     user: { id: 'me' }, school: null, entities: [{ id: 'task-1' }], review: null, isAdmin: false, subscriptions: [], importConflicts: [],
-    community: { verification: { status: 'verified', method: 'domain' }, incomingRequests: 1, friendCount: 1, classmates, unreadChats: 0, unreadAt: '2026-09-01T00:00:00.000Z', chatPush: true },
+    community: { verification: { status: 'verified', method: 'domain' }, incomingRequests: 1, friendCount: 1, classmates, statuses, unreadChats: 0, unreadAt: '2026-09-01T00:00:00.000Z', chatPush: true },
   } as unknown as Workspace;
 
   it('keeps friend names and class lists out of the copy saved on the device', () => {
@@ -42,14 +43,18 @@ describe('persistedContext', () => {
     expect(text).not.toContain('Maya Marker');
     expect(text).not.toContain('zebra biology marker');
     expect(text).not.toContain('task-1');
-    expect(saved.community).toEqual({ ...workspace.community, classmates: [] });
+    // Nor where friends are: their status rules and manual status.
+    expect(text).not.toContain('quokka library marker');
+    expect(text).not.toContain('wombat gym marker');
+    expect(saved.community).toEqual({ ...workspace.community, classmates: [], statuses: [] });
     // The server response itself is left alone for the in-memory copy.
     expect(workspace.community.classmates).toBe(classmates);
   });
 
   it('puts the in-memory classmates back for the views', () => {
-    const shown = withClassmates(persistedContext(workspace), classmates);
+    const shown = withClassmates(persistedContext(workspace), classmates, statuses);
     expect(shown.community.classmates).toEqual(classmates);
+    expect(shown.community.statuses).toEqual(statuses);
     expect(shown.community.friendCount).toBe(1);
   });
 

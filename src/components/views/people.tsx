@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { clearChatCache } from '@/client/chat-cache';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { gradeLabel, resolveDay, scheduleForGrade, type PersonalSchedule, type Schedule, type StudentClass } from '@/domain/schedule';
 import { classKey, classMatcher, maybeSameClass, type ClassLike } from '@/domain/class-match';
@@ -10,6 +11,8 @@ import type { AppState } from '../app-state';
 import { Icon } from '../icon';
 import { StaffBadge } from '../staff-badge';
 import { MemberAvatar } from '../member-avatar';
+import { StatusLine, avatarStatus, useFriendStatus } from '../status';
+import { statusText, type ResolvedStatus } from '@/domain/status';
 import { Button, Callout, Chip, Eyebrow, Field, Hint, IconButton, Modal, Panel, Section, Spacer, Textarea } from '../primitives';
 import { useClassDirectory } from '../class-name-input';
 import { Checkbox } from '../ui/checkbox';
@@ -22,16 +25,20 @@ export type Member = RouterOutput['community']['members']['members'][number];
 type Friends = RouterOutput['community']['friends'];
 type Profile = RouterOutput['community']['profile'];
 
-export function MemberRow({ member, onOpen, children }: { member: Member; onOpen: (id: string) => void; children?: React.ReactNode }) {
+export function MemberRow({ member, onOpen, children, status }: { member: Member; onOpen: (id: string) => void; children?: React.ReactNode;
+  /** Status indicators: a friend's status, as a dot on the picture and a line under the details. */
+  status?: ResolvedStatus | null }) {
   const detailId = useId();
   const detail = [member.fullName, member.grade ? gradeLabel(member.grade) : null, member.friendState === 'friends' ? 'Friend' : member.friendState === 'requested' ? 'Request sent' : member.friendState === 'incoming' ? 'Wants to be friends' : null].filter(Boolean).join(' · ') || 'Member';
-  // The short label keeps the button name stable; the details (verified, full name, grade, friend state) are its description.
+  const describedBy = [detailId, member.staff && `${detailId}-role`, status && `${detailId}-status`].filter(Boolean).join(' ');
+  // The short label keeps the button name stable; the details (verified, full name, grade, friend state, status) are its description.
   return <li className="flex items-center gap-3 rounded-2xl bg-muted/60 p-3 ring-1 ring-inset ring-foreground/[0.04]">
-    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onOpen(member.id)} aria-label={`Open ${member.displayName}’s profile`} aria-describedby={member.staff ? `${detailId} ${detailId}-role` : detailId}>
-      <MemberAvatar name={member.displayName} src={member.avatar} />
+    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onOpen(member.id)} aria-label={`Open ${member.displayName}’s profile`} aria-describedby={describedBy}>
+      <MemberAvatar name={member.displayName} src={member.avatar} status={avatarStatus(status ?? null)} />
       <span className="grid min-w-0">
         <strong className="flex min-w-0 items-center gap-1.5 text-sm font-bold"><span className="truncate">{member.displayName}</span>{member.verified && <Icon name="checkCircle" size={14} className="shrink-0 text-success" />}{member.staff && <span id={`${detailId}-role`}><StaffBadge rank={member.staff} /></span>}</strong>
         <Hint className="truncate"><span id={detailId}>{member.verified && <span className="sr-only">Verified · </span>}{detail}</span></Hint>
+        {status && <span id={`${detailId}-status`} className="truncate text-[12.5px] font-medium text-foreground/80">{statusText(status)}</span>}
       </span>
     </button>
     {children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
@@ -183,6 +190,8 @@ function dayPhrase(date: string, today: string): string {
 
 function ProfileSheet({ userId, state, onClose, onChanged }: { userId: string; state: AppState; onClose: () => void; onChanged: () => Promise<void> }) {
   const accountId = state.context.user.id;
+  // Status indicators: null unless this is a friend sharing a status with the viewer (src/server/status.ts).
+  const status = useFriendStatus(userId);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -299,13 +308,17 @@ function ProfileSheet({ userId, state, onClose, onChanged }: { userId: string; s
     {!profile && !error && <Hint role="status">Loading profile…</Hint>}
     {profile && <>
       <div className="flex flex-wrap items-center gap-3">
-        <MemberAvatar name={profile.displayName} src={profile.avatar} size="lg" />
+        <MemberAvatar name={profile.displayName} src={profile.avatar} size="lg" status={avatarStatus(status)} />
         <div className="flex flex-wrap gap-1.5">
           {profile.verified ? <Chip tone="success" icon="checkCircle">Verified at {profile.school.name}</Chip> : <Chip tone="outline">Not verified</Chip>}
           {profile.friendState === 'friends' && <Chip tone="accent" icon="star">Friend</Chip>}
           <Chip icon="users">{pluralize(profile.friendCount, 'friend')}</Chip>
         </div>
       </div>
+      {status && <div className="grid gap-0.5 rounded-2xl bg-muted/70 px-3.5 py-2.5 ring-1 ring-inset ring-foreground/[0.04]">
+        <Eyebrow>Status</Eyebrow>
+        <StatusLine status={status} className="text-sm font-semibold" />
+      </div>}
       {!profile.shared && <Callout tone="neutral" icon="lock">Classes and timetable are shared between friends only.{profile.sameSchool && profile.friendState === 'none' ? ' Send a request to compare schedules.' : ''}</Callout>}
       {profile.shared && <>
         <Section id="profile-day" title={`${name}’s day`} icon="calendar"
@@ -332,11 +345,11 @@ function ProfileSheet({ userId, state, onClose, onChanged }: { userId: string; s
           {profile.friendState === 'friends' && <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={!state.online || pending} aria-expanded={confirming === 'remove'} onClick={() => { setConfirming('remove'); setNotice(''); }}>Remove friend</Button>}
         </div>
         {confirming === 'block' && !profile.blocked && <Callout tone="warning" icon="alert" role="alert" title={`Block ${name}?`} actions={<>
-          <Button size="sm" variant="danger" busy={pending} disabled={!state.online} onClick={() => void run(async () => { await api.community.block.mutate({ accountId, userId, blocked: true }); setConfirming(null); }, 'Blocked.', 'manage')}>Block {name}</Button>
+          <Button size="sm" variant="danger" busy={pending} disabled={!state.online} onClick={() => void run(async () => { await api.community.block.mutate({ accountId, userId, blocked: true }); clearChatCache(accountId); setConfirming(null); }, 'Blocked.', 'manage')}>Block {name}</Button>
           <Button size="sm" autoFocus disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
         </>}>You will not see each other in the directory, their Global chat and school chat messages are hidden from you, and any friendship ends.</Callout>}
         {confirming === 'remove' && profile.friendState === 'friends' && <Callout tone="warning" icon="alert" role="alert" title={`Remove ${name} as a friend?`} actions={<>
-          <Button size="sm" variant="danger" busy={pending} disabled={!state.online} onClick={() => void run(async () => { await api.community.remove.mutate({ accountId, userId }); setConfirming(null); }, 'Friend removed.', 'manage')}>Remove {name}</Button>
+          <Button size="sm" variant="danger" busy={pending} disabled={!state.online} onClick={() => void run(async () => { await api.community.remove.mutate({ accountId, userId }); clearChatCache(accountId, `peer:${userId}`); setConfirming(null); }, 'Friend removed.', 'manage')}>Remove {name}</Button>
           <Button size="sm" autoFocus disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
         </>}>They will no longer see your classes, and you will not see theirs.</Callout>}
         {reporting && <Panel className="grid gap-3 bg-card ring-2 ring-destructive/30">

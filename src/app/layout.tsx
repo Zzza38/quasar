@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from 'next';
 import { Manrope } from 'next/font/google';
 import { ThemeSync } from '@/lib/theme';
+import { AnalyticsBeacon } from '@/components/analytics-beacon';
 import { ModMenu } from '@/components/mod-menu';
 import { themeBootScript } from '@/lib/theme-boot';
 import { SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, siteOrigin, socialMetadata } from '@/server/site';
+import { IN_WEBGFA } from '@/lib/base-path';
 import './globals.css';
 
 // Self-hosted at build time by next/font; the browser never contacts Google.
@@ -25,7 +27,8 @@ export const metadata: Metadata = {
   category: 'education',
   alternates: { canonical: '/' },
   ...socialMetadata({ path: '/', title: SITE_TITLE, description: SITE_DESCRIPTION }),
-  robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1 } },
+  // The WebGFA tool build (docs/WEBGFA.md) is a copy of the app on WebGFA's site, which search engines should not list.
+  robots: IN_WEBGFA ? { index: false, follow: false } : { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1 } },
   ...(process.env.GOOGLE_SITE_VERIFICATION ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION } } : {}),
 };
 
@@ -46,6 +49,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     {/* A raw inline script: next/script queues even beforeInteractive scripts until its runtime
         loads, which paints the light theme first. This runs synchronously before any styles apply. */}
     <head><script id="theme-boot" dangerouslySetInnerHTML={{ __html: themeBootScript }} /></head>
-    <body><ThemeSync />{children}<ModMenu /></body>
+    <body><ThemeSync /><AnalyticsBeacon />{children}<ModMenu /></body>
   </html>;
 }

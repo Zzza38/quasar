@@ -1,3 +1,5 @@
+import { withBase, IN_WEBGFA } from '@/lib/base-path';
+import { webgfaProfile } from './webgfa';
 import { materializePersonalSchedule } from '@/domain/legacy-personal-schedule';
 import { randomUUID, createHash } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
@@ -13,6 +15,7 @@ import { CommunityService, emailDomainsSchema, parseEmailDomains } from './commu
 import { parsePlatforms, SetupGuideService } from './setup-guides';
 import { foldConfusables } from '@/domain/chat-filter';
 import { avatarUrl, usableGooglePicture } from './avatars';
+import { StatusService } from './status';
 import { BetaService } from './betas';
 import { seedSchoolMember } from './global-chat';
 import { MERGE_KIND, mergeRequestView } from './directory';
@@ -30,7 +33,8 @@ export type User = { id: string; email: string; displayName: string; fullName: s
   /** Account → Look: how Today's Now card shows the next class (src/lib/now-split.ts). */
   nowCard: NowCardStyle;
   /** `nowCard === 'split'`, for a tab still running the build from when this was an on/off switch. */
-  nowSplit: boolean };
+  nowSplit: boolean;
+  webgfaUsername?: string; webgfaEmail?: string };
 /** users.now_card holds the card style as a number, as users.now_split did, whose column began as the split card's on/off switch. */
 const NOW_CARD_COLUMN: Record<NowCardStyle, number> = { classic: 0, split: 1, block: 2 };
 const nowCardOf = (stored: number): NowCardStyle => NOW_CARD_STYLES.find(style => NOW_CARD_COLUMN[style] === stored) ?? 'block';
@@ -42,10 +46,10 @@ export type School = { id: string; name: string; location: string; schedule: Sch
 /** What a school search returns: enough to pick a school, without its schedule (fetch that with `school(id)`). */
 export type SchoolSummary = Omit<School, 'schedule' | 'emailDomains' | 'feedPlatforms' | 'schedulePlatforms' | 'logo'>;
 /** The address of a school's published logo. The version changes with every new logo, so a browser may keep each one. */
-export const schoolLogoUrl = (schoolId: string, version: number | null | undefined): string | null => version ? `/api/school-logos/${schoolId}?v=${version}` : null;
+export const schoolLogoUrl = (schoolId: string, version: number | null | undefined): string | null => version ? withBase(`/api/school-logos/${schoolId}?v=${version}`) : null;
 /** The published logo's version for school row `s`, for schoolFromRow; NULL when the school has no logo. */
 const LOGO_VERSION = '(SELECT l.version FROM school_logos l WHERE l.school_id=s.id AND l.image IS NOT NULL) logo_version';
-type UserRow = { id: string; email: string; display_name: string; full_name: string; school_id: string | null; reviewed_version: number | null; google_name: string | null;
+type UserRow = { id: string; google_sub: string; email: string; display_name: string; full_name: string; school_id: string | null; reviewed_version: number | null; google_name: string | null;
   google_picture: string | null; avatar_version: number | null; avatar_hidden: number | null; avatar_mime: string | null; now_card: number };
 /** Uploaded pictures are small: the client resizes to 256 px and encodes as JPEG or WebP before sending (§13). */
 export const AVATAR_MAX_BYTES = 200_000;
@@ -69,16 +73,18 @@ export const SYNC_LIMITS = { liveTasks: 5000, dailyMutations: 5000, dailyBytes: 
  * Bundles without sparse personal override support (`legacyPersonal`) or free periods (`legacyFreePeriods`) reload
  * before reading or writing a personal schedule that uses them.
  */
-export type ClientOptions = { legacyTasks?: boolean; legacyPersonal?: boolean; legacyFreePeriods?: boolean };
+export type ClientOptions = { legacyTasks?: boolean; legacyWorkLocation?: boolean; legacyPersonal?: boolean; legacyFreePeriods?: boolean };
 const RELOAD_PERSONAL_MESSAGE = 'Quasar has been updated. Reload the page, or close and reopen the app, to continue.';
-function forClient(entity: Entity, { legacyTasks = false, legacyPersonal = false, legacyFreePeriods = false }: ClientOptions): Entity {
+function forClient(entity: Entity, { legacyTasks = false, legacyWorkLocation = false, legacyPersonal = false, legacyFreePeriods = false }: ClientOptions): Entity {
   const overrides = entity.data.cycleDayOverrides;
   if (legacyPersonal && entity.kind === 'personal' && (entity.data.periods !== undefined || (Array.isArray(overrides) && overrides.some(entry => entry && typeof entry === 'object' && entry.slotChanges !== undefined)))) {
     throw new TRPCError({ code: 'PRECONDITION_FAILED', message: RELOAD_PERSONAL_MESSAGE });
   }
   if (legacyFreePeriods && entity.kind === 'personal' && entity.data.freePeriods !== undefined) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: RELOAD_PERSONAL_MESSAGE });
-  if (!legacyTasks || entity.kind !== 'task' || !('completedAt' in entity.data)) return entity;
-  const { completedAt: _completedAt, ...data } = entity.data;
+  if (entity.kind !== 'task' || (!legacyTasks && !legacyWorkLocation)) return entity;
+  const data = { ...entity.data };
+  if (legacyTasks) delete data.completedAt;
+  if (legacyWorkLocation) { delete data.workLocation; delete data.workLocationSource; }
   return { ...entity, data };
 }
 function resultForClient(result: SyncResult, options: ClientOptions): SyncResult {
@@ -193,7 +199,8 @@ export class Service {
     const row = this.db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
     if (!row) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     return { id: row.id, email: row.email, displayName: row.display_name, fullName: row.full_name, schoolId: row.school_id, suggestedNames: suggestNames(row.google_name ?? '', row.email),
-      avatar: avatarUrl(row), avatarSource: row.avatar_hidden ? 'none' : row.avatar_version ? 'upload' : usableGooglePicture(row.google_picture) ? 'google' : 'none', hasGooglePicture: usableGooglePicture(row.google_picture), nowCard: nowCardOf(row.now_card), nowSplit: nowCardOf(row.now_card) === 'split' };
+      avatar: avatarUrl(row), avatarSource: row.avatar_hidden ? 'none' : row.avatar_version ? 'upload' : usableGooglePicture(row.google_picture) ? 'google' : 'none', hasGooglePicture: usableGooglePicture(row.google_picture), nowCard: nowCardOf(row.now_card), nowSplit: nowCardOf(row.now_card) === 'split',
+      ...(IN_WEBGFA || row.google_sub.startsWith('webgfa:') ? webgfaProfile(this.db, row.id) : {}) };
   }
   /* ---------- Profile pictures (docs/CHAT.md §13) ---------- */
 
@@ -525,7 +532,7 @@ export class Service {
     const rows = this.db.prepare('SELECT * FROM entities WHERE owner_id=?').all(id) as EntityRow[];
     // Calendar rows saved before keyed hashes are rekeyed here, by the web bundle that also reads them (see rekeyOnLoad).
     new CalendarService(this.db).rekeyOnLoad(id);
-    return { user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), staff: this.staffAccess(id), subscriptions: listSubscriptions(this.db, id), feedGuides: new SetupGuideService(this).resolved('calendar', school?.id ?? null), scheduleGuides: new SetupGuideService(this).resolved('schedule', school?.id ?? null), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id) };
+    return { schoologyConnected: !!this.db.prepare('SELECT 1 FROM schoology_connections c LEFT JOIN schoology_school_settings k ON k.school_id=(SELECT school_id FROM users WHERE id=c.user_id) WHERE c.user_id=? AND (c.credential_id IS NULL OR c.credential_id=k.credential_id)').get(id), user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), staff: this.staffAccess(id), subscriptions: listSubscriptions(this.db, id), feedGuides: new SetupGuideService(this).resolved('calendar', school?.id ?? null), scheduleGuides: new SetupGuideService(this).resolved('schedule', school?.id ?? null), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id), status: new StatusService(this).own(id) };
   }
   entity(id: string, entityId: string): Entity | null {
     const row = this.db.prepare('SELECT * FROM entities WHERE owner_id=? AND id=?').get(id, entityId) as EntityRow | undefined;
@@ -584,10 +591,16 @@ export class Service {
         // An older client was sent this revision without completedAt, and it shares the device store with newer tabs,
         // so a base without it is accepted from any client. The merge then uses the recorded revision, so the stored
         // stamp is kept rather than read as the client removing it.
-        if (!recorded || (canonical(recorded) !== canonical(input.base) && canonical(forClient(recorded, { legacyTasks: true })) !== canonical(input.base))) fail('BAD_REQUEST', 'The base revision is not recognized. Reload before retrying.');
+        if (!recorded || ![recorded, forClient(recorded, { legacyTasks: true }), forClient(recorded, { legacyWorkLocation: true }), forClient(recorded, { legacyTasks: true, legacyWorkLocation: true })].some(version => canonical(version) === canonical(input.base))) fail('BAD_REQUEST', 'The base revision is not recognized. Reload before retrying.');
         input.base = recorded;
       }
       if (input.data) this.validateData(input.kind, input.data);
+      // Older clients never saw these fields. An unrelated edit must not clear the saved classification.
+      if (input.kind === 'task' && input.data && options.legacyWorkLocation) {
+        for (const key of ['workLocation', 'workLocationSource']) {
+          if (input.base?.data[key] !== undefined) input.data[key] = input.base.data[key];
+        }
+      }
       if (input.kind === 'personal') {
         const normalize = (data: Record<string, unknown>) => {
           const parsed = personalScheduleSchema.parse(data);

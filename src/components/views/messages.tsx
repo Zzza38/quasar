@@ -3,6 +3,7 @@
 import { chatImage, imageDataUrl } from '@/client/chat-image';
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { clearChatCache } from '@/client/chat-cache';
 import { api, errorMessage } from '@/client/api';
 import { bodyError, censorBody, CHAT, COMPOSER_MAX_LENGTH, mentionParts, mentionQuery, mentionsName, mentionText, normalizeBody, QUICK_REACTIONS, REACTIONS, REPORT_CATEGORIES, revealableText, withinEditWindow, type CensorMask, type MessageMention, type MessageReactor, type MessageReply, type Reaction, type ReportCategory, type SearchHit } from '@/domain/chat';
 import { censorSlurs, slurNotice } from '@/domain/chat-filter';
@@ -16,6 +17,8 @@ import { FORMAT_HINT_KEY, FORMAT_HINT_TIMES, REACTION_NAMES, imageFilesFrom, liv
 import { NotificationNudge, NotificationNudgeChip, useChatNotifications, type ChatNotifications } from '../chat-notifications';
 import { Icon, Spinner, type IconName } from '../icon';
 import { AvatarStack, MemberAvatar } from '../member-avatar';
+import { FriendAvatar, useFriendStatus } from '../status';
+import { statusText } from '@/domain/status';
 import { Button, Callout, Chip, EmptyState, Field, Hint, IconButton, Input, Modal, Segmented, Spacer, Textarea } from '../primitives';
 import { Checkbox } from '../ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
@@ -361,7 +364,7 @@ export function MessagesView({ state }: { state: AppState }) {
   return <div className={cn('flex min-h-0 flex-1 flex-col gap-4 animate-in fade-in-0 duration-300', openKey && 'max-lg:gap-5')}>
     {/* A phone thread keeps the page heading for screen readers only. */}
     <header className={cn('grid gap-1', openKey && 'max-lg:sr-only')}><h1 ref={heading} tabIndex={-1} className="outline-none">Messages</h1></header>
-    {!state.online && <Callout tone="neutral" icon="cloudOff" role="status">You’re offline. Messages load when you reconnect.</Callout>}
+    {!state.online && <Callout tone="neutral" icon="cloudOff" role="status">You’re offline. Saved messages may be out of date. New messages load when you reconnect.</Callout>}
     {notice && <Callout tone="success" icon="check" role="status">{notice}</Callout>}
     <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[320px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-5">
       {listMounted && <div className={cn('min-h-0 lg:overflow-y-auto lg:pr-1', openKey && 'max-lg:hidden')}>
@@ -545,7 +548,7 @@ function OpenChatRow({ row, state, selected }: { row: OpenRow; state: AppState; 
   return <li className={ROW_ITEM}>
     <button type="button" data-chat-row={row.peer.id} aria-label={`Open chat with ${name}`} aria-describedby={describedBy(id, [row.peer.verified && 'verified', staff && 'role', 'preview', row.lastMessage && 'time', row.unread > 0 && 'unread', row.muted && 'muted'])} aria-current={selected ? 'true' : undefined}
       onClick={() => state.navigate('messages', { with: row.peer.id })} className={ROW}>
-      <MemberAvatar name={name} src={row.peer.avatar} className="size-11 text-[15px]" />
+      <FriendAvatar userId={row.peer.id} name={name} src={row.peer.avatar} className="size-11 text-[15px]" />
       <RowBody id={id} name={name} extra={staff && <span id={`${id}-role`}><StaffBadge rank={staff} /></span>} verified={row.peer.verified} unread={row.unread} muted={row.muted} time={row.lastMessage ? chatTime(row.lastMessage.createdAt, state.timeZone, state.now) : null} preview={previewText(row)} />
     </button>
   </li>;
@@ -664,6 +667,8 @@ function Thread({ state, userId, phone, nudge, fallbackName, closedRow, onChange
   const [searching, setSearching] = useState(false);
   const back = <BackButton state={state} />;
   const section = useThreadFocus(phone);
+  // Status indicators: the friend's status in the header, in place of their full name while they share one.
+  const peerStatus = useFriendStatus(userId);
 
   // A closed chat refreshes the list, which says whether a closed row (and so Report) exists.
   useEffect(() => { if (chat.status === 'closed') onClosed(); }, [chat.status, onClosed]);
@@ -692,12 +697,12 @@ function Thread({ state, userId, phone, nudge, fallbackName, closedRow, onChange
   return frame(<>
     <header className={HEADER}>
       {back}
-      <MemberAvatar name={name} src={peer.avatar} size="md" />
+      <FriendAvatar userId={userId} name={name} src={peer.avatar} size="md" />
       <div className="grid min-w-0 flex-1 gap-0.5">
         <button type="button" aria-label={`Open ${name}’s profile`} title={peerRole ? STAFF_LABELS[peerRole] : undefined} onClick={() => state.navigate('people', { member: userId })} className={HEADER_NAME}>{name}<StaffBadge rank={peerRole} /></button>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {peer.verified ? <Chip tone="success" icon="checkCircle" className="min-h-5 px-2 text-[11px]">Verified</Chip> : <Chip tone="outline" className="min-h-5 px-2 text-[11px]">Not verified</Chip>}
-          {peer.fullName && <Hint className="truncate text-[12.5px]">{peer.fullName}</Hint>}
+          {peerStatus ? <Hint className="truncate text-[12.5px]"><span className="sr-only">Status: </span>{statusText(peerStatus)}</Hint> : peer.fullName && <Hint className="truncate text-[12.5px]">{peer.fullName}</Hint>}
           {chat.muted && <span role="img" aria-label="Notifications muted" className="text-muted-foreground"><Icon name="bellOff" size={14} /></span>}
           {chat.reconnecting && <Hint role="status" title={liveTitle(chat.live)}>Reconnecting…</Hint>}
         </div>
@@ -731,6 +736,7 @@ function Thread({ state, userId, phone, nudge, fallbackName, closedRow, onChange
     {modal?.kind === 'block' && <ConfirmModal title={`Block ${name}?`} description={`You won’t see each other in People, their Global chat, school chat and group messages are hidden from you, and this chat closes.`} confirm="Block" online={state.online}
       onClose={() => setModal(null)} onConfirm={async () => {
         await api.community.block.mutate({ accountId: state.context.user.id, userId, blocked: true });
+        clearChatCache(state.context.user.id);
         setModal(null);
         onLeave(`${name} is blocked.`);
       }} />}
@@ -819,7 +825,7 @@ function GroupThread({ state, groupId, phone, nudge, friends, onChange, onLeave 
     {modal?.kind === 'members' && <GroupMembersModal state={state} group={group} friends={friends} onClose={() => setModal(null)} onChanged={() => { chat.pollNow(); onChange(); }} />}
     {modal?.kind === 'rename' && <RenameGroupModal state={state} group={group} onClose={() => setModal(null)} onRenamed={() => { setModal(null); chat.pollNow(); onChange(); }} />}
     {modal?.kind === 'leave' && <ConfirmModal title={`Leave ${name}?`} description={admin && others.length > 0 ? 'The member who has been in the group longest becomes its admin. You can only come back if they add you.' : 'You can only come back if the group’s admin adds you again.'} confirm="Leave" online={state.online}
-      onClose={() => setModal(null)} onConfirm={async () => { await api.group.leave.mutate({ accountId: me, groupId }); setModal(null); onLeave(`You left ${name}.`); }} />}
+      onClose={() => setModal(null)} onConfirm={async () => { await api.group.leave.mutate({ accountId: me, groupId }); clearChatCache(me, `group:${groupId}`); setModal(null); onLeave(`You left ${name}.`); }} />}
   </>);
 }
 
@@ -842,7 +848,7 @@ function GroupMembersModal({ state, group, friends, onClose, onChanged }: { stat
         {member.id === me
           ? <><MemberAvatar name={member.displayName} src={member.avatar} /><span className="grid min-w-0 flex-1"><strong className="truncate text-sm font-bold">{member.displayName}<StaffBadge rank={member.staff} /> <span className="font-medium text-muted-foreground">(you)</span></strong></span></>
           : <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Open ${member.displayName}’s profile`} onClick={() => { onClose(); state.navigate('people', { member: member.id }); }}>
-            <MemberAvatar name={member.displayName} src={member.avatar} />
+            <FriendAvatar userId={member.id} name={member.displayName} src={member.avatar} />
             <span className="grid min-w-0 flex-1"><strong className="flex items-center gap-1.5 truncate text-sm font-bold">{member.displayName}<StaffBadge rank={member.staff} />{member.verified && <Icon name="checkCircle" size={14} className="shrink-0 text-success" />}</strong></span>
           </button>}
         {member.role === 'admin' && <Chip tone="accent" icon="crown">Admin</Chip>}
@@ -871,7 +877,7 @@ function FriendPicker({ friends, picked, onChange, disabled, limit }: { friends:
       return <li key={friend.id}>
         <Label htmlFor={`${id}-${friend.id}`} className={cn('flex cursor-pointer items-center gap-3 rounded-2xl px-2 py-2 hover:bg-muted', full && 'opacity-50')}>
           <Checkbox id={`${id}-${friend.id}`} checked={checked} disabled={disabled || full} onCheckedChange={(value) => onChange(value === true ? [...picked, friend.id] : picked.filter((entry) => entry !== friend.id))} />
-          <MemberAvatar name={friend.displayName} src={friend.avatar} size="sm" />
+          <FriendAvatar userId={friend.id} name={friend.displayName} src={friend.avatar} size="sm" />
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-semibold"><span className="truncate">{friend.displayName}</span><StaffBadge rank={friend.staff} />{friend.verified && <Icon name="checkCircle" size={14} className="shrink-0 text-success" />}</span>
         </Label>
       </li>;
@@ -2236,6 +2242,7 @@ function ReportModal({ state, name, target, onClose, onSent }: { state: AppState
         ? await api.group.report.mutate({ accountId, groupId: target.groupId, category, note: note.trim(), seq: target.seq, block })
         : await api.chat.report.mutate({ accountId, userId: target.userId, category, note: note.trim(), ...(target.mode === 'message' && target.seq ? { seq: target.seq } : {}), block: !closed && block });
       setPending(false);
+      if (result.blocked) clearChatCache(accountId);
       onSent(result.blocked);
     } catch (err) {
       setError(errorMessage(err));

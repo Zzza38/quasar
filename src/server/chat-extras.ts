@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { CHAT, EDIT_WINDOW_MESSAGE, REACTIONS, mentionsName, searchSnippet, withinEditWindow, type Reaction, type MessageExtras, type MessageMention, type MessageReaction, type MessageReactor, type SearchHit } from '@/domain/chat';
@@ -73,7 +74,7 @@ export function messageExtras(service: Service, kind: Kind, viewer: string, seq:
   const attachment = db.prepare(`SELECT id, image, deleted_at, ${kind === 'peer' ? 'NULL' : 'mentions'} mentions FROM ${messages} WHERE seq=?`).get(seq) as { id: string; image: string | null; deleted_at: string | null; mentions: string | null };
   const reactions = reactionsFor(db, kind, viewer, seq);
   return {
-    image: attachment.image && !attachment.deleted_at ? `/api/chat/images/${kind}/${seq}` : null,
+    image: attachment.image && !attachment.deleted_at ? withBase(`/api/chat/images/${kind}/${seq}`) : null,
     replyTo: row.reply_to_seq === null ? null : {
       staff: visible && row.sender_id ? service.staffRank(row.sender_id) ?? undefined : undefined,
       seq: row.reply_to_seq, fromMe: visible && row.sender_id === viewer, senderName: visible ? row.display_name ?? '' : '',

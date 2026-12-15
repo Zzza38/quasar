@@ -1,5 +1,6 @@
 'use client';
 
+import { withBase } from '@/lib/base-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utils';
 import { useReducedMotion } from '@/client/reduced-motion';
@@ -23,7 +24,7 @@ const TILES: Record<string, { count: number; direction: 'rows' | 'columns' }> = 
   'account-look': { count: 2, direction: 'columns' },
 };
 // Tiles alternate between these muted clips, offset per zone so single-tile zones differ too.
-const SOURCES = ['/mods/attention-span.mp4', '/mods/slime-asmr.mp4'];
+const SOURCES = [withBase('/mods/attention-span.mp4'), withBase('/mods/slime-asmr.mp4')];
 const sourceFor = (zone: string, index: number) => SOURCES[([...zone].reduce((sum, char) => sum + char.charCodeAt(0), 0) + index) % SOURCES.length]!;
 const GAP = 8;
 const MIN_HEIGHT = 32;
@@ -138,13 +139,4 @@ export function AttentionGap({ zone, className, as: Tag = 'div', minWidth = 96, 
       {Array.from({ length: count }, (_, index) => <AttentionVideo key={index} zone={zone} index={index} />)}
     </div>}
   </Tag>;
-}
-
-/** Fill the unused final-row columns, including the wide two-column gap. */
-export function AttentionClassCells({ count }: { count: number }) {
-  return <>
-    {count % 2 !== 0 && <AttentionGap as="li" zone="classes-grid" copies={1} className="hidden sm:block lg:hidden" />}
-    {count % 3 === 1 && <AttentionGap as="li" zone="classes-grid" copies={2} className="hidden lg:block lg:col-span-2" />}
-    {count % 3 === 2 && <AttentionGap as="li" zone="classes-grid" copies={1} className="hidden lg:block" />}
-  </>;
 }

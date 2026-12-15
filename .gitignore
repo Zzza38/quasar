@@ -11,3 +11,6 @@ playwright-report/
 test-results/
 # Beta definitions and their codes live beside the database (src/server/beta-registry.ts), never in git.
 betas.json
+
+# The WebGFA tool build (docs/WEBGFA.md).
+.next-webgfa/

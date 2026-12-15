@@ -665,6 +665,22 @@ function migrate(db: Db): void {
     `);
   }
   db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(25, datetime('now'))");
+
+  // Migration 26: AI task helpers (src/server/ai.ts). A member's own API key, encrypted like calendar feed URLs
+  // (with its own derived key), and the PKCE state of a "Connect OpenRouter" that has started but not come back.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_credentials (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL, model TEXT NOT NULL, key_encrypted TEXT NOT NULL, key_hint TEXT NOT NULL,
+      via TEXT NOT NULL CHECK(via IN ('key','openrouter')), created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_oauth_states (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      state TEXT NOT NULL, verifier TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(26, datetime('now'));
+  `);
+
   // Check the columns too: an earlier deployment may have recorded this version already.
   for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
     if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === 'image')) {
@@ -749,8 +765,8 @@ function migrate(db: Db): void {
         CASE NEW.role WHEN 'school-support' THEN 'support' WHEN 'school-chat-moderation' THEN 'chat-moderation' ELSE NEW.role END)
       BEGIN SELECT RAISE(ABORT, 'The owner blocked this role for this account.'); END;`);
   }
-  const addColumn = (table: string, column: string) => {
-    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(existing => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+  const addColumn = (table: string, column: string, type = 'TEXT') => {
+    if (!(db.pragma(`table_info(${table})`) as { name: string }[]).some(existing => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   };
   for (const table of ['chat_messages', 'chat_group_messages', 'global_messages']) {
     addColumn(table, 'original');
@@ -760,6 +776,179 @@ function migrate(db: Db): void {
   addColumn('global_messages', 'edited_rank');
   db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'))");
 
+  // Three branches each numbered their first migration 29 (staff roles above, Plus billing below, Schoology after 34).
+  // Every block is IF NOT EXISTS and runs on each boot, so sharing the number only affects schema_migrations bookkeeping.
+  // Migration 29: Quasar AI Plus billing (src/server/billing.ts). The Stripe customer of each account, the
+  // subscriptions Stripe's webhooks reported (`event_created` keeps an older event from undoing a newer one), and the
+  // webhook event IDs already handled, since Stripe may send an event more than once.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_customers (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS billing_subscriptions (
+      subscription_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL, price_id TEXT, status TEXT NOT NULL, current_period_end TEXT,
+      cancel_at_period_end INTEGER NOT NULL DEFAULT 0, event_created INTEGER NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS billing_subscriptions_user ON billing_subscriptions(user_id);
+    CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL);
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
+  `);
+
+  // Migration 30: what the AI said each task is (a test, a quiz or neither) for Upcoming tests and quizzes. Keyed by
+  // a hash of the title and notes it saw, so an edited task is checked again. Kept here, not on the task, because
+  // older app versions reject task fields they don't know.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_task_kinds (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('test','quiz','none')), classified_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(30, datetime('now'));
+  `);
+
+  // Migration 31: merged duplicate tasks (src/server/merges.ts). Each merge keeps the tasks as they were (JSON entities)
+  // so Undo can put them back; pairs the student said are not duplicates (or un-merged) are never merged by the AI
+  // again; and the AI's duplicate check remembers which tasks it has seen, so an unchanged list costs nothing.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS task_merges (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK(source IN ('ai','manual')), reason TEXT NOT NULL DEFAULT '',
+      kept_id TEXT NOT NULL, kept_before TEXT NOT NULL, kept_version INTEGER NOT NULL, removed TEXT NOT NULL,
+      created_at TEXT NOT NULL, undone_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS task_merges_owner ON task_merges(owner_id, created_at);
+    CREATE TABLE IF NOT EXISTS task_not_duplicates (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, first_id TEXT NOT NULL, second_id TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, first_id, second_id)
+    );
+    CREATE TABLE IF NOT EXISTS ai_duplicate_checks (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL, content_hash TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(31, datetime('now'));
+  `);
+
+  // Migration 32: Plan my week and time estimates (src/server/plan.ts). A member's plan is a set of study blocks, each
+  // in a free period or after school and linked to a task, which the student marks done or skips. Estimates are kept
+  // per task with a hash of the title and notes the AI saw, like ai_task_kinds, so an unchanged task isn't asked again.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_plans (
+      owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_plan_blocks (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL,
+      date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, slot_kind TEXT NOT NULL CHECK(slot_kind IN ('free','after')), slot_label TEXT NOT NULL,
+      task_id TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('review','work')), minutes INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','done','skipped')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS ai_plan_blocks_owner_date ON ai_plan_blocks(owner_id, date);
+    CREATE TABLE IF NOT EXISTS ai_task_estimates (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL, minutes INTEGER NOT NULL, estimated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(32, datetime('now'));
+  `);
+
+  // Migration 33: study sets (src/server/study.ts), flashcards and a practice quiz the AI made for one test or quiz
+  // task. One set per task; `data` is the cards and questions as JSON, `material` the text the student pasted (so
+  // Regenerate doesn't need it again; photos are never kept), and `progress` the cards marked "got it" and the last score.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS study_sets (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task_id TEXT NOT NULL,
+      data TEXT NOT NULL, material TEXT NOT NULL DEFAULT '', sources TEXT NOT NULL DEFAULT '{}', progress TEXT NOT NULL DEFAULT '{}',
+      model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      PRIMARY KEY(owner_id, task_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(33, datetime('now'));
+  `);
+
+  // Migration 34: the weekly parent summary (src/server/parent-summary.ts). One private link per student, stored as the
+  // SHA-256 of its token only, with the sections the student chose; and when the link was opened (time only), so the
+  // student sees "Last viewed". Both go when the link is turned off or replaced.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS parent_summary_shares (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE, sections TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS parent_summary_views (
+      user_id TEXT NOT NULL REFERENCES parent_summary_shares(user_id) ON DELETE CASCADE, viewed_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS parent_summary_views_user ON parent_summary_views(user_id, viewed_at);
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(34, datetime('now'));
+  `);
+  // Migration 29: "Connect Schoology" (src/server/schoology.ts, schoology-grades beta). A member's Schoology access
+  // token, encrypted with NEXTAUTH_SECRET like calendar links, and the half-finished OAuth handshake. Grades are read
+  // live and never stored.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_connections (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_encrypted TEXT NOT NULL,
+      schoology_uid TEXT NOT NULL, name TEXT NOT NULL, connected_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS schoology_oauth_states (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, request_token TEXT NOT NULL,
+      secret_encrypted TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    -- Class tagging for imported Schoology tasks (SchoologyService.tagClasses). Added inside migration 29 rather than
+    -- as a new number because other branches already used 29 and up; every statement here is IF NOT EXISTS.
+    -- schoology_items: which section each assignment or event id belongs to. schoology_sections: a section's titles and
+    -- the member's own choice of class (chosen=1; class_id NULL then means "don't tag"). schoology_task_tags: the
+    -- tasks this put a class on, so a corrected choice can move them.
+    CREATE TABLE IF NOT EXISTS schoology_items (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, item_key TEXT NOT NULL, section_id TEXT NOT NULL,
+      PRIMARY KEY(user_id, item_key)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_sections (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section_id TEXT NOT NULL,
+      course_title TEXT NOT NULL, section_title TEXT NOT NULL, class_id TEXT, chosen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(user_id, section_id)
+    );
+    CREATE TABLE IF NOT EXISTS schoology_task_tags (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, entity_id TEXT NOT NULL, section_id TEXT NOT NULL,
+      class_id TEXT NOT NULL, PRIMARY KEY(user_id, entity_id)
+    );
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(29, datetime('now'));
+  `);
+  // Assignments imported straight from Schoology (SchoologyService.sync): the task each became, the fields last read
+  // from Schoology (so a member's own edits are kept), and the version Quasar last wrote (so an untouched copy can go
+  // when the calendar feed brings the same assignment). schoology_items.submitted: a turn-in was seen and acted on.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_imports (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, assignment_id TEXT NOT NULL, entity_id TEXT NOT NULL,
+      section_id TEXT NOT NULL, source TEXT NOT NULL, written_version INTEGER NOT NULL,
+      PRIMARY KEY(user_id, assignment_id)
+    );
+  `);
+  addColumn('schoology_connections', 'indexed_at', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS schoology_school_settings (
+    school_id TEXT PRIMARY KEY REFERENCES schools(id) ON DELETE CASCADE,
+    host TEXT NOT NULL, credential_id TEXT UNIQUE, credentials_encrypted TEXT
+  )`);
+  addColumn('schoology_connections', 'credential_id');
+  addColumn('schoology_oauth_states', 'credential_id');
+  addColumn('schoology_connections', 'synced_at', 'TEXT');
+  addColumn('schoology_connections', 'import_assignments', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_connections', 'auto_complete', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('schoology_items', 'submitted', 'INTEGER NOT NULL DEFAULT 0');
+  // Grade goals (Classes → Grades, SchoologyService.setGoal): the one thing about grades Quasar stores. Per member
+  // and Schoology section, a goal as JSON ({kind:'letter',letter} or {kind:'percent',percent}) and the assignment the
+  // plan leans on. A member with no row simply has no goal yet. IF NOT EXISTS for the same reason as above.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schoology_grade_goals (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, section_id TEXT NOT NULL,
+      goal TEXT, plan TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, section_id)
+    );
+  `);
+  // Both successful labels and inconclusive answers survive reloads; unchanged tasks do not spend another sort.
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_sort_checks (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL, content_hash TEXT NOT NULL, suggestion TEXT NOT NULL, checked_at TEXT NOT NULL,
+    PRIMARY KEY(owner_id, task_id)
+  )`);
   // Migration 30: one school chat per school (docs/CHAT.md §16). The same shape as the global room's tables (with
   // migration 29's moderation columns), keyed by school: everyone whose users.school_id is the school reads and posts there.
   db.exec(`
@@ -872,24 +1061,6 @@ function migrate(db: Db): void {
     UPDATE school_logo_proposals SET status='open', closed_at=NULL WHERE status='awaiting-support';
     INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(35, datetime('now'));
   `);
-
-  // Logo requests (src/server/school-logos.ts). While staff chose a school's logo, a member's new logo is a request
-  // to support (`request` 1, status 'requested') instead of a vote. The column is added only if missing, and no
-  // migration number is used, for the reason given at migration 35.
-  const logoProposalColumns = db.pragma('table_info(school_logo_proposals)') as {name: string}[];
-  if (!logoProposalColumns.some(column => column.name === 'request')) db.exec('ALTER TABLE school_logo_proposals ADD COLUMN request INTEGER NOT NULL DEFAULT 0');
-  // Setting a logo deletes the school's logo votes. This applies the same rule to schools whose logo staff set before
-  // the rule existed: their proposals that are not requests go, with their votes, except any that was once the
-  // school's logo (the history points at those). Safe to repeat: once it has run, the service keeps such a school
-  // free of votes.
-  const staffChose = `SELECT h.school_id FROM school_logo_history h LEFT JOIN school_logo_proposals hp ON hp.id=h.proposal_id
-    WHERE h.id=(SELECT max(x.id) FROM school_logo_history x WHERE x.school_id=h.school_id AND x.reverted_at IS NULL)
-      AND h.image IS NOT NULL AND h.actor_id IS NOT NULL AND (h.proposal_id IS NULL OR hp.request=1)`;
-  const staleVotes = `school_id IN (${staffChose}) AND request=0 AND NOT EXISTS (SELECT 1 FROM school_logo_history h WHERE h.proposal_id=school_logo_proposals.id)`;
-  db.exec(`
-    DELETE FROM school_logo_votes WHERE proposal_id IN (SELECT id FROM school_logo_proposals WHERE ${staleVotes});
-    DELETE FROM school_logo_proposals WHERE ${staleVotes};
-  `);
   // users.now_split was the Now card style while it was in the now-card-split and now-card-setting betas: 0 a line,
   // 1 the split card, 2 a block, with the line as the default. Builds from that time still read and write it.
   // Checked by column instead of a migration number, so it cannot collide with a numbered migration on another branch.
@@ -932,7 +1103,116 @@ function migrate(db: Db): void {
   if (!announcementColumns.some(column => column.name === 'publish_at')) db.exec('ALTER TABLE announcements ADD COLUMN publish_at TEXT');
   if (!announcementColumns.some(column => column.name === 'cancelled_at')) db.exec('ALTER TABLE announcements ADD COLUMN cancelled_at TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS announcements_school_publication ON announcements(school_id, coalesce(publish_at, created_at), id)');
+  // Instance watch (src/server/instances.ts): one row per Quasar server origin that announced itself on startup. No
+  // migration number, for the reason given at migration 35. `last_ip` is the announcing server's address, not a member's.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS instances (
+      origin TEXT PRIMARY KEY,
+      repo TEXT,
+      commit_sha TEXT,
+      version TEXT,
+      first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL,
+      pings INTEGER NOT NULL DEFAULT 1,
+      last_ip TEXT
+    );
+    CREATE INDEX IF NOT EXISTS instances_last_seen ON instances(last_seen);
+  `);
   chatPolishColumns(db);
+  analyticsTables(db);
+  statusTables(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS verified_webgfa_signups (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS account_pairs (
+      main TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, second TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      linked_at INTEGER NOT NULL, main_epoch INTEGER NOT NULL, second_epoch INTEGER NOT NULL, initiating_session TEXT NOT NULL, CHECK(main<>second)
+    );
+    CREATE TABLE IF NOT EXISTS google_logins (
+      google_sub TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS google_logins_user ON google_logins(user_id);
+    CREATE TRIGGER IF NOT EXISTS revoke_account_pair AFTER UPDATE OF session_epoch ON users
+      WHEN NEW.session_epoch <> OLD.session_epoch BEGIN
+        DELETE FROM account_pairs WHERE main=NEW.id OR second=NEW.id;
+        DELETE FROM google_pair_codes WHERE user_id=NEW.id;
+      END;
+    CREATE TABLE IF NOT EXISTS workspace_choices (
+      session TEXT PRIMARY KEY, selected TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS google_pair_codes (
+      hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS webgfa_accounts (
+      webgfa_key TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+      username TEXT NOT NULL, signup_email TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+  `);
+}
+
+/**
+ * Status indicators (src/server/status.ts): one row per student who changed their status
+ * settings; a student without a row has the defaults (automatic on, no rules, no manual status). Created with IF NOT
+ * EXISTS and no migration number, for the reason given at migration 35.
+ * - `auto`: 1 while "Automatically set per class" is on.
+ * - `rules`: JSON `{ periodId: { availability, location } }` for free, lunch and other periods.
+ * - `manual_*`: the status set by hand, if any. `manual_until` NULL lasts until the student changes it.
+ * Locations are text the student typed or picked, already run through the chat slur filter. Never a device location.
+ */
+function statusTables(db: Db): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_status (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      auto INTEGER NOT NULL DEFAULT 1,
+      rules TEXT NOT NULL DEFAULT '{}',
+      manual_availability TEXT,
+      manual_location TEXT NOT NULL DEFAULT '',
+      manual_until TEXT,
+      updated_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+}
+
+/**
+ * Site analytics (src/server/analytics.ts, README "Analytics"). Days are YYYY-MM-DD in ANALYTICS_TIME_ZONE. Created
+ * with IF NOT EXISTS and no migration number, for the reason given at migration 35. No IP address, user agent, URL or
+ * free text is stored: accounts only as "active that day", visitors as a hash salted per day (the salt table holds
+ * today's salt alone), and errors as sanitized messages. Old rows are purged lazily (ANALYTICS_RETENTION_DAYS).
+ * No foreign keys, so deleting an account or school never has to wait on analytics rows.
+ * - analytics_meta: `collecting_since`, the first day anything was recorded.
+ * - analytics_active: an account was active that day, with its school then (NULL without one).
+ * - analytics_counts: daily counters by kind (view, signed-out-view, action, referrer, device, browser, os, display,
+ *   install) and key; `school_id` is set on views only ('none' for an account without a school, '' otherwise).
+ * - analytics_visitors: daily unique visitors as truncated hashes.
+ * - analytics_errors: client and server errors per day, fingerprint and page ('' when unknown).
+ * - analytics_vitals: Core Web Vitals as log-scale histogram buckets with good / needs-improvement / poor counts.
+ */
+function analyticsTables(db: Db): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analytics_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS analytics_salt (day TEXT PRIMARY KEY, salt TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS analytics_active (
+      day TEXT NOT NULL, user_id TEXT NOT NULL, school_id TEXT, PRIMARY KEY(day, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS analytics_active_user ON analytics_active(user_id, day);
+    CREATE TABLE IF NOT EXISTS analytics_counts (
+      day TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, school_id TEXT NOT NULL DEFAULT '',
+      count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, kind, key, school_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_visitors (day TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(day, hash)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_errors (
+      day TEXT NOT NULL, fingerprint TEXT NOT NULL, page TEXT NOT NULL, side TEXT NOT NULL, kind TEXT NOT NULL,
+      message TEXT NOT NULL, source TEXT, count INTEGER NOT NULL DEFAULT 0, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+      PRIMARY KEY(day, fingerprint, page)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS analytics_vitals (
+      day TEXT NOT NULL, name TEXT NOT NULL, page TEXT NOT NULL, bucket INTEGER NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0, good INTEGER NOT NULL DEFAULT 0, needs INTEGER NOT NULL DEFAULT 0, poor INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(day, name, page, bucket)
+    ) WITHOUT ROWID;
+  `);
 }
 
 /**
@@ -965,6 +1245,24 @@ function chatPolishColumns(db: Db): void {
       ALTER TABLE ${reactions}_next RENAME TO ${reactions};
     `);
   }
+
+  // Logo requests (src/server/school-logos.ts). While staff chose a school's logo, a member's new logo is a request
+  // to support (`request` 1, status 'requested') instead of a vote. The column is added only if missing, and no
+  // migration number is used, for the reason given at migration 35.
+  const logoProposalColumns = db.pragma('table_info(school_logo_proposals)') as {name: string}[];
+  if (!logoProposalColumns.some(column => column.name === 'request')) db.exec('ALTER TABLE school_logo_proposals ADD COLUMN request INTEGER NOT NULL DEFAULT 0');
+  // Setting a logo deletes the school's logo votes. This applies the same rule to schools whose logo staff set before
+  // the rule existed: their proposals that are not requests go, with their votes, except any that was once the
+  // school's logo (the history points at those). Safe to repeat: once it has run, the service keeps such a school
+  // free of votes.
+  const staffChose = `SELECT h.school_id FROM school_logo_history h LEFT JOIN school_logo_proposals hp ON hp.id=h.proposal_id
+    WHERE h.id=(SELECT max(x.id) FROM school_logo_history x WHERE x.school_id=h.school_id AND x.reverted_at IS NULL)
+      AND h.image IS NOT NULL AND h.actor_id IS NOT NULL AND (h.proposal_id IS NULL OR hp.request=1)`;
+  const staleVotes = `school_id IN (${staffChose}) AND request=0 AND NOT EXISTS (SELECT 1 FROM school_logo_history h WHERE h.proposal_id=school_logo_proposals.id)`;
+  db.exec(`
+    DELETE FROM school_logo_votes WHERE proposal_id IN (SELECT id FROM school_logo_proposals WHERE ${staleVotes});
+    DELETE FROM school_logo_proposals WHERE ${staleVotes};
+  `);
 }
 const globalDb = globalThis as unknown as { quasarDb?: Db };
 export function getDb(): Db {

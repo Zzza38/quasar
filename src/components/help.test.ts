@@ -25,4 +25,11 @@ describe('Help FAQ', () => {
     expect(deletion).toContain(`until ${CHAT.evidenceDays} days after the report is closed`);
     expect(deletion).toContain('Deleting a whole account is not available yet');
   });
+
+  it('says status indicators are friends-only text, with invisible hiding everything', () => {
+    const status = answer('Who can see my status?');
+    expect(status).toContain('Only your friends');
+    expect(status).toContain('Invisible hides your status completely');
+    expect(status).toContain('never your phone’s location');
+  });
 });

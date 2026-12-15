@@ -8,15 +8,18 @@ import type { DirectoryLink } from './directory-links';
 
 export type WorkspaceContext = Omit<Workspace, 'entities'>;
 export type WorkspaceClassmates = WorkspaceContext['community']['classmates'];
+/** Friends' status settings (src/server/status.ts). A context saved before status indicators has none. */
+export type WorkspaceStatuses = NonNullable<WorkspaceContext['community']['statuses']>;
 
 /**
  * The workspace context as saved on this device (IndexedDB): the workspace without its entities, and without
- * friends' names and class lists (`community.classmates`). Those stay in memory only (see withClassmates), so other
- * students' timetables never sit on the device's disk, and an unfriend or block is not undone by a cached copy.
+ * friends' names and class lists (`community.classmates`) or their statuses (`community.statuses`). Those stay in
+ * memory only (see withClassmates), so other students' timetables and whereabouts never sit on the device's disk, and
+ * an unfriend or block is not undone by a cached copy.
  */
 export function persistedContext(workspace: Workspace | WorkspaceContext): WorkspaceContext {
   const { entities: _entities, ...context } = workspace as Workspace;
-  return { ...context, community: { ...context.community, classmates: [] } };
+  return { ...context, community: { ...context.community, classmates: [], statuses: [] } };
 }
 
 /**
@@ -69,9 +72,9 @@ export function upgradedContext(saved: Record<string, unknown> | null | undefine
   return context && storedContext(context);
 }
 
-/** The saved context with the in-memory classmates from the latest server response put back. */
-export function withClassmates(context: WorkspaceContext, classmates: WorkspaceClassmates): WorkspaceContext {
-  return { ...context, community: { ...context.community, classmates } };
+/** The saved context with the in-memory classmates (and friends' statuses) from the latest server response put back. */
+export function withClassmates(context: WorkspaceContext, classmates: WorkspaceClassmates, statuses: WorkspaceStatuses = []): WorkspaceContext {
+  return { ...context, community: { ...context.community, classmates, statuses } };
 }
 export type View = 'today' | 'schedule' | 'tasks' | 'classes' | 'school' | 'people' | 'messages';
 /** Every routable view, in sidebar order. The phone dock groups them differently (phone-dock.tsx). */
