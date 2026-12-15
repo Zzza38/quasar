@@ -169,6 +169,19 @@ async function quickAdd(page: Page, title: string) {
   await expect(page.getByLabel(`Mark ${title} complete`)).toBeVisible();
 }
 
+test('email signup needs only an address before verification', async ({ page }) => {
+  await page.route('**/api/email-code', route => route.fulfill({ json: { challenge: randomUUID() } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Continue with email' }).click();
+  const form = page.getByRole('dialog');
+  await expect(form.getByRole('textbox')).toHaveCount(1);
+  await form.getByLabel('Email address').fill('student@example.com');
+  const request = page.waitForRequest('**/api/email-code');
+  await form.getByRole('button', { name: 'Send code' }).click();
+  expect((await request).postDataJSON()).toEqual({ email: 'student@example.com' });
+  await expect(form.getByLabel('Verification code')).toBeVisible();
+});
+
 test('requires sign-in, denies anonymous APIs and rejects cross-origin mutations', async ({ page, request }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();

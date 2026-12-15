@@ -292,7 +292,7 @@ export class Service {
   private matchesOwner(email: string, googleSub: string): boolean {
     const ownerEmail = this.ownerEmail.trim().toLowerCase();
     const ownerSub = this.ownerSub.trim();
-    return !!ownerEmail && email.toLowerCase() === ownerEmail && (!ownerSub || googleSub === ownerSub);
+    return !googleSub.startsWith('email:') && !!ownerEmail && email.toLowerCase() === ownerEmail && (!ownerSub || googleSub === ownerSub);
   }
   isAdmin(id: string): boolean {
     if (!this.ownerEmail) return false;

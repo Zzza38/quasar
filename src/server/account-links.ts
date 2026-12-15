@@ -12,7 +12,7 @@ function member(db: Db, id: string) {
 }
 
 export function protectedAccount(row: Pick<Member, 'staff' | 'email' | 'google_sub'>) {
-  return !!row.staff || !!(row.email && row.email.toLowerCase() === process.env.OWNER_EMAIL?.trim().toLowerCase())
+  return row.google_sub.startsWith('email:') || !!row.staff || !!(row.email && row.email.toLowerCase() === process.env.OWNER_EMAIL?.trim().toLowerCase())
     || row.google_sub === process.env.OWNER_GOOGLE_SUB;
 }
 

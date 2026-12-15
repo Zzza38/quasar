@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { openDatabase } from '../../src/server/db';
 import { encrypt } from '../../src/server/calendar';
 import { Service } from '../../src/server/service';
+import { addDays, todayIn } from '../../src/lib/format';
 import { exampleSchedule } from '../../src/domain/example';
 
 /**
@@ -20,7 +21,7 @@ const REFRESH_GAP_MS = 10_500;
 let mock: Server;
 /** What the stand-in does with grade reads, and how many it has answered. */
 const school = { grades: 'ok' as 'ok' | 'down' | 'refused', reads: 0, approved: false };
-const fromToday = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
+const fromToday = (offset: number) => addDays(todayIn(exampleSchedule.timeZone), offset);
 
 type Work = [id: number, title: string, category: number, earned: number | null, max: number, due: number, exception?: number];
 const CLASSES: { id: number; title: string; categories: [id: number, title: string, weight: number][]; work: Work[] }[] = [
