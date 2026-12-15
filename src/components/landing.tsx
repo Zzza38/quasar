@@ -249,7 +249,7 @@ export function Welcome({ message, signInReturn }: { message?: string; signInRet
             <details open>
               <summary>How do I add my schedule?</summary>
               <p>
-                Sign in with Google and find your school. Pick its bell schedule, then add your classes by hand or scan
+                Sign in with Google or email and find your school. Pick its bell schedule, then add your classes by hand or scan
                 a photo of your timetable and review the results.
               </p>
             </details>

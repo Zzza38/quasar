@@ -22,7 +22,7 @@ export const authOptions: NextAuthOptions = {
   }), CredentialsProvider({
     id: 'email-code',
     name: 'Email code',
-    credentials: { email: {}, challenge: {}, invite: {}, code: {} },
+    credentials: { email: {}, challenge: {}, code: {} },
     async authorize(credentials) {
       let result;
       try { result = verifyEmailCode(getDb(), credentials); }

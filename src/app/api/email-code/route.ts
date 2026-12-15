@@ -1,7 +1,8 @@
+import { IN_WEBGFA } from '@/lib/base-path';
 import { getDb } from '@/server/db';
 import { requestEmailCode } from '@/server/email-signup';
 
-// Bound invite guesses before any database or SMTP work. Production sits behind Cloudflare.
+// Limit code requests before any database or SMTP work. Production sits behind Cloudflare.
 const requests = new Map<string, { until: number; count: number }>();
 function allowed(headers: Headers) {
   const ip = headers.get('cf-connecting-ip')?.slice(0, 64) || 'local';
@@ -17,6 +18,7 @@ function allowed(headers: Headers) {
 }
 
 export async function POST(request: Request) {
+  if (IN_WEBGFA) return new Response(null, { status: 404 });
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json' ||
       request.headers.get('origin') !== new URL(process.env.NEXTAUTH_URL || request.url).origin) {
     return new Response(null, { status: 403 });

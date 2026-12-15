@@ -106,7 +106,7 @@ describe('verified Google connections', () => {
     'INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)'
   ).run(id, id, email, 'Preserved', '', new Date().toISOString());
 
-  it('keeps email-only beta accounts out of Google linking', () => {
+  it('keeps email-only accounts out of Google linking', () => {
     google('email:101', verified.email);
     expect(() => createWebgfaAccount(db, verified)).toThrow(LinkIssue);
     expect(db.prepare('SELECT * FROM webgfa_accounts').all()).toHaveLength(0);
