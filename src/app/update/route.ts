@@ -1,10 +1,13 @@
 import { SITE_NAME } from '@/server/site';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
 
 export const dynamic = 'force-dynamic';
 
 // This recovery page deliberately has no application bundles. It can run even
 // when an older offline shell references JavaScript from a previous deployment.
 export function GET() {
+  // The WebGFA tool has no service worker or caches of its own, and must never touch WebGFA's: it only reloads.
+  if (IN_WEBGFA) return new Response(null, { status: 307, headers: { Location: `${withBase('/today')}?quasar-update=${Date.now()}`, 'Cache-Control': 'no-store, max-age=0' } });
   return new Response(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${SITE_NAME}</title>
 <style>body{font:16px system-ui,sans-serif;background:#0b0d12;color:#f4f5f9;max-width:32rem;margin:15vh auto;padding:24px}a{color:#67d8ec}</style></head>

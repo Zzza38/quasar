@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 export type ChatEvent = { kind: 'peer' | 'group' | 'global' | 'school'; key: string };
 
 /** Notifications invalidate existing authorized tRPC queries; the stream never carries messages. */
@@ -25,7 +26,7 @@ export function connectChatEvents(onEvent: (event: ChatEvent) => void, onState?:
   const open = () => {
     if (disposed || suspended || atCapacity || source) return;
     let current: EventSource;
-    try { current = new EventSource('/api/chat/events'); } catch { scheduleRetry(); return; }
+    try { current = new EventSource(withBase('/api/chat/events')); } catch { scheduleRetry(); return; }
     source = current;
     current.onopen = () => {
       if (source !== current) return;

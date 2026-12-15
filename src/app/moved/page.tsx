@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { withBase } from '@/lib/base-path';
 
 export const metadata: Metadata = {
   description: 'Quasar now lives at getquasarapp.com. Sign in with the same Google account to find your saved schedule and tasks.',
@@ -11,8 +12,8 @@ export const metadata: Metadata = {
 export default function MovedPage() {
   return <main className="flex min-h-dvh items-center justify-center bg-background px-6 py-16 text-foreground">
     <section className="w-full max-w-lg rounded-3xl border border-border bg-card p-8 shadow-sm sm:p-12" aria-labelledby="moved-title">
-      <img src="/brand/quasar-full.svg" alt="Quasar" className="mb-12 h-9 w-auto dark:hidden" />
-      <img src="/brand/quasar-full-dark.svg" alt="Quasar" className="mb-12 hidden h-9 w-auto dark:block" />
+      <img src={withBase('/brand/quasar-full.svg')} alt="Quasar" className="mb-12 h-9 w-auto dark:hidden" />
+      <img src={withBase('/brand/quasar-full-dark.svg')} alt="Quasar" className="mb-12 hidden h-9 w-auto dark:block" />
       <p className="mb-3 text-sm font-medium text-muted-foreground">A new address for your school day</p>
       <h1 id="moved-title" className="mb-5 text-4xl font-semibold tracking-tight">Quasar has moved.</h1>
       <p className="mb-3 leading-relaxed text-muted-foreground">Your schedule has a new home at <span className="font-medium text-foreground">getquasarapp.com</span>.</p>

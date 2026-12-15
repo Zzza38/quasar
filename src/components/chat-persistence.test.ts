@@ -49,6 +49,7 @@ beforeAll(async () => {
       };
     `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@': resolve('src') },
+    define: { 'process.env.NEXT_PUBLIC_QUASAR_BASE_PATH': JSON.stringify('') },
     plugins: [{ name: 'fake-network', setup(plugin: { onResolve: Function; onLoad: Function }) {
       plugin.onResolve({ filter: /^@\/client\/(api|chat-events)$/ }, (args: { path: string }) => ({ path: args.path, namespace: 'fake' }));
       plugin.onLoad({ filter: /.*/, namespace: 'fake' }, (args: { path: string }) => ({ contents: args.path.endsWith('chat-events')

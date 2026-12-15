@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import { ShyJsEngine, STRIDE, type ShyEngineRequest, type ShyEngineResponse } from './shy-engine';
 
 type WasmEngine = {
@@ -14,7 +15,7 @@ const fallback = new ShyJsEngine();
 
 async function initialize() {
   try {
-    const response = await fetch('/mods/shy-physics.wasm');
+    const response = await fetch(withBase('/mods/shy-physics.wasm'));
     if (!response.ok) throw new Error(`Physics WASM returned ${response.status}`);
     const imports = { env: { abort: () => { throw new Error('Physics WASM aborted'); } } };
     const instance = await WebAssembly.instantiate(await response.arrayBuffer(), imports);

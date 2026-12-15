@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { serviceWorkerEnabled } from '@/client/service-worker-support';
+import { IN_WEBGFA, withBase } from '@/lib/base-path';
 import { api, errorMessage } from '@/client/api';
 import { Icon } from './icon';
 import { Button, ErrorText, Hint, Toggle } from './primitives';
@@ -75,7 +76,7 @@ export function rememberEnrollment(key: string, endpoint: string | null, storage
  * the status answer, which would then overwrite what the click just enrolled.
  */
 export function reminderPanel({ supported, online, permission, config, checking, enabled }: { supported: boolean; online: boolean; permission: NotificationPermission; config: PushConfig | null; checking: boolean; enabled: boolean }): { description: string; disabled: boolean } {
-  const description = !supported ? 'Browser reminders are unavailable here. On iPhone or iPad, add Quasar to your Home Screen and open it there.'
+  const description = !supported ? (IN_WEBGFA ? 'Browser reminders aren’t available inside WebGFA.' : 'Browser reminders are unavailable here. On iPhone or iPad, add Quasar to your Home Screen and open it there.')
     : !online ? 'Connect to the internet to manage browser reminders.'
     : permission === 'denied' ? 'Notifications are blocked. Allow them in your browser’s site settings, then reopen this menu.'
     : !config || checking ? 'Checking browser reminders…'
@@ -117,7 +118,7 @@ export async function enablePush(accountId: string, publicKey: string): Promise<
 // Registration normally happened at sign-in for offline use; registering again
 // is a no-op. Waiting on `ready` alone can hang forever if activation fails.
 async function readyRegistration(): Promise<ServiceWorkerRegistration> {
-  const registration = await navigator.serviceWorker.register('/sw.js');
+  const registration = await navigator.serviceWorker.register(withBase('/sw.js'));
   if (registration.active) return registration;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Reminder setup did not finish. Reload and try again.')), 15_000);
@@ -149,7 +150,7 @@ export function NotificationSettings({ accountId, online, chatPush, onChatPush }
     if (supported) setPermission(Notification.permission);
     if (!online) return;
     // The server config is account-wide (it drives the chat switch), so it loads even where this browser cannot push.
-    void loadPushSettings(accountId, pushServer, supported ? () => navigator.serviceWorker.register('/sw.js') : null, config => { if (alive) setConfig(config); })
+    void loadPushSettings(accountId, pushServer, supported ? () => navigator.serviceWorker.register(withBase('/sw.js')) : null, config => { if (alive) setConfig(config); })
       .then(endpoint => {
         if (!alive || endpoint === undefined) return;
         rememberEnrollment(storageKey, endpoint);

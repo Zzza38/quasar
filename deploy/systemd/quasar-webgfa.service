@@ -1,0 +1,22 @@
+[Unit]
+Description=Quasar as a WebGFA tool (docs/WEBGFA.md)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/NAS/Private/GitHub/quasar
+
+[Service]
+Type=simple
+# The same checkout as quasar.service. The tool build lives in .next-webgfa (npm run build:webgfa), so both builds
+# sit side by side. Next reads WEBGFA_BRIDGE_SECRET, DATABASE_PATH and the rest from .env.local in this directory.
+WorkingDirectory=/srv/NAS/Private/GitHub/quasar
+Environment=NODE_ENV=production
+Environment=QUASAR_WEBGFA_TOOL=1
+ExecStart=%h/.local/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3013
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

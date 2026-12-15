@@ -23,11 +23,11 @@ Open `http://localhost:3000`. Create a Google OAuth **Web application** client, 
 
 Google credentials are required for Google sign-in and owner access. Schedule logic and synchronization tests run without credentials.
 
-### Email signup beta
+### Email signup
 
 Set `GMAIL_USER` to the primary Google account and `GMAIL_APP_PASSWORD` to a dedicated [Google app password](https://myaccount.google.com/apppasswords). To send from an alias, verify it in Gmail's "Send mail as" settings and set `GMAIL_FROM` to that address. Restart the server after changing these settings.
 
-Open `/?beta=email-signup` while signed out. New testers enter the private beta invite and their email address. Returning members can leave the invite blank. The server sends a six-digit code that expires in ten minutes or after five wrong guesses. A new code replaces the old one. The server allows one send per minute and five per hour per address, with a total limit of 60 per hour. Accounts created through Google still require Google sign-in.
+Choose **Continue with email** on the landing page and enter your email address. The server sends a six-digit code that expires in ten minutes or after five wrong guesses. A new code replaces the old one. The server allows one send per minute and five per hour per address, with a total limit of 60 per hour. Accounts created through Google still require Google sign-in.
 
 ```sh
 npm test
