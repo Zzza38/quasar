@@ -570,7 +570,7 @@ export class Service {
     const members = this.db.prepare('SELECT id FROM users WHERE school_id=?').all(schoolId) as Array<{ id: string }>;
     for (const member of members) this.reconcilePersonalSchedule(member.id, school, this.personalComparisonSchedule(member.id, { schedule: previous ?? school }));
   }
-  private personalComparisonSchedule(id: string, school: Pick<School, 'schedule'>): Schedule {
+  personalComparisonSchedule(id: string, school: Pick<School, 'schedule'>): Schedule {
     const row = this.db.prepare('SELECT r.schedule FROM users u JOIN school_revisions r ON r.school_id=u.school_id AND r.version=u.reviewed_version WHERE u.id=?').get(id) as { schedule: string } | undefined;
     return row ? scheduleSchema.parse(JSON.parse(row.schedule)) : school.schedule;
   }
