@@ -12,14 +12,24 @@ function keepSelfChat(db: Db, thread: Thread, owner: string) {
     .run(thread.id, owner, thread.created_at);
   const messages = db.prepare('SELECT seq,reply_to_seq FROM chat_messages WHERE thread_id=? ORDER BY seq')
     .all(thread.id) as { seq: number; reply_to_seq: number | null }[];
-  const insert = db.prepare(`INSERT INTO chat_group_messages(id,group_id,sender_id,body,created_at,deleted_at,deleted_by,revision,edited_at,edited_from,reply_to_seq)
-    SELECT id,thread_id,?,body,created_at,deleted_at,deleted_by,revision,edited_at,edited_from,? FROM chat_messages WHERE seq=?`);
+  const insert = db.prepare(`INSERT INTO chat_group_messages(id,group_id,sender_id,body,created_at,deleted_at,deleted_by,revision,edited_at,edited_from,image,original,deleted_rank,reply_to_seq)
+    SELECT id,thread_id,?,body,created_at,deleted_at,deleted_by,revision,edited_at,edited_from,image,original,deleted_rank,? FROM chat_messages WHERE seq=?`);
   const reactions = db.prepare(`INSERT OR IGNORE INTO chat_group_reactions SELECT ?,?,emoji FROM chat_reactions WHERE message_seq=?`);
   const ids = new Map<number, number>();
   for (const message of messages) {
     const next = Number(insert.run(owner, ids.get(message.reply_to_seq ?? -1) ?? null, message.seq).lastInsertRowid);
     ids.set(message.seq, next);
     reactions.run(next, owner, message.seq);
+  }
+  // Support redacts by (room, seq). Keep the original evidence and point it at
+  // the new group rows. A pruned message must never identify a different live row.
+  const reports = db.prepare('SELECT id,evidence FROM reports WHERE thread_id=?').all(thread.id) as
+    { id: string; evidence: string | null }[];
+  const moveReport = db.prepare('UPDATE reports SET group_id=?, thread_id=NULL, evidence=? WHERE id=?');
+  for (const report of reports) {
+    const items = report.evidence ? JSON.parse(report.evidence) as { seq: number }[] : null;
+    if (items) for (const item of items) item.seq = ids.get(item.seq) ?? Number.MAX_SAFE_INTEGER - item.seq;
+    moveReport.run(thread.id, items ? JSON.stringify(items) : null, report.id);
   }
   db.prepare('DELETE FROM chat_threads WHERE id=?').run(thread.id);
 }

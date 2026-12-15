@@ -9,7 +9,7 @@ import { verifyEmailCode } from './email-signup';
 import GoogleProvider from 'next-auth/providers/google';
 import { getDb, type Db } from './db';
 import { usableGooglePicture } from './avatars';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 /** How long a session lasts from its Google sign-in (authOptions.session.maxAge); authFromSession enforces it too. */
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -99,6 +99,8 @@ export const authOptions: NextAuthOptions = {
       // a Quasar user ID, but must never count as the pinned owner's proof.
       session.ownerGoogleLogin = !token.emailAuthAt && !!token.sub && !!token.email &&
         pinnedOwner({ email: token.email, google_sub: token.sub, staff: 0 });
+      // A later staff promotion never elevates a secondary Google login.
+      if (!token.emailAuthAt && token.sub) session.googleProof = createHash('sha256').update(token.sub).digest('hex');
       session.authAt = typeof token.authAt === 'number' ? token.authAt : null;
       return session;
     }
@@ -145,13 +147,16 @@ export async function loginContext() {
   return { directOwner: !!session?.ownerGoogleLogin, bridgeUser: undefined, validate: () => authFromSession(db, session), sessionKey: session?.user?.id && signedAt ? workspaceSession(session.user.id, signedAt) : undefined,
     signedAt, verified: true };
 }
-export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt' | 'ownerGoogleLogin'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
+export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt' | 'ownerGoogleLogin' | 'googleProof'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
   const userId = session?.user?.id || null;
   if (!userId) return { userId: null, authAt: null };
   if (session?.expires && !(Date.parse(session.expires) > now)) return { userId: null, authAt: null };
   const row = db.prepare('SELECT session_epoch, suspended_at, google_sub FROM users WHERE id=?').get(userId) as { session_epoch: number; suspended_at: string | null; google_sub: string } | undefined;
   if (!row || row.suspended_at || row.session_epoch !== (session?.epoch ?? 0)) return { userId: null, authAt: null };
   if (row.google_sub === process.env.OWNER_GOOGLE_SUB?.trim() && !session?.ownerGoogleLogin)
+    return { userId: null, authAt: null };
+  if (db.prepare('SELECT 1 FROM staff_roles JOIN google_logins USING(user_id) WHERE user_id=?').get(userId)
+      && session?.googleProof !== createHash('sha256').update(row.google_sub).digest('hex'))
     return { userId: null, authAt: null };
   const authAt = session?.authAt ?? null;
   if (authAt !== null && now - authAt > SESSION_MAX_AGE_MS) return { userId: null, authAt: null };

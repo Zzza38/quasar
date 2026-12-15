@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveSchedule, emptyPersonalSchedule, personalScheduleSchema, type StudentClass } from '@/domain/schedule';
-import { LinkIssue, selectedWorkspace, usablePair } from './account-links';
+import type { WebgfaUser } from './webgfa';
+import { LinkIssue, pairFor, pairGoogle, protectedAccount, selectWorkspace, selectedWorkspace, usablePair } from './account-links';
 import type { Db } from './db';
 import { Service, SYNC_LIMITS } from './service';
 import { mergeCommunity } from './merge-community';
@@ -32,18 +33,29 @@ function reassign(db: Db, source: string, owner: string) {
   // Parent links must not start exposing the other account's private data.
   db.prepare('DELETE FROM parent_summary_shares WHERE user_id IN (?,?)').run(source, owner);
 
-  // Include every foreign key, including actor/sender columns and tables that
-  // cascade on deletion. Unknown uniqueness conflicts abort the entire merge.
+  // Transfer mutable references, including actor/sender columns and cascading tables.
+  // Audit history is append-only and must retain its original actor ID.
   const refs = db.prepare(`SELECT m.name AS tbl,f."from" AS col FROM sqlite_master m,pragma_foreign_key_list(m.name) f
     WHERE m.type='table' AND f."table"='users'`).all() as { tbl: string; col: string }[];
   refs.push({ tbl: 'analytics_active', col: 'user_id' });
   for (const { tbl, col } of refs) {
+    if (tbl === 'audit_log') continue;
     if (!/^\w+$/.test(tbl) || !/^\w+$/.test(col)) throw new LinkIssue('Unknown account reference.');
     const shared = col === 'user_id' && coalesce.has(tbl) || tbl === 'ai_plans' && col === 'owner_id';
     db.prepare(`UPDATE ${shared ? 'OR IGNORE' : ''} "${tbl}" SET "${col}"=? WHERE "${col}"=?`).run(owner, source);
     if (shared) db.prepare(`DELETE FROM "${tbl}" WHERE "${col}"=?`).run(source);
   }
-  db.prepare('DELETE FROM users WHERE id=?').run(source);
+  if (db.prepare('SELECT 1 FROM audit_log WHERE actor_id=? LIMIT 1').get(source)) {
+    // Keep only a disabled actor for the audit FK. The real Google subject, if any,
+    // now signs in through google_logins on the surviving account.
+    db.prepare(`UPDATE users SET google_sub=?, email='', display_name='', full_name='', school_id=NULL,
+      reviewed_version=NULL, google_name='', google_picture='', avatar=NULL, avatar_mime='', avatar_version=0,
+      avatar_hidden=1, chat_push=0, now_split=0, now_card=2, session_epoch=session_epoch+1,
+      suspended_at=?, suspended_reason='Merged account' WHERE id=?`)
+      .run('retired:' + randomUUID(), new Date().toISOString(), source);
+  } else {
+    db.prepare('DELETE FROM users WHERE id=?').run(source);
+  }
 }
 
 function read(db: Db, service: Service, owner: string) {
@@ -153,7 +165,8 @@ export function mergeWorkspace(db: Db, login: Login, destination: string, confir
       full_name=coalesce(nullif(d.full_name,''),s.full_name), created_at=min(d.created_at,s.created_at),
       school_id=coalesce(d.school_id,s.school_id), reviewed_version=CASE WHEN d.school_id IS NULL THEN s.reviewed_version ELSE d.reviewed_version END,
       avatar=coalesce(d.avatar,s.avatar), avatar_mime=CASE WHEN d.avatar IS NULL THEN s.avatar_mime ELSE d.avatar_mime END,
-      avatar_version=max(d.avatar_version,s.avatar_version)+1, avatar_hidden=max(d.avatar_hidden,s.avatar_hidden),
+      avatar_version=CASE WHEN coalesce(d.avatar,s.avatar) IS NULL THEN 0 ELSE max(d.avatar_version,s.avatar_version)+1 END,
+      avatar_hidden=CASE WHEN d.avatar IS NULL AND s.avatar IS NOT NULL AND d.google_picture='' THEN s.avatar_hidden ELSE d.avatar_hidden END,
       session_epoch=d.session_epoch+1 FROM users s WHERE d.id=? AND s.id=?`).run(destination, source);
     if (!from.google_sub.startsWith('webgfa:'))
       db.prepare('INSERT INTO google_logins VALUES(?,?,?)').run(from.google_sub, destination, from.email);
@@ -167,4 +180,45 @@ export function mergeWorkspace(db: Db, login: Login, destination: string, confir
       throw new LinkIssue('Some records conflict. Neither account changed. Contact support before merging.');
     throw error;
   }
+}
+
+// Never commit a temporary pair. A conflict restores the proof and both original accounts.
+export function mergeVerifiedGoogle(db: Db, current: string, web: WebgfaUser, code: string, email: string) {
+  const session = web.session;
+  if (!session || !web.emailVerified) throw new LinkIssue('Verify your WebGFA email before merging.');
+  return db.transaction(() => {
+    const mapping = db.prepare(`SELECT w.signup_email, v.email pending FROM webgfa_accounts w
+      LEFT JOIN verified_webgfa_signups v ON v.user_id=w.user_id WHERE w.webgfa_key=? AND w.user_id=?`)
+      .get(web.id, current) as { signup_email: string; pending: string | null } | undefined;
+    if (!mapping || mapping.signup_email.toLowerCase() !== web.email.toLowerCase()
+        || (mapping.pending && mapping.pending.toLowerCase() !== web.email.toLowerCase()))
+      throw new LinkIssue('Your WebGFA sign-in or email changed. Reload and check your signup address before merging.');
+    pairGoogle(db, current, code, email, session);
+    const destination = pairFor(db, current)!.second;
+    const aliases = db.prepare('SELECT email,google_sub FROM google_logins WHERE user_id IN (?,?)')
+      .all(current, destination) as { email: string; google_sub: string }[];
+    if (aliases.some(row => protectedAccount({ ...row, staff: 0 })) ||
+        db.prepare('SELECT 1 FROM verified_webgfa_signups WHERE user_id=?').get(destination))
+      throw new LinkIssue('Contact support to review the additional sign-ins on these accounts before merging.');
+    const profile = db.prepare("SELECT school_id,display_name,full_name FROM users WHERE id=?");
+    type Profile = { school_id: string | null; display_name: string; full_name: string };
+    const original = profile.get(current) as Profile;
+    const google = profile.get(destination) as Profile;
+    if (original.school_id && google.school_id && original.school_id !== google.school_id)
+      throw new LinkIssue('These accounts belong to different schools. Choose the same school in both accounts first. Neither account changed.');
+    const signedAt = web.signedAt ?? 0;
+    selectWorkspace(db, current, session, signedAt, destination);
+    // Keep the verified Google ID as the canonical sign-in, even if its workspace is blank.
+    // Use the populated WebGFA preferences when it is the only account that finished setup.
+    if (!google.school_id && (original.school_id || (!google.display_name && !google.full_name && (original.display_name || original.full_name)))) {
+      db.prepare(`UPDATE users AS g SET display_name=coalesce(nullif(w.display_name,''),g.display_name),
+        full_name=coalesce(nullif(w.full_name,''),g.full_name),
+        now_card=w.now_card, now_split=w.now_split, chat_push=w.chat_push,
+        avatar=coalesce(w.avatar,g.avatar), avatar_mime=CASE WHEN w.avatar IS NULL THEN g.avatar_mime ELSE w.avatar_mime END, avatar_hidden=w.avatar_hidden
+        FROM users w WHERE g.id=? AND w.id=?`).run(destination, current);
+    }
+    const login = { id: current, session, signedAt };
+    const preview = mergeWorkspace(db, login, destination);
+    mergeWorkspace(db, login, destination, preview.token);
+  }).immediate();
 }

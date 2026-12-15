@@ -3,8 +3,8 @@ import { IN_WEBGFA } from '@/lib/base-path';
 import { loginContext } from '@/server/auth';
 import { getDb } from '@/server/db';
 import { bridgeOrigin } from '@/server/webgfa';
-import { mergeWorkspace } from '@/server/account-merge';
-import { issueGoogleCode, LinkIssue, usablePair, pairFor, pairGoogle, selectedWorkspace, selectWorkspace } from '@/server/account-links';
+import { mergeVerifiedGoogle, mergeWorkspace } from '@/server/account-merge';
+import { issueGoogleCode, LinkIssue, usablePair, pairFor, selectedWorkspace, selectWorkspace } from '@/server/account-links';
 import { json, refuseUnsafePost, smallJson } from '@/server/request-checks';
 import { siteOrigin } from '@/server/site';
 
@@ -23,8 +23,10 @@ export async function POST(req: Request) {
       if (data?.action !== 'status') return json({ error: 'These accounts are already merged.' }, 409);
       return json({ current: userId, verified, ownerMerged: true, paired: false, choices: [], logins: [] });
     }
-    if (!IN_WEBGFA && data?.action === 'issue')
-      return json(directOwner ? issueOwnerCode(db, userId, authAt) : issueGoogleCode(db, userId, authAt));
+    if (!IN_WEBGFA && directOwner && data?.action === 'issue') return json(issueOwnerCode(db, userId, authAt));
+    if (!IN_WEBGFA && !directOwner && data?.action === 'issue-merge') return json(issueGoogleCode(db, userId, authAt));
+    if (data?.action === 'issue' || (data?.action === 'connect' && bridgeUser?.id !== process.env.WEBGFA_OWNER_ID))
+      return json({ error: 'The connection process changed. Reload both pages and request a new code.' }, 409);
     const access = ownerAccess(db, userId, bridgeUser, directOwner);
     const current = access?.current ?? selectedWorkspace(db, userId, sessionKey, signedAt);
     if (access) {
@@ -46,7 +48,7 @@ export async function POST(req: Request) {
         ? db.prepare(`SELECT u.id, coalesce(nullif(u.email,''), w.signup_email) label FROM users u
             LEFT JOIN webgfa_accounts w ON u.id=w.user_id WHERE u.id IN (?,?)`).all(pair.main, pair.second) : [];
       const candidate = ownerCandidate(db, userId, bridgeUser);
-      return json({ current, choices, ownerCandidate: !!candidate, ownerTarget: candidate?.username, logins: db.prepare('SELECT email FROM google_logins WHERE user_id=?').pluck().all(userId), verifyUrl: siteOrigin() + '/verify-google', verified, paired: !!pair });
+      return json({ current, choices, webgfaEmail: bridgeUser?.email, webgfaUsername: bridgeUser?.username, ownerCandidate: !!candidate, ownerTarget: candidate?.username, logins: db.prepare('SELECT email FROM google_logins WHERE user_id=?').pluck().all(userId), verifyUrl: siteOrigin() + '/verify-google', verified, paired: !!pair });
     }
     if (current !== data?.current) return json({ error: 'Account changed. Reload and try again.' }, 409);
     if (data.action === 'preview' || data.action === 'merge') {
@@ -57,11 +59,14 @@ export async function POST(req: Request) {
       selectWorkspace(db, userId, sessionKey, signedAt, data.target);
       return json({ ok: true });
     }
-    if (IN_WEBGFA && data.action === 'connect' && typeof data.code === 'string' && typeof data.email === 'string') {
+    if (IN_WEBGFA && (data.action === 'connect' || data.action === 'connect-merge') && typeof data.code === 'string' && typeof data.email === 'string') {
       if (!verified) return json({ error: 'Verify your WebGFA email before connecting Google.' }, 403);
-      if (data.email.trim().toLowerCase() === process.env.OWNER_EMAIL?.trim().toLowerCase() && bridgeUser?.id === process.env.WEBGFA_OWNER_ID)
+      if (data.action === 'connect' && data.email.trim().toLowerCase() === process.env.OWNER_EMAIL?.trim().toLowerCase() && bridgeUser?.id === process.env.WEBGFA_OWNER_ID)
         return json({ connected: connectOwner(db, userId, bridgeUser, data.code.trim(), data.email) });
-      return json({ connected: pairGoogle(db, userId, data.code.trim(), data.email, sessionKey) });
+      if (data.action === 'connect-merge' && bridgeUser) {
+        mergeVerifiedGoogle(db, userId, bridgeUser, data.code.trim(), data.email);
+        return json({ merged: true });
+      }
     }
     return json({ error: 'Unknown request.' }, 400);
   } catch (err) {
