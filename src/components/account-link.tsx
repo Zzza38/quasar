@@ -29,7 +29,7 @@ const message = (err: unknown) => err instanceof Error ? err.message : 'Try agai
 function MergeWarning() {
   return <>
     <strong>Submitting the code in WebGFA permanently merges both Quasar accounts. This cannot be undone.</strong>{' '}
-    If only one account is set up, Quasar keeps that profile and its settings. Otherwise it keeps the Google profile and settings. Different schools block the merge.
+    If only one account has finished setup, Quasar keeps its profile and settings. Otherwise, it keeps the profile and settings of the Google account you’re adding. Different schools block the merge.
     {' '}Both logins will share tasks, calendars, private messages and connected services. Sync first. Parent links expire.
   </>;
 }
