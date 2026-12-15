@@ -115,9 +115,8 @@ const STATUS_TONES = {
 } as const;
 
 export function StatusPill({ sync, online, onRetry, onConflicts, iconOnly = false, labelClassName, className }: { sync: SyncState; online: boolean; onRetry: () => void; onConflicts: () => void; iconOnly?: boolean; labelClassName?: string; className?: string }) {
-  const expandable = useBeta('sync-details');
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => setExpanded(false), [sync.kind, expandable]);
+  useEffect(() => setExpanded(false), [sync.kind]);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
     setDismissed(false);
@@ -129,7 +128,7 @@ export function StatusPill({ sync, online, onRetry, onConflicts, iconOnly = fals
   const tone = sync.kind === 'saved' ? 'success' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'danger' : sync.kind === 'offline' ? 'neutral' : 'accent';
   const icon: IconName = sync.kind === 'saved' ? 'checkCircle' : sync.kind === 'offline' ? 'cloudOff' : sync.kind === 'failed' || sync.kind === 'conflict' ? 'alert' : sync.kind === 'pending' ? 'cloud' : 'refresh';
   const label = statusLabel(sync);
-  if (expandable && iconOnly && (sync.kind === 'offline' || sync.kind === 'saved')) {
+  if (iconOnly && (sync.kind === 'offline' || sync.kind === 'saved')) {
     const title = sync.kind === 'offline' ? 'Offline' : 'Saved';
     const detail = sync.kind === 'offline' ? offlineDetail(sync.pending) : 'All changes synced';
     return <Badge asChild variant="secondary" className={cn(

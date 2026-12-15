@@ -1974,3 +1974,39 @@ test('signed-out schedule and homework demos respond without an account', async 
   await page.getByRole('switch', { name: 'Wi-Fi' }).click();
   await expect(page.getByText('All changes saved')).toBeVisible();
 });
+
+test.describe('mobile sync details', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the saved and offline icons expand in place', async ({ page, context }) => {
+    await authenticate(context, seed().id);
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: mobileAccountName })).toBeVisible();
+    const saved = page.getByRole('button', { name: 'Saved. All changes synced' });
+    await saved.tap();
+    await expect(saved.getByText('All changes synced')).toBeVisible();
+    // An open explanation must outlast the normal three-second dismissal.
+    await page.waitForTimeout(3200);
+    await expect(saved).toHaveAttribute('aria-expanded', 'true');
+    await saved.tap();
+    await expect(saved).toHaveAttribute('aria-expanded', 'false');
+    await expect(saved).toBeHidden({ timeout: 5000 });
+
+    await page.context().setOffline(true);
+    const label = 'Offline · saved on this device';
+    const pill = page.getByRole('button', { name: label });
+    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await pill.tap();
+      await expect(pill.getByText('saved on this device')).toBeVisible();
+      await expect.poll(() => pill.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      await expect(page.getByRole('button', { name: mobileAccountName })).toBeInViewport({ ratio: 1 });
+      await pill.tap();
+      await expect(pill.getByText('saved on this device')).toBeHidden();
+    }
+    await pill.tap();
+    await page.keyboard.press('Escape');
+    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+  });
+});
