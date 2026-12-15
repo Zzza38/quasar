@@ -16,7 +16,7 @@ Only merge accounts you own. Sync both accounts first. After the merge, either l
 2. Check the WebGFA username and email. Choose **Verify with Google** to open Quasar’s `/verify-google` page. Sign in to your other Google account, check its email and choose **Get one-time code**.
 3. Return to Quasar inside WebGFA. Enter the Google email and paste the code within ten minutes. **Verify and merge permanently** combines the accounts immediately. There is no separate confirmation.
 
-If only one account has finished setup, Quasar keeps its profile and settings. Otherwise it keeps the Google account’s profile and settings. Two different schools block the merge. Codes require a recent Google sign-in. Quasar stores only a hash of each code. A code for the older pairing flow cannot authorize a permanent merge.
+If only one account has finished setup, Quasar keeps its profile and settings. Otherwise, it keeps the profile and settings of the Google account you’re adding. Two different schools block the merge. Codes require a recent Google sign-in. Quasar stores only a hash of each code. A code for the older pairing flow cannot authorize a permanent merge.
 
 ### Existing pairs
 
