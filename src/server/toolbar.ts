@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { sortByDue, taskItems } from '@/components/app-state';
-import { effectiveSchedule, emptyPersonalSchedule, nextClass, normalizePersonalSchedule, personalScheduleSchema, resolveDay, type ResolvedPeriod } from '@/domain/schedule';
+import { cycleDaySlots, effectiveSchedule, emptyPersonalSchedule, nextClass, normalizePersonalSchedule, personalScheduleSchema, resolveDay, type NextClass, type ResolvedPeriod } from '@/domain/schedule';
 import type { Entity } from '@/domain/sync';
 import { dateSchema, taskSchema, timeSchema } from '@/domain/task';
 import { todayIn } from '@/lib/format';
@@ -83,13 +83,29 @@ export function toolbarSnapshot(service: Service, accountId: string, webgfaUsern
   const raw = service.entity(accountId, 'personal');
   const personal = normalizePersonalSchedule(school.schedule, raw && !raw.deleted
     ? personalScheduleSchema.parse(raw.data) : emptyPersonalSchedule(), service.personalComparisonSchedule(accountId, school));
-  const { timeZone } = effectiveSchedule(school.schedule, personal);
+  const effective = effectiveSchedule(school.schedule, personal);
+  const { timeZone } = effective;
   const today = todayIn(timeZone, now);
   const periods = summary ? [] : resolveDay(school.schedule, today, personal).periods;
   // The client advances through today's periods locally. Include the first slot
   // after the last bell so it can also cross that boundary without a new request.
   const lastBell = Date.parse(periods.at(-1)?.endAt ?? '');
   const next = summary ? null : nextClass(school.schedule, lastBell > now.getTime() ? new Date(lastBell) : now, personal);
+  // Use the Today view's resolver, including private schedules, weekends and closures.
+  // One extra period keeps the next block populated as the bell rings between polls.
+  const upcoming: NextClass[] = [];
+  if (!summary) {
+    let cursor = now.toISOString();
+    while (upcoming.length < 3) {
+      const period = nextClass(school.schedule, cursor, personal);
+      if (!period) break;
+      const subject = period.class;
+      upcoming.push({ ...period, class: subject && {
+        id: subject.id, name: subject.name, color: subject.color, room: subject.room, teacher: subject.teacher,
+      } });
+      cursor = period.endAt;
+    }
+  }
   const classes = personal.classes.map(({ id, name }) => ({ id, name }));
   const names = new Map(classes.map(item => [item.id, item.name]));
   if (change) save(service, accountId, new Set(names.keys()), change);
@@ -109,5 +125,8 @@ export function toolbarSnapshot(service: Service, accountId: string, webgfaUsern
     className: task.classId ? names.get(task.classId) ?? null : null, reminderAt: reminderInstant(task),
   }));
   return { status: 'ready' as const, accountId, webgfaUsername, serverTime: now.toISOString(), timeZone, today,
+    ...(summary ? {} : { block: { today, timeZone, serverTime: now.toISOString(), periods: upcoming,
+      privateSchedule: personal.customSchedule !== null, hasSetup: personal.classes.length > 0,
+      noSchedule: effective.cycleDays.every(day => cycleDaySlots(day, personal).length === 0) } }),
     classes: summary ? [] : classes, periods: periods.map(periodView), nextPeriod: next ? { ...periodView(next), date: next.date } : null, tasks };
 }

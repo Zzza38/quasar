@@ -1,0 +1,14 @@
+html:has(#toolbar-block), body:has(#toolbar-block) {
+  background: transparent;
+  overflow: hidden;
+}
+#toolbar-block { overflow-wrap: anywhere; }
+#toolbar-block [data-slot="card"] { box-shadow: none; }
+#toolbar-block .display-number { max-width: 100%; flex-wrap: wrap; }
+@media (max-width: 280px) {
+  #toolbar-block .hero-card { --card-spacing: 12px; }
+  #toolbar-block [data-slot="card-content"], #toolbar-block [role="group"] { padding-inline: 13px; }
+  #toolbar-block .hero-card h2 { font-size: 25px; }
+  #toolbar-block .display-number { font-size: 23px; }
+  #toolbar-block .display-number small { font-size: 10px; }
+}

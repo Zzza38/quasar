@@ -44,7 +44,7 @@ function fixture() {
   } });
   service.join(accountId, { schoolId: school.id, choice: 'community' });
   service.sync(accountId, { id: 'personal', kind: 'personal', mutationId: randomUUID(), base: service.entity(accountId, 'personal'),
-    data: { ...emptyPersonalSchedule(), classes: [{ id: 'math', name: 'Math', room: '102' }], assignments: { A: 'math' } } });
+    data: { ...emptyPersonalSchedule(), classes: [{ id: 'math', name: 'Math', room: '102', teacher: 'Ms. Brown', color: '#123456' }], assignments: { A: 'math' } } });
   return { service, accountId };
 }
 
@@ -73,6 +73,14 @@ it('uses the school clock, skips closures, and keeps notes and private account f
   expect(result).toMatchObject({ status: 'ready', today: '2026-09-08', periods: [{ name: 'Math', room: '102', startAt: '2026-09-08T12:00:00Z' }],
     nextPeriod: { date: '2026-09-10' }, tasks: [{ title: 'Read', className: 'Math', reminderAt: '2026-09-08T12:45:00Z' }] });
   const summary = await (await get('?summary=1')).json();
+  expect(summary).not.toHaveProperty('block');
+  expect(result).toMatchObject({ block: { hasSetup: true, noSchedule: false, privateSchedule: false,
+    periods: [{ status: 'current', class: { name: 'Math', room: '102', teacher: 'Ms. Brown', color: '#123456' } },
+      { status: 'upcoming', date: '2026-09-10' }, { status: 'upcoming', date: '2026-09-11' }] } });
+  for (const instant of ['2026-09-08T13:00:00Z', '2026-09-09T12:30:00Z']) {
+    const later = toolbarSnapshot(service, accountId, web.username, undefined, new Date(instant));
+    expect(later.status === 'ready' && later.block?.periods[0]).toMatchObject({ date: '2026-09-10', status: 'upcoming' });
+  }
   expect(summary.tasks).toHaveLength(1);
   expect(summary).toMatchObject({ periods: [], classes: [], nextPeriod: null });
   expect(summary.tasks[0]).not.toHaveProperty('notes');

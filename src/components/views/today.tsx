@@ -155,7 +155,7 @@ export function nowCardBase(dot: string): string {
   return heroBase(/^#[0-9a-fA-F]{6}$/.test(dot) ? dot : NEUTRAL_HERO);
 }
 
-export function NowCard({ cardStyle, next, following, previous, now, today, onSetup, onFixSchedule, privateSchedule, hasSetup, noSchedule }: { cardStyle: NowCardStyle; next: ReturnType<typeof nextClass>; following: ReturnType<typeof nextClass>; previous: ResolvedPeriod | null; now: Date; today: string; onSetup: () => void; onFixSchedule: () => void; privateSchedule: boolean; hasSetup: boolean; noSchedule: boolean }) {
+export function NowCard({ clockOffset = 0, cardStyle, next, following, previous, now, today, onSetup, onFixSchedule, privateSchedule, hasSetup, noSchedule }: { clockOffset?: number; cardStyle: NowCardStyle; next: ReturnType<typeof nextClass>; following: ReturnType<typeof nextClass>; previous: ResolvedPeriod | null; now: Date; today: string; onSetup: () => void; onFixSchedule: () => void; privateSchedule: boolean; hasSetup: boolean; noSchedule: boolean }) {
   if (!next) return <Card role="region" aria-label="Next class"><CardContent className="grid gap-2 py-2">
     <Eyebrow>Up next</Eyebrow>
     <h2 className="text-xl">{noSchedule ? 'Your schedule has no periods yet' : 'No upcoming periods'}</h2>
@@ -193,7 +193,7 @@ export function NowCard({ cardStyle, next, following, previous, now, today, onSe
         </div>
         <div className="grid justify-items-start gap-1 sm:justify-items-end">
           {countdown
-            ? <Countdown label={current ? 'Ends in' : 'Starts in'} target={current ? next.endAt : next.startAt} now={now.getTime()} />
+            ? <Countdown clockOffset={clockOffset} label={current ? 'Ends in' : 'Starts in'} target={current ? next.endAt : next.startAt} now={now.getTime()} />
             : <span className="text-[15px] font-bold tabular-nums text-white sm:text-base">{when}</span>}
         </div>
       </div>
@@ -311,7 +311,7 @@ function SplitPart({ kind, period, now }: { kind: 'now' | 'next' | 'only'; perio
  * changes size; the hover can't end and restart itself. Complete lines slide together,
  * and each changed digit rolls inside its own clipped cell as the seconds tick.
  */
-function Countdown({ label, shortLabel, target, now, split }: { label: string; shortLabel?: string; target: string; now: number; split?: boolean }) {
+function Countdown({ label, shortLabel, target, now, split, clockOffset = 0 }: { clockOffset?: number; label: string; shortLabel?: string; target: string; now: number; split?: boolean }) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -319,22 +319,22 @@ function Countdown({ label, shortLabel, target, now, split }: { label: string; s
   const precise = hover || focus || pinned;
   // The hidden seconds form keeps time too, so revealing it moves only the characters it already shows.
   useEffect(() => {
-    const refresh = () => setTick(Date.now());
+    const refresh = () => setTick(Date.now() + clockOffset);
     refresh();
     const timer = setInterval(refresh, 1000);
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, []);
+  }, [clockOffset]);
   const seconds = Math.max(0, Math.round((new Date(target).getTime() - tick) / 1000));
   // The split card spells hours out: at its sizes "1 h" reads as a typo.
   const compact = (split ? formatMinutesInWords : formatMinutes)(Math.ceil(seconds / 60));
   const exact = formatSeconds(seconds);
   // Refresh the clock in the same event as the state change so the first precise frame is current.
-  const show = (set: (value: boolean) => void, value: boolean) => () => { if (value) setTick(Date.now()); set(value); };
+  const show = (set: (value: boolean) => void, value: boolean) => () => { if (value) setTick(Date.now() + clockOffset); set(value); };
   return <button type="button" className={cn('display-number cursor-pointer whitespace-pre rounded-xl font-extrabold leading-none text-white outline-none focus-visible:ring-2 focus-visible:ring-white/60', split ? 'ns-count' : 'inline-flex items-baseline text-[30px] sm:text-[38px]')}
     aria-label={precise ? `${label} ${exact} (${seconds >= 3600 ? 'hours, minutes and seconds' : 'minutes and seconds'})` : `${label} ${compact}`} aria-pressed={pinned} title={pinned ? 'Hide seconds' : 'Show seconds'}
-    onPointerEnter={(event) => { if (event.pointerType === 'touch') return; setTick(Date.now()); setHover(true); }} onPointerLeave={() => setHover(false)}
+    onPointerEnter={(event) => { if (event.pointerType === 'touch') return; setTick(Date.now() + clockOffset); setHover(true); }} onPointerLeave={() => setHover(false)}
     onFocus={(event) => show(setFocus, event.currentTarget.matches(':focus-visible'))()} onBlur={show(setFocus, false)} onClick={show(setPinned, !pinned)}>
     <small aria-hidden="true" className={split ? 'ns-count-label' : 'mr-2 text-[13px] font-bold uppercase tracking-[0.12em] text-white'}>{shortLabel ? <><span className="ns-count-long">{label}</span><span className="ns-count-short">{shortLabel}</span></> : label}</small>
     {/* Adjacent lines travel the same distance at the same time, so no blank gap opens between them. */}
