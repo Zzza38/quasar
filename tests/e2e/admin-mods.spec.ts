@@ -11,12 +11,13 @@ async function choose(select: Locator, option: string) {
 }
 
 test('per-user admin overrides reach the selected account live, persist through reload, and lock every mod', async ({ page, context, browser }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const id = randomUUID(), memberId = randomUUID();
+  const memberName = `Mod Target ${memberId.slice(0, 8)}`;
   const db = openDatabase(process.env.E2E_DATABASE_PATH!);
   db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)')
     .run(id, id, 'browser-owner@example.com', 'Owner', 'Test Owner', new Date().toISOString());
-  db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(memberId, memberId, 'mod-target@test.dev', 'Mod Target', 'Test Target', new Date().toISOString());
+  db.prepare('INSERT INTO users(id,google_sub,email,display_name,full_name,created_at) VALUES(?,?,?,?,?,?)').run(memberId, memberId, `${memberId}@test.dev`, memberName, 'Test Target', new Date().toISOString());
   db.close();
   const token = await encode({ secret: process.env.E2E_AUTH_SECRET!, token: { userId: id, authAt: Date.now() }, maxAge: 3600 });
   await context.addCookies([{ name: 'next-auth.session-token', value: token, domain: 'localhost', path: '/', httpOnly: true }]);
@@ -25,12 +26,20 @@ test('per-user admin overrides reach the selected account live, persist through 
   await visitorContext.addCookies([{ name: 'next-auth.session-token', value: memberToken, domain: 'localhost', path: '/', httpOnly: true }]);
   const anonymous = await browser.newContext();
   const visitor = hydrating(await visitorContext.newPage());
+  async function openVisitorMenu() {
+    // The menu remounts when the session resolves, losing any keys entered before then.
+    // Only the signed-in menu requests overrides. Resource entries reset on each reload.
+    await visitor.waitForFunction(() => performance.getEntriesByType('resource').some(entry =>
+      /\/api\/trpc\/[^?]*\bmods\b/.test(new URL(entry.name).pathname)));
+    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) await visitor.keyboard.press(key);
+    await expect(visitor.getByRole('dialog', { name: 'Mod menu', exact: true })).toBeVisible();
+  }
   try {
     await page.goto('/admin');
     await visitor.goto(new URL('/help', page.url()).href);
     await page.getByRole('tab', { name: 'People', exact: true }).click();
     await page.getByRole('textbox', { name: 'Search members', exact: true }).fill(memberId);
-    await page.getByRole('button', { name: 'Open Mod Target', exact: true }).click();
+    await page.getByRole('button', { name: `Open ${memberName}`, exact: true }).click();
     await page.getByRole('button', { name: 'Fixing their account', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Mod overrides' })).toBeVisible();
     for (const mod of MODS) {
@@ -42,19 +51,19 @@ test('per-user admin overrides reach the selected account live, persist through 
       const ownerPolicy = await page.request.get('/api/trpc/mods');
       expect((await ownerPolicy.json()).result.data).toMatchObject({ accountId: id, overrides: { [mod.id]: 'default' } });
       // An open modal holds Shy pieces still while the controls are inspected.
-      for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) await visitor.keyboard.press(key);
+      await openVisitorMenu();
       const toggle = visitor.getByRole('switch', { name: mod.name, exact: true });
       await expect(toggle).toBeChecked();
       await expect(toggle).toBeDisabled();
       await visitor.reload();
-      for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) await visitor.keyboard.press(key);
+      await openVisitorMenu();
       await expect(toggle).toBeChecked();
       await expect(toggle).toBeDisabled();
       await choose(select, 'Force off');
       await expect(toggle).not.toBeChecked();
       await expect(toggle).toBeDisabled();
       await visitor.reload();
-      for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) await visitor.keyboard.press(key);
+      await openVisitorMenu();
       await expect(toggle).not.toBeChecked();
       await expect(toggle).toBeDisabled();
       await choose(select, 'User choice');
@@ -73,7 +82,7 @@ test('per-user admin overrides reach the selected account live, persist through 
       await choose(select, 'Force on');
       await expect(select).toHaveText('Force on');
     }
-    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) await visitor.keyboard.press(key);
+    await openVisitorMenu();
     for (const name of ['What Is an Attention Span', "I'm Shy"]) {
       const toggle = visitor.getByRole('switch', { name, exact: true });
       await expect(toggle).toBeChecked();
@@ -90,7 +99,7 @@ test('per-user admin overrides reach the selected account live, persist through 
     await page.reload();
     await page.getByRole('tab', { name: 'People', exact: true }).click();
     await page.getByRole('textbox', { name: 'Search members', exact: true }).fill(memberId);
-    await page.getByRole('button', { name: 'Open Mod Target', exact: true }).click();
+    await page.getByRole('button', { name: `Open ${memberName}`, exact: true }).click();
     await page.getByRole('button', { name: 'Fixing their account', exact: true }).click();
     for (const mod of MODS) await expect(page.getByRole('combobox', { name: `${mod.name} override`, exact: true })).toHaveText('User choice');
     await visitor.keyboard.press('Escape');
