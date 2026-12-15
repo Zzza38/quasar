@@ -295,7 +295,7 @@ export class Service {
     return !googleSub.startsWith('email:') && !!ownerEmail && email.toLowerCase() === ownerEmail && (!ownerSub || googleSub === ownerSub);
   }
   isAdmin(id: string): boolean {
-    if (this.limitedOwner || !this.ownerEmail) return false;
+    if (IN_WEBGFA || this.limitedOwner || !this.ownerEmail) return false;
     const row = this.db.prepare('SELECT email, google_sub FROM users WHERE id=?').get(id) as { email: string; google_sub: string } | undefined;
     if (!row) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     return this.matchesOwner(row.email, row.google_sub);
@@ -326,7 +326,8 @@ export class Service {
     if (!ids.length) return new Map();
     return new Map(Array.from(this.activeGrants(ids), ([id, grant]) => [id, grant.role]));
   }
-  private activeGrant(id: string) { return this.activeGrants([id]).get(id); }
+  // Public badge lookups use staffRanks. A tool session never acts as staff.
+  private activeGrant(id: string) { return IN_WEBGFA ? undefined : this.activeGrants([id]).get(id); }
   staffRank(id: string): StaffRank | null {
     return this.activeGrant(id)?.role ?? null;
   }

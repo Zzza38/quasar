@@ -6,8 +6,8 @@ import { Service } from './service';
 import { authFromSession, authOptions } from './auth';
 import { issueGoogleCode, LinkIssue, pairGoogle } from './account-links';
 import { mergeWorkspace } from './account-merge';
-import { createWebgfaAccount, VerifyMailbox } from './webgfa';
-import { connectOwner, issueOwnerCode, ownerAccess, updateOwnerAccess } from './owner-link';
+import { authFromBridge, createWebgfaAccount, VerifyMailbox } from './webgfa';
+import { connectOwner, mergeEmptyOwner, issueOwnerCode, ownerAccess, updateOwnerAccess } from './owner-link';
 
 let db: Db;
 const id = randomUUID();
@@ -96,4 +96,42 @@ it.each(['owner', 'main', 'staff', 'expiry', 'pin'])('checks revocation on each 
   else if (change === 'pin') vi.stubEnv('WEBGFA_OWNER_ID', randomUUID());
   else db.prepare('UPDATE users SET session_epoch=session_epoch+1 WHERE id=?').run(change === 'main' ? key : id);
   expect(ownerAccess(db, key, web)).toBeUndefined();
+});
+
+it('moves only an empty setup to the verified owner without adding a Google alias or expiring the login', () => {
+  const key = connect();
+  db.prepare("INSERT INTO analytics_active VALUES('day1',?,NULL),('day1',?,NULL),('day2',?,NULL)").run(key, id, key);
+  db.prepare("UPDATE users SET display_name='Original', now_card=1 WHERE id=?").run(id);
+  const ownerRow = db.prepare('SELECT * FROM users WHERE id=?').get(id);
+  mergeEmptyOwner(db, web);
+  expect(db.prepare('SELECT * FROM users').all()).toEqual([ownerRow]);
+  expect(db.prepare('SELECT count(*) FROM analytics_active WHERE user_id=?').pluck().get(id)).toBe(2);
+  for (const table of ['owner_workspace_access', 'owner_link_codes', 'verified_webgfa_signups', 'google_logins', 'account_pairs'])
+    expect(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get()).toBe(0);
+  const login = (change: Partial<typeof web>) => authFromBridge(db, { trusted: true, origin: null, user: { ...web, ...change } }).userId;
+  expect(login({})).toBe(id);
+  expect(login({ session: 'f'.repeat(64), signedAt: Date.now() + 90 * 86400_000 })).toBe(id);
+  for (const change of [{ emailVerified: false }, { email: owner.email }, { username: 'different' }, { id: randomUUID() }, { session: undefined }])
+    expect(login(change)).toBeNull();
+  expect(() => mergeEmptyOwner(db, web)).toThrow(LinkIssue);
+  expect(() => issue()).toThrow(LinkIssue);
+  expect(new Service(db).isAdmin(id)).toBe(true);
+  vi.stubEnv('WEBGFA_OWNER_ID', randomUUID());
+  expect(login({})).toBeNull();
+  vi.stubEnv('WEBGFA_OWNER_ID', web.id);
+  vi.stubEnv('OWNER_GOOGLE_SUB', '');
+  vi.stubEnv('OWNER_EMAIL', '');
+  expect(login({})).toBeNull();
+});
+
+it.each(['source settings', 'related data', 'wrong session', 'alias', 'interrupted'])('rolls back owner merge on %s', reason => {
+  const key = connect();
+  if (reason === 'source settings') db.prepare('UPDATE users SET now_card=1 WHERE id=?').run(key);
+  if (reason === 'related data') db.prepare("INSERT INTO entities VALUES(?,'personal','personal',1,'{}',0)").run(key);
+  if (reason === 'alias') db.prepare("INSERT INTO google_logins VALUES('second',?,'other@example.org')").run(key);
+  if (reason === 'interrupted') db.exec("CREATE TRIGGER abort_merge BEFORE DELETE ON users BEGIN SELECT RAISE(ABORT, 'stop'); END");
+  expect(() => mergeEmptyOwner(db, reason === 'wrong session' ? { ...web, session: 'b'.repeat(64) } : web)).toThrow();
+  expect(ownerAccess(db, key, web)?.owner.id).toBe(id);
+  expect(db.prepare('SELECT user_id FROM verified_webgfa_signups').pluck().get()).toBe(key);
+  expect(db.prepare('SELECT count(*) FROM owner_webgfa_merges').pluck().get()).toBe(0);
 });

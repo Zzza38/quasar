@@ -15,7 +15,8 @@ import { ClassesStep } from './onboarding-classes';
 import { FeedStep } from './onboarding-feed';
 import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
-import { Brand, CenteredNotice, LogoutDialog, Shell, StatusPill } from './shell';
+import { AccountLinks } from './account-link';
+import { CenteredNotice, LogoutDialog, Shell } from './shell';
 import { AnnouncementPopup } from './announcements';
 import { Beta, BetaProvider } from './betas';
 import { clearGradeCache } from '@/client/grade-cache';
@@ -24,10 +25,8 @@ import { StatusProvider } from './status';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
-import { AccountLinks } from './account-link';
-import { WebgfaGate, WebgfaSignOutHint } from './webgfa';
-import { Button, Callout, Hint, Modal, Segmented } from './primitives';
-import { TooltipProvider } from './ui/tooltip';
+import { WebgfaGate } from './webgfa';
+import { Button, Callout } from './primitives';
 import { useWorkspace, type InitialBoot } from './use-workspace';
 import { routeFromLocation, viewPath, type Route } from '@/lib/routes';
 import { IN_WEBGFA, withoutBase } from '@/lib/base-path';
@@ -172,7 +171,6 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const userId = context?.user.id;
   const limitedOwner = IN_WEBGFA && context?.limitedOwner === true;
   const schoologyConnected = limitedOwner ? undefined : context?.schoologyConnected;
-  const [accountOpen, setAccountOpen] = useState(false);
   useEffect(() => { if (userId && schoologyConnected === false) clearGradeCache(userId); }, [userId, schoologyConnected]);
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
@@ -224,6 +222,11 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     </CenteredNotice>;
   }
 
+  // Only old temporary grants have restricted endpoints. A merged account uses the regular app.
+  if (limitedOwner) return <CenteredNotice title="Temporary WebGFA connection" action={<AccountLinks accountId={context.user.id} />}>
+    Return to your WebGFA account or reload after the merge to open Quasar.
+  </CenteredNotice>;
+
   // The setup screens have no shell, so they show session errors (a failed sign-out, a refresh or sync
   // error) and the sign-out confirmation themselves.
   const sessionNotice = session.error ? <Callout tone="danger" icon="alert" role="alert" actions={<><Button size="sm" onClick={() => void session.initialize()} disabled={session.loading}>Try again</Button><Button size="sm" variant="ghost" onClick={session.dismissError}>Dismiss</Button></>}>{session.error}</Callout> : null;
@@ -236,9 +239,6 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const accountKey = context.user.id;
   const needsNames = !context.user.displayName || !context.user.fullName;
   if (needsNames || !context.school) {
-    if (limitedOwner) return <CenteredNotice title="Finish setup on Quasar" action={<AccountLinks accountId={accountKey} />}>
-      Sign in directly on Quasar to finish setting up your name and school. Then return here and reload to see your schedule and tasks.
-    </CenteredNotice>;
     return <Fragment key={accountKey}><Onboarding context={context} online={session.online} sessionNotice={sessionNotice} onRefresh={session.initialize} onSignOut={session.requestLogout} logoutPending={session.logout.pending} />{logoutDialog}</Fragment>;
   }
 
@@ -265,13 +265,13 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   // until it hydrates; every render after that reads them directly (no dashboard flash on the way into a step).
   const setupClasses = hydrated && classesStep.pending(accountId);
   const setupFeed = hydrated && feedStep.pending(accountId);
-  if (setupClasses && !limitedOwner) {
+  if (setupClasses) {
     return <Fragment key={accountKey}><ClassesStep userId={context.user.id} schoolId={school.id} schedule={schedule} personal={personal} online={session.online} disabled={!parsedPersonal.success}
       onSave={savePersonal} guides={context.scheduleGuides} notice={sessionNotice}
       onDone={() => { classesStep.finish(accountId); feedStep.begin(accountId); rereadSetup((version) => version + 1); }}
       footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}{scheduleLock.dialog}</Fragment>;
   }
-  if (setupFeed && !limitedOwner) {
+  if (setupFeed) {
     return <Fragment key={accountKey}><FeedStep userId={context.user.id} online={session.online} timeZone={timeZone} subscriptions={context.subscriptions ?? []} guides={context.feedGuides} onSubscribed={session.initialize}
       onDone={() => { feedStep.finish(accountId); rereadSetup((version) => version + 1); }} notice={sessionNotice}
       footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}</Fragment>;
@@ -297,32 +297,6 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     chatUnread: session.online ? chatUnread.count : null,
     setChatUnread: chatUnread.setChatUnread,
   };
-  // A protected link grants only the personal planner for this WebGFA session. Keep the
-  // normal task and schedule editors, without mounting social, admin or integration views.
-  if (limitedOwner) {
-    const view = route.view === 'tasks' ? 'tasks' : 'schedule';
-    const pending = session.writing || snapshot.pending > 0;
-    return <TooltipProvider key={accountKey}>
-      <main id="main" className="app-canvas mx-auto grid min-h-dvh w-full max-w-[1120px] content-start gap-5 px-4 py-5 lg:px-8">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <Brand href="/schedule" />
-          <div className="flex items-center gap-2">
-            <StatusPill sync={session.sync} online={session.online} onRetry={() => void session.synchronize()} onConflicts={() => document.getElementById('conflicts')?.scrollIntoView()} />
-            <Button icon="settings" onClick={() => setAccountOpen(true)}>Account</Button>
-          </div>
-        </header>
-        <Segmented label="Planner" value={view} onChange={route.navigate} options={[{ value: 'schedule', label: 'Schedule' }, { value: 'tasks', label: 'Tasks' }]} />
-        {sessionNotice}
-        {snapshot.conflicts.length > 0 && <div id="conflicts"><DeviceConflicts snapshot={snapshot} schedule={schedule} classes={personal.classes} resolve={session.resolve} /></div>}
-        {view === 'tasks' ? <TasksView state={state} /> : <ScheduleView state={state} />}
-        {scheduleLock.dialog}
-        <Modal open={accountOpen} onClose={() => setAccountOpen(false)} title="Account" description={context.user.email}>
-          {pending ? <Hint>Sync your changes before switching workspaces or disconnecting.</Hint> : <AccountLinks accountId={accountId} />}
-          <WebgfaSignOutHint />
-        </Modal>
-      </main>
-    </TooltipProvider>;
-  }
   const onMessages = route.view === 'messages';
   // A phone thread fills the screen above the keyboard; Shell hides the dock (desktop never shows one).
   const room = route.params.get('room');

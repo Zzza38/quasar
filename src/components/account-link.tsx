@@ -14,7 +14,7 @@ type Preview = {
 type Status = {
   logins: string[]; current: string; choices: { id: string; label: string; owner?: boolean }[];
   verifyUrl: string; verified: boolean; paired: boolean;
-  ownerCandidate?: boolean; ownerTarget?: string; protectedPair?: boolean; limitedOwner?: boolean; expiresAt?: number;
+  ownerMerged?: boolean; ownerCandidate?: boolean; ownerTarget?: string; protectedPair?: boolean; limitedOwner?: boolean; expiresAt?: number;
 };
 async function request<T>(data: Record<string, string>): Promise<T> {
   const res = await fetch(withBase('/api/account-link'), {
@@ -26,7 +26,7 @@ async function request<T>(data: Record<string, string>): Promise<T> {
 }
 const message = (err: unknown) => err instanceof Error ? err.message : 'Try again.';
 
-export function VerifyGoogle({ email, owner, ownerTarget }: { email: string | null; owner?: boolean; ownerTarget?: string }) {
+export function VerifyGoogle({ email, owner, ownerTarget, ownerMerged }: { email: string | null; owner?: boolean; ownerTarget?: string; ownerMerged?: boolean }) {
   const [protectedCode, setProtectedCode] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -41,6 +41,11 @@ export function VerifyGoogle({ email, owner, ownerTarget }: { email: string | nu
     } catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
+  if (ownerMerged) return <CenteredNotice title="Accounts already merged" action={
+    <LinkButton asChild><a href="/">Open Quasar</a></LinkButton>
+  }>
+    Google and WebGFA open the same Quasar account. You don’t need a code. Admin tools are available only on the Quasar site.
+  </CenteredNotice>;
   return <CenteredNotice title="Connect Google to WebGFA" action={<div className="grid gap-3">
     {code ? <Input aria-label="One-time connection code" readOnly value={code} onFocus={e => e.target.select()} /> : <>
       {email && <Button variant="primary" busy={busy} onClick={() => void issue()}>Get one-time code</Button>}
@@ -123,6 +128,10 @@ export function AccountLinks({ accountId }: { accountId: string }) {
     } catch (err) { setPreview(undefined); setError(message(err)); setBusy(false); }
   }
   if (!status) return error ? <Hint tone="danger">{error}</Hint> : null;
+  if (status.ownerMerged) return <div className="grid min-w-0 gap-3">
+    <Eyebrow>Google sign-in</Eyebrow>
+    <Hint>Google and WebGFA open the same Quasar account. Admin tools are available only on the Quasar site.</Hint>
+  </div>;
   if (!IN_WEBGFA && !status.paired && !status.logins.length) return null;
   return <div className="grid min-w-0 gap-3">
     <Eyebrow>{status.paired ? 'Workspaces' : 'Google sign-in'}</Eyebrow>

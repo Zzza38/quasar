@@ -97,7 +97,7 @@ export function TasksView({ state }: { state: AppState }) {
 
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-5 animate-in fade-in-0 duration-300">
     <PageHeader title="Tasks" eyebrow="To do" description={open.length === 0 ? 'Nothing open. Nice.' : `${open.length} open${overdue ? ` · ${overdue} overdue` : ''}${completed.length > 0 ? ` · ${completed.length} done` : ''}`}
-      actions={<>{!state.context.limitedOwner && <><Button icon="layers" onClick={() => setDuplicates('find')}>Duplicates</Button><PhotoTasksButton state={state} /></>}<Button variant="primary" icon="plus" onClick={() => setEditing('new')}>New task</Button></>} />
+      actions={<><Button icon="layers" onClick={() => setDuplicates('find')}>Duplicates</Button><PhotoTasksButton state={state} /><Button variant="primary" icon="plus" onClick={() => setEditing('new')}>New task</Button></>} />
     <QuickAdd today={state.today} classes={state.personal.classes} onAdd={(title, extra) => state.saveTask(crypto.randomUUID(), { ...emptyTask, title, dueDate: extra.dueDate ?? null, classId: extra.classId ?? null })} />
     {undoBar}
     <AiTasksBanner state={state} items={items} />

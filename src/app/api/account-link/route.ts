@@ -1,4 +1,4 @@
-import { issueOwnerCode, ownerAccess, ownerCandidate, updateOwnerAccess, connectOwner } from '@/server/owner-link';
+import { ownerMerged, issueOwnerCode, ownerAccess, ownerCandidate, updateOwnerAccess, connectOwner } from '@/server/owner-link';
 import { IN_WEBGFA } from '@/lib/base-path';
 import { loginContext } from '@/server/auth';
 import { getDb } from '@/server/db';
@@ -19,6 +19,10 @@ export async function POST(req: Request) {
   if (!userId || !sessionKey) return json({ error: 'Sign in again.' }, 401);
   const db = getDb();
   try {
+    if (ownerMerged(db, userId)) {
+      if (data?.action !== 'status') return json({ error: 'These accounts are already merged.' }, 409);
+      return json({ current: userId, verified, ownerMerged: true, paired: false, choices: [], logins: [] });
+    }
     if (!IN_WEBGFA && data?.action === 'issue')
       return json(directOwner ? issueOwnerCode(db, userId, authAt) : issueGoogleCode(db, userId, authAt));
     const access = ownerAccess(db, userId, bridgeUser, directOwner);

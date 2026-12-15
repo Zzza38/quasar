@@ -94,3 +94,67 @@ export function updateOwnerAccess(db: Db, access: NonNullable<ReturnType<typeof 
   db.prepare('UPDATE owner_workspace_access SET selected=? WHERE owner=? AND main=? AND session=?')
     .run(Number(target === owner.id), owner.id, main.id, session);
 }
+
+// A permanent merge is an operator action, never an account-link API action. It keeps
+// the original Google identity. The WebGFA mailbox isn't a second Google login.
+function permanentBinding(owner: Identity, web: WebgfaUser) {
+  return digest(JSON.stringify([owner.id, owner.google_sub, owner.email.toLowerCase(),
+    web.id, web.username, web.email.toLowerCase()]));
+}
+
+export function ownerMerged(db: Db, id: string) {
+  return !!db.prepare('SELECT 1 FROM owner_webgfa_merges WHERE owner=?').get(id);
+}
+
+export function mergedOwnerLogin(db: Db, id: string, web: WebgfaUser) {
+  if (web.id !== pin() || !web.emailVerified || !web.session) return false;
+  const row = db.prepare(`SELECT ${columns},w.username,w.signup_email,m.binding
+    FROM owner_webgfa_merges m JOIN users u ON u.id=m.owner
+    JOIN webgfa_accounts w ON w.user_id=u.id AND w.webgfa_key=m.webgfa_key
+    WHERE u.id=? AND m.webgfa_key=?`).get(id, web.id) as (Target & { binding: string }) | undefined;
+  return !!row && !row.suspended_at && pinnedOwner(row) && row.username === web.username
+    && row.signup_email.toLowerCase() === web.email.toLowerCase()
+    && row.binding === permanentBinding(row, web) && !pairFor(db, id);
+}
+
+/** Retire only an untouched setup placeholder, after rechecking the existing one-use Google proof. */
+export function mergeEmptyOwner(db: Db, web: WebgfaUser) {
+  return db.transaction(() => {
+    const target = ownerTarget(db);
+    const proof = target && ownerAccess(db, target.id, web);
+    if (!proof) throw new LinkIssue('A live verified owner connection is required.');
+    const { owner, target: source } = proof;
+    const blank = db.prepare(`SELECT 1 FROM users WHERE id=? AND google_sub GLOB 'webgfa:*' AND email=''
+      AND display_name='' AND full_name='' AND school_id IS NULL AND reviewed_version IS NULL
+      AND google_name=? AND google_picture='' AND chat_push=1 AND avatar IS NULL AND avatar_mime=''
+      AND avatar_version=0 AND avatar_hidden=0 AND now_split=0 AND now_card=2 AND suspended_reason IS NULL`)
+      .get(source.id, source.username);
+    if (!blank) throw new LinkIssue('WebGFA setup has profile data. Stop and review before merging.');
+    // Never promote a signup mailbox to an alias for the Google owner. A mismatched
+    // mailbox will remain in the foreign key inventory below and abort the merge.
+    db.prepare('DELETE FROM verified_webgfa_signups WHERE user_id=? AND email=?').run(source.id, source.signup_email.toLowerCase());
+    const allowed = new Set(['webgfa_accounts.user_id', 'owner_workspace_access.main', 'owner_link_codes.main']);
+    const refs = db.prepare(`SELECT m.name AS tbl,f."from" AS col FROM sqlite_master m,pragma_foreign_key_list(m.name) f
+      WHERE m.type='table' AND f."table"='users'`).all() as { tbl: string; col: string }[];
+    for (const { tbl, col } of refs) {
+      if (allowed.has(tbl + '.' + col)) continue;
+      if (!/^\w+$/.test(tbl) || !/^\w+$/.test(col) || db.prepare(`SELECT 1 FROM "${tbl}" WHERE "${col}"=? LIMIT 1`).get(source.id))
+        throw new LinkIssue('WebGFA setup has related data. Stop and review before merging.');
+    }
+    if (db.prepare('SELECT 1 FROM google_logins WHERE user_id=?').get(owner.id)
+        || db.prepare('SELECT 1 FROM verified_webgfa_signups WHERE user_id=?').get(owner.id))
+      throw new LinkIssue('Review sign-in aliases before merging.');
+    db.prepare('INSERT OR IGNORE INTO analytics_active(day,user_id,school_id) SELECT day,?,school_id FROM analytics_active WHERE user_id=?')
+      .run(owner.id, source.id);
+    db.prepare('DELETE FROM analytics_active WHERE user_id=?').run(source.id);
+    db.prepare('DELETE FROM owner_link_codes WHERE main=?').run(source.id);
+    db.prepare('DELETE FROM owner_workspace_access WHERE main=?').run(source.id);
+    const moved = db.prepare('UPDATE webgfa_accounts SET user_id=? WHERE user_id=? AND webgfa_key=?')
+      .run(owner.id, source.id, web.id);
+    if (moved.changes !== 1) throw new LinkIssue('WebGFA mapping changed.');
+    db.prepare('INSERT INTO owner_webgfa_merges(owner,webgfa_key,binding,merged_at) VALUES(?,?,?,?)')
+      .run(owner.id, web.id, permanentBinding(owner, web), Date.now());
+    if (db.prepare('DELETE FROM users WHERE id=?').run(source.id).changes !== 1 || !mergedOwnerLogin(db, owner.id, web))
+      throw new LinkIssue('Could not verify the merged account.');
+  }).immediate();
+}

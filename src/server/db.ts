@@ -1150,6 +1150,10 @@ function migrate(db: Db): void {
     CREATE TABLE IF NOT EXISTS google_pair_codes (
       hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS owner_webgfa_merges (
+      owner TEXT PRIMARY KEY REFERENCES users(id), webgfa_key TEXT NOT NULL UNIQUE REFERENCES webgfa_accounts(webgfa_key),
+      binding TEXT NOT NULL, merged_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS owner_link_codes (
       owner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, main TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       digest TEXT NOT NULL UNIQUE, binding TEXT NOT NULL, expires_at INTEGER NOT NULL

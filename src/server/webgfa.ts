@@ -1,4 +1,4 @@
-import { pinnedOwner } from './owner-link';
+import { mergedOwnerLogin, ownerMerged, pinnedOwner } from './owner-link';
 // WebGFA signs in members through its loopback proxy. Only the tool build accepts these headers.
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -102,6 +102,10 @@ export function webgfaState(db: Db, bridge: Bridge): WebgfaState {
   if (!bridge.trusted || !bridge.user) return { kind: 'guest' };
   const row = linkedAccount(db, bridge.user);
   if (!row) return { kind: 'new', username: bridge.user.username };
+  // Even a missing owner configuration must never downgrade this mapping to an ordinary login.
+  if (ownerMerged(db, row.user_id)) return mergedOwnerLogin(db, row.user_id, bridge.user)
+    ? { kind: 'linked', userId: row.user_id, username: bridge.user.username }
+    : { kind: 'suspended', username: bridge.user.username };
   if (row.suspended_at || protectedAccount(row)) return { kind: 'suspended', username: bridge.user.username };
   return { kind: 'linked', userId: row.user_id, username: bridge.user.username };
 }

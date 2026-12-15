@@ -1,3 +1,5 @@
+import { ownerMerged } from './owner-link';
+import { IN_WEBGFA } from '@/lib/base-path';
 import { saveSchoologySchool, schoologySchoolSchema, schoologySchoolSummary } from './schoology-school-config';
 import { AnnouncementService, announcementPageSchema, publishAnnouncementSchema } from './announcements';
 import { prepareChatImage } from './chat-images';
@@ -94,6 +96,10 @@ const analytics = t.middleware(async ({ ctx, path, type, getRawInput, next }) =>
 // Check each resolved procedure, including calls inside a batch. New routes are closed by default.
 const ownerWorkspacePaths = new Set(['session', 'workspace', 'sync']);
 const procedure = t.procedure.use(({ ctx, path, next }) => {
+  // The push worker sends privileged alerts to every endpoint on an owner account.
+  if (IN_WEBGFA && ctx.userId && path.startsWith('notifications.') && path !== 'notifications.config'
+      && ownerMerged(ctx.service.db, ctx.userId))
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Manage notifications directly on Quasar.' });
   if (ctx.service.limitedOwner && !ownerWorkspacePaths.has(path))
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Open Quasar directly to use this feature.' });
   return next();
