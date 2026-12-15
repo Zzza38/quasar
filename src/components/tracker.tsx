@@ -15,7 +15,7 @@ import { ClassesStep } from './onboarding-classes';
 import { FeedStep } from './onboarding-feed';
 import { classesStep, feedStep } from './setup-state';
 import { Icon } from './icon';
-import { CenteredNotice, LogoutDialog, Shell } from './shell';
+import { Brand, CenteredNotice, LogoutDialog, Shell, StatusPill } from './shell';
 import { AnnouncementPopup } from './announcements';
 import { Beta, BetaProvider } from './betas';
 import { clearGradeCache } from '@/client/grade-cache';
@@ -24,8 +24,10 @@ import { StatusProvider } from './status';
 import { nowCardStyle } from './now-card-setting';
 import type { NowCardStyle } from '@/lib/now-split';
 import { Welcome } from './landing';
-import { WebgfaGate } from './webgfa';
-import { Button, Callout } from './primitives';
+import { AccountLinks } from './account-link';
+import { WebgfaGate, WebgfaSignOutHint } from './webgfa';
+import { Button, Callout, Hint, Modal, Segmented } from './primitives';
+import { TooltipProvider } from './ui/tooltip';
 import { useWorkspace, type InitialBoot } from './use-workspace';
 import { routeFromLocation, viewPath, type Route } from '@/lib/routes';
 import { IN_WEBGFA, withoutBase } from '@/lib/base-path';
@@ -168,12 +170,14 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const [, rereadSetup] = useState(0);
   const [switchingFrom, setSwitchingFrom] = useState<string | null>(null);
   const userId = context?.user.id;
-  const schoologyConnected = context?.schoologyConnected;
+  const limitedOwner = IN_WEBGFA && context?.limitedOwner === true;
+  const schoologyConnected = limitedOwner ? undefined : context?.schoologyConnected;
+  const [accountOpen, setAccountOpen] = useState(false);
   useEffect(() => { if (userId && schoologyConnected === false) clearGradeCache(userId); }, [userId, schoologyConnected]);
 
   const saveUnlocked = personalSaver(parsedPersonal.success, (value) => session.save('personal', 'personal', value));
   const scheduleLock = useScheduleLock(userId, personal, saveUnlocked);
-  const linkClasses = useDirectoryLinks({ accountId: userId ?? '', schoolId: context?.school?.id, personal, readable: parsedPersonal.success && !!personalEntity, online: session.online,
+  const linkClasses = useDirectoryLinks({ accountId: userId ?? '', schoolId: context?.school?.id, personal, readable: parsedPersonal.success && !!personalEntity, online: session.online && !limitedOwner,
     save: saveUnlocked });
   const chatUnread = useChatUnread(userId, context?.community);
   // Unsent chat messages and drafts live only in memory; a finished sign-out or a lost session forgets them.
@@ -184,8 +188,8 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   useEffect(() => {
     const cameOnline = session.online && !wasOnline.current;
     wasOnline.current = session.online;
-    if (cameOnline && userId) resumeChatSends(userId);
-  }, [session.online, userId]);
+    if (cameOnline && userId && !limitedOwner) resumeChatSends(userId);
+  }, [session.online, userId, limitedOwner]);
   // A chat push tells open tabs to refresh: the badge through the workspace sync, and any visible chat pollers.
   const synchronizeRef = useRef(session.synchronize);
   useEffect(() => { synchronizeRef.current = session.synchronize; });
@@ -232,6 +236,9 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   const accountKey = context.user.id;
   const needsNames = !context.user.displayName || !context.user.fullName;
   if (needsNames || !context.school) {
+    if (limitedOwner) return <CenteredNotice title="Finish setup on Quasar" action={<AccountLinks accountId={accountKey} />}>
+      Sign in directly on Quasar to finish setting up your name and school. Then return here and reload to see your schedule and tasks.
+    </CenteredNotice>;
     return <Fragment key={accountKey}><Onboarding context={context} online={session.online} sessionNotice={sessionNotice} onRefresh={session.initialize} onSignOut={session.requestLogout} logoutPending={session.logout.pending} />{logoutDialog}</Fragment>;
   }
 
@@ -258,13 +265,13 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
   // until it hydrates; every render after that reads them directly (no dashboard flash on the way into a step).
   const setupClasses = hydrated && classesStep.pending(accountId);
   const setupFeed = hydrated && feedStep.pending(accountId);
-  if (setupClasses) {
+  if (setupClasses && !limitedOwner) {
     return <Fragment key={accountKey}><ClassesStep userId={context.user.id} schoolId={school.id} schedule={schedule} personal={personal} online={session.online} disabled={!parsedPersonal.success}
       onSave={savePersonal} guides={context.scheduleGuides} notice={sessionNotice}
       onDone={() => { classesStep.finish(accountId); feedStep.begin(accountId); rereadSetup((version) => version + 1); }}
       footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}{scheduleLock.dialog}</Fragment>;
   }
-  if (setupFeed) {
+  if (setupFeed && !limitedOwner) {
     return <Fragment key={accountKey}><FeedStep userId={context.user.id} online={session.online} timeZone={timeZone} subscriptions={context.subscriptions ?? []} guides={context.feedGuides} onSubscribed={session.initialize}
       onDone={() => { feedStep.finish(accountId); rereadSetup((version) => version + 1); }} notice={sessionNotice}
       footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}</Fragment>;
@@ -290,6 +297,32 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     chatUnread: session.online ? chatUnread.count : null,
     setChatUnread: chatUnread.setChatUnread,
   };
+  // A protected link grants only the personal planner for this WebGFA session. Keep the
+  // normal task and schedule editors, without mounting social, admin or integration views.
+  if (limitedOwner) {
+    const view = route.view === 'tasks' ? 'tasks' : 'schedule';
+    const pending = session.writing || snapshot.pending > 0;
+    return <TooltipProvider key={accountKey}>
+      <main id="main" className="app-canvas mx-auto grid min-h-dvh w-full max-w-[1120px] content-start gap-5 px-4 py-5 lg:px-8">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <Brand href="/schedule" />
+          <div className="flex items-center gap-2">
+            <StatusPill sync={session.sync} online={session.online} onRetry={() => void session.synchronize()} onConflicts={() => document.getElementById('conflicts')?.scrollIntoView()} />
+            <Button icon="settings" onClick={() => setAccountOpen(true)}>Account</Button>
+          </div>
+        </header>
+        <Segmented label="Planner" value={view} onChange={route.navigate} options={[{ value: 'schedule', label: 'Schedule' }, { value: 'tasks', label: 'Tasks' }]} />
+        {sessionNotice}
+        {snapshot.conflicts.length > 0 && <div id="conflicts"><DeviceConflicts snapshot={snapshot} schedule={schedule} classes={personal.classes} resolve={session.resolve} /></div>}
+        {view === 'tasks' ? <TasksView state={state} /> : <ScheduleView state={state} />}
+        {scheduleLock.dialog}
+        <Modal open={accountOpen} onClose={() => setAccountOpen(false)} title="Account" description={context.user.email}>
+          {pending ? <Hint>Sync your changes before switching workspaces or disconnecting.</Hint> : <AccountLinks accountId={accountId} />}
+          <WebgfaSignOutHint />
+        </Modal>
+      </main>
+    </TooltipProvider>;
+  }
   const onMessages = route.view === 'messages';
   // A phone thread fills the screen above the keyboard; Shell hides the dock (desktop never shows one).
   const room = route.params.get('room');

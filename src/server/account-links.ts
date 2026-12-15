@@ -80,6 +80,8 @@ export function issueGoogleCode(db: Db, id: string, authAt: number | null, now =
 export function pairGoogle(db: Db, main: string, code: string, expectedEmail: string, session: string, now = Date.now()) {
   return db.transaction(() => {
     const primary = eligible(db, main);
+    if (db.prepare('SELECT 1 FROM owner_workspace_access WHERE main=? AND expires_at>?').get(main, now))
+      throw new LinkIssue('Disconnect your Quasar owner workspace before connecting another Google account.');
     const proof = db.prepare('SELECT user_id,epoch FROM google_pair_codes WHERE hash=? AND expires_at>?').get(digest(code), now) as { user_id: string; epoch: number } | undefined;
     if (!proof) throw new LinkIssue('This code is invalid or expired.');
     const other = eligible(db, proof.user_id);

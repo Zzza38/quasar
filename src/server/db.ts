@@ -1150,6 +1150,19 @@ function migrate(db: Db): void {
     CREATE TABLE IF NOT EXISTS google_pair_codes (
       hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS owner_link_codes (
+      owner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, main TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      digest TEXT NOT NULL UNIQUE, binding TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS owner_workspace_access (
+      owner TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, main TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      binding TEXT NOT NULL, session TEXT NOT NULL, selected INTEGER NOT NULL, expires_at INTEGER NOT NULL, CHECK(owner<>main)
+    );
+    CREATE TRIGGER IF NOT EXISTS revoke_owner_access AFTER UPDATE OF session_epoch,suspended_at ON users
+      WHEN NEW.session_epoch <> OLD.session_epoch OR NEW.suspended_at IS NOT OLD.suspended_at BEGIN
+        DELETE FROM owner_workspace_access WHERE main=NEW.id OR owner=NEW.id;
+        DELETE FROM owner_link_codes WHERE main=NEW.id OR owner=NEW.id;
+      END;
     CREATE TABLE IF NOT EXISTS webgfa_accounts (
       webgfa_key TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
       username TEXT NOT NULL, signup_email TEXT NOT NULL, created_at TEXT NOT NULL

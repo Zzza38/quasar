@@ -52,8 +52,8 @@ async function handler(req: Request) {
   const endpoint = new URL(req.url).pathname.startsWith(`${withBase('/api/trpc')}/`) ? withBase('/api/trpc') : '/api/trpc';
   return fetchRequestHandler({ endpoint, req, router: appRouter,
     createContext: async () => {
-      const { userId, authAt } = await getAuth();
-      const service = new Service(getDb());
+      const { userId, authAt, limitedOwner } = await getAuth('workspace');
+      const service = limitedOwner ? new Service(getDb(), '', '', true) : new Service(getDb());
       // authAt lets member procedures that staff can also use (the class directory, the lunch menu) apply the
       // support tools' recent sign-in rule (Service.canEditSchool).
       service.request = { ...requestInfo(req), authAt };

@@ -1,3 +1,4 @@
+import { pinnedOwner } from './owner-link';
 // WebGFA signs in members through its loopback proxy. Only the tool build accepts these headers.
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
@@ -124,7 +125,11 @@ export function createWebgfaAccount(db: Db, user: WebgfaUser, now = new Date()):
       .all(user.email.toLowerCase(), user.email.toLowerCase()) as AccountRow[];
     if (matches.length && !user.emailVerified) throw new VerifyMailbox();
     const matched = matches[0];
-    if (matched) {
+    // A verified mailbox can create an isolated workspace for the pinned owner. Opening
+    // the real owner schedule still requires a new Google proof and a session-bound grant.
+    const separate = matches.length === 1 && !matched.suspended_at && pinnedOwner(matched)
+      && user.id === process.env.WEBGFA_OWNER_ID?.trim() && !pairFor(db, matched.user_id);
+    if (matched && !separate) {
       if (matches.length !== 1 || matched.suspended_at || protectedAccount(matched) || pairFor(db, matched.user_id)
         || db.prepare('SELECT 1 FROM webgfa_accounts WHERE user_id=?').get(matched.user_id))
         throw new LinkIssue('This address cannot be linked automatically. Sign in on Quasar to check the account.');
@@ -138,7 +143,7 @@ export function createWebgfaAccount(db: Db, user: WebgfaUser, now = new Date()):
     db.prepare('INSERT INTO users(id,google_sub,email,google_name,google_picture,created_at) VALUES(?,?,?,?,?,?)')
       .run(userId, `${WEBGFA_SUB_PREFIX}${randomUUID()}`, '', user.username.slice(0, 160), '', at);
     db.prepare('INSERT INTO webgfa_accounts(webgfa_key,user_id,username,signup_email,created_at) VALUES(?,?,?,?,?)').run(webgfaKey(user), userId, user.username, user.email, at);
-    if (user.emailVerified) db.prepare('INSERT INTO verified_webgfa_signups VALUES(?,?)').run(userId, user.email.toLowerCase());
+    if (user.emailVerified && !separate) db.prepare('INSERT INTO verified_webgfa_signups VALUES(?,?)').run(userId, user.email.toLowerCase());
     return { userId, created: true };
   }).immediate();
 }

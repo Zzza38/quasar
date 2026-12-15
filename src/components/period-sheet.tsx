@@ -62,7 +62,7 @@ function PeriodSheetBody({ state, period, date, onClose, onAdjustDay }: { state:
         {personal.classes.map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}
       </Select>
     </Field>
-    {personal.classes.length === 0 && <div className="flex flex-wrap items-center gap-2"><Hint>You have not added any classes yet.</Hint><Button size="sm" onClick={() => { onClose(); state.navigate('classes'); }}>Add a class</Button></div>}
+    {!state.context.limitedOwner && personal.classes.length === 0 && <div className="flex flex-wrap items-center gap-2"><Hint>You have not added any classes yet.</Hint><Button size="sm" onClick={() => { onClose(); state.navigate('classes'); }}>Add a class</Button></div>}
     {saved && <Hint role="status">{assigned === FREE ? 'Marked as a free period.' : 'Class updated.'}</Hint>}
     {tasks.length > 0 && <section className="grid gap-2" aria-label="In-class tasks">
       <h3 className="text-sm font-bold">In-class tasks</h3>
@@ -72,6 +72,6 @@ function PeriodSheetBody({ state, period, date, onClose, onAdjustDay }: { state:
       <div><Button icon="calendar" onClick={whenIdle(onAdjustDay)}>Adjust this day</Button></div>
       <Hint>Close, reopen or move periods on {formatDate(date, { weekday: 'long' })} only.</Hint>
     </div>
-    <div><Button variant="link" className="h-auto px-0" onClick={whenIdle(() => { onClose(); openBellTimes(state); })}>{personal.customSchedule ? 'Bell time wrong? Edit my private schedule' : 'Bell time wrong? Change bell times'}</Button></div>
+    {!state.context.limitedOwner && <div><Button variant="link" className="h-auto px-0" onClick={whenIdle(() => { onClose(); openBellTimes(state); })}>{personal.customSchedule ? 'Bell time wrong? Edit my private schedule' : 'Bell time wrong? Change bell times'}</Button></div>}
   </Modal>;
 }

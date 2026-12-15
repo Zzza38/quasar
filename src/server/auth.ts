@@ -1,3 +1,4 @@
+import { ownerAccess, pinnedOwner } from './owner-link';
 import { selectedWorkspace, workspaceSession } from './account-links';
 import { headers } from 'next/headers';
 import { IN_WEBGFA } from '@/lib/base-path';
@@ -54,6 +55,7 @@ export const authOptions: NextAuthOptions = {
         token.epoch = (user as typeof user & { epoch: number }).epoch;
         // Staff actions still require recent Google authentication.
         token.emailAuthAt = Date.now();
+        delete token.authAt;
       }
       if (account?.provider === 'google' && profile?.sub && profile.email) {
         const db = getDb();
@@ -83,6 +85,7 @@ export const authOptions: NextAuthOptions = {
         token.epoch = user.session_epoch;
         // When this Google sign-in happened. Owner tools require a recent one (ADMIN_SIGN_IN_MAX_AGE_MS in src/server/router.ts).
         token.authAt = Date.now();
+        delete token.emailAuthAt;
       }
       return token;
     },
@@ -92,26 +95,37 @@ export const authOptions: NextAuthOptions = {
       if (typeof token.emailAuthAt === 'number' && Date.now() - token.emailAuthAt > SESSION_MAX_AGE_MS) {
         session.user.id = '';
       }
+      // The signed token identifies the actual Google subject. A merged alias can share
+      // a Quasar user ID, but must never count as the pinned owner's proof.
+      session.ownerGoogleLogin = !token.emailAuthAt && !!token.sub && !!token.email &&
+        pinnedOwner({ email: token.email, google_sub: token.sub, staff: 0 });
       session.authAt = typeof token.authAt === 'number' ? token.authAt : null;
       return session;
     }
   }
 };
 /** Who is asking, and when they last completed a Google sign-in (null for sessions from before that was recorded). */
-export type Auth = { userId: string | null; authAt: number | null };
+export type Auth = { userId: string | null; authAt: number | null; limitedOwner?: boolean };
 /**
  * The session cookie's account, if it is still valid: the account exists, is not suspended, and has not been signed
  * out everywhere since this session began (users.session_epoch; sessions from before the epoch existed count as 0).
  */
-export async function getAuth(): Promise<Auth> {
-  return (await getAuthValidator())();
+export async function getAuth(scope?: 'workspace'): Promise<Auth> {
+  return (await getAuthValidator(scope))();
 }
 /** Captures this request's signed session, then rechecks expiry and account revocation on every call. */
-export async function getAuthValidator(): Promise<() => Auth> {
-  const { validate, sessionKey, signedAt } = await loginContext();
+export async function getAuthValidator(scope?: 'workspace'): Promise<() => Auth> {
+  const { validate, sessionKey, signedAt, bridgeUser } = await loginContext();
   return () => {
     const login = validate();
     if (!login.userId || !sessionKey) return login;
+    // All image, messaging, integration and background routes default to no access.
+    if (bridgeUser) {
+      const access = ownerAccess(getDb(), login.userId, bridgeUser);
+      if (access?.limited) return scope === 'workspace'
+        ? { userId: access.owner.id, authAt: null, limitedOwner: true }
+        : { userId: null, authAt: null };
+    }
     const userId = selectedWorkspace(getDb(), login.userId, sessionKey, signedAt);
     return userId === login.userId ? login : { userId, authAt: null };
   };
@@ -122,21 +136,23 @@ export async function loginContext() {
   if (IN_WEBGFA) {
     const bridge = readBridge(await headers());
     const db = getDb();
-    return { validate: () => authFromBridge(db, bridge), sessionKey: bridge.trusted ? bridge.user?.session : undefined,
+    return { directOwner: false, bridgeUser: bridge.trusted ? bridge.user ?? undefined : undefined, validate: () => authFromBridge(db, bridge), sessionKey: bridge.trusted ? bridge.user?.session : undefined,
       signedAt: bridge.trusted ? bridge.user?.signedAt ?? 0 : 0, verified: bridge.trusted && !!bridge.user?.emailVerified };
   }
   const session = await getServerSession(authOptions);
   const db = getDb();
   const signedAt = session?.authAt ?? 0;
-  return { validate: () => authFromSession(db, session), sessionKey: session?.user?.id && signedAt ? workspaceSession(session.user.id, signedAt) : undefined,
+  return { directOwner: !!session?.ownerGoogleLogin, bridgeUser: undefined, validate: () => authFromSession(db, session), sessionKey: session?.user?.id && signedAt ? workspaceSession(session.user.id, signedAt) : undefined,
     signedAt, verified: true };
 }
-export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
+export function authFromSession(db: Db, session: (Pick<Session, 'user' | 'epoch' | 'authAt' | 'ownerGoogleLogin'> & Partial<Pick<Session, 'expires'>>) | null, now = Date.now()): Auth {
   const userId = session?.user?.id || null;
   if (!userId) return { userId: null, authAt: null };
   if (session?.expires && !(Date.parse(session.expires) > now)) return { userId: null, authAt: null };
-  const row = db.prepare('SELECT session_epoch, suspended_at FROM users WHERE id=?').get(userId) as { session_epoch: number; suspended_at: string | null } | undefined;
+  const row = db.prepare('SELECT session_epoch, suspended_at, google_sub FROM users WHERE id=?').get(userId) as { session_epoch: number; suspended_at: string | null; google_sub: string } | undefined;
   if (!row || row.suspended_at || row.session_epoch !== (session?.epoch ?? 0)) return { userId: null, authAt: null };
+  if (row.google_sub === process.env.OWNER_GOOGLE_SUB?.trim() && !session?.ownerGoogleLogin)
+    return { userId: null, authAt: null };
   const authAt = session?.authAt ?? null;
   if (authAt !== null && now - authAt > SESSION_MAX_AGE_MS) return { userId: null, authAt: null };
   return { userId, authAt };

@@ -193,7 +193,7 @@ export class Service {
    * account ID (the `sub` claim, users.google_sub) is that value too. The ID never changes or gets reissued, so it
    * pins the owner even if the email address is ever given to a different Google account.
    */
-  constructor(readonly db: Db, readonly ownerEmail = process.env.OWNER_EMAIL || '', readonly ownerSub = process.env.OWNER_GOOGLE_SUB || '') {}
+  constructor(readonly db: Db, readonly ownerEmail = process.env.OWNER_EMAIL || '', readonly ownerSub = process.env.OWNER_GOOGLE_SUB || '', readonly limitedOwner = false) {}
   user(id: string | null): User {
     if (!id) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     const row = this.db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
@@ -295,7 +295,7 @@ export class Service {
     return !googleSub.startsWith('email:') && !!ownerEmail && email.toLowerCase() === ownerEmail && (!ownerSub || googleSub === ownerSub);
   }
   isAdmin(id: string): boolean {
-    if (!this.ownerEmail) return false;
+    if (this.limitedOwner || !this.ownerEmail) return false;
     const row = this.db.prepare('SELECT email, google_sub FROM users WHERE id=?').get(id) as { email: string; google_sub: string } | undefined;
     if (!row) return fail('UNAUTHORIZED', 'Sign in with Google to continue.');
     return this.matchesOwner(row.email, row.google_sub);
@@ -303,6 +303,7 @@ export class Service {
   /** Owner-only tools. Staff roles (src/domain/staff.ts) never pass this; they go through `permit`. */
   admin(id: string): void { if (!this.isAdmin(id)) fail('FORBIDDEN', 'Owner access is required.'); }
   private activeGrants(ids: readonly string[]) {
+    if (this.limitedOwner) return new Map<string, { role: StaffRank; schoolId: string | null; schoolName: string | null }>();
     const rows = this.db.prepare(`SELECT u.id, u.email, u.google_sub googleSub, r.role, r.school_id schoolId, s.name schoolName,
         EXISTS (SELECT 1 FROM staff_role_blacklist b WHERE b.user_id=u.id AND b.role=CASE r.role WHEN 'school-support' THEN 'support' WHEN 'school-chat-moderation' THEN 'chat-moderation' ELSE r.role END) blocked
       FROM users u LEFT JOIN staff_roles r ON r.user_id=u.id AND (r.school_id IS NULL OR r.school_id=u.school_id)
@@ -530,9 +531,17 @@ export class Service {
     }
     if (school) this.reconcilePersonalSchedule(id, school.schedule, review?.previous);
     const rows = this.db.prepare('SELECT * FROM entities WHERE owner_id=?').all(id) as EntityRow[];
+    if (this.limitedOwner) return {
+      limitedOwner: true, user, school, review, entities: rows.map(row => forClient(entityFromRow(row), options)),
+      isAdmin: false, staff: null, schoologyConnected: false, subscriptions: [], feedGuides: { platforms: [], guides: {} }, scheduleGuides: { platforms: [], guides: {} },
+      scheduleFeed: null, importConflicts: [], sanctions: { bans: [], pause: null }, betas: [],
+      status: { auto: false, rules: {}, manual: null },
+      community: { verification: { status: 'none' as const, method: null }, incomingRequests: 0, friendCount: 0,
+        classmates: [], classDirectory: [], unreadChats: 0, unreadAt: now(), chatPush: false, statuses: [] },
+    };
     // Calendar rows saved before keyed hashes are rekeyed here, by the web bundle that also reads them (see rekeyOnLoad).
     new CalendarService(this.db).rekeyOnLoad(id);
-    return { schoologyConnected: !!this.db.prepare('SELECT 1 FROM schoology_connections c LEFT JOIN schoology_school_settings k ON k.school_id=(SELECT school_id FROM users WHERE id=c.user_id) WHERE c.user_id=? AND (c.credential_id IS NULL OR c.credential_id=k.credential_id)').get(id), user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), staff: this.staffAccess(id), subscriptions: listSubscriptions(this.db, id), feedGuides: new SetupGuideService(this).resolved('calendar', school?.id ?? null), scheduleGuides: new SetupGuideService(this).resolved('schedule', school?.id ?? null), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id), status: new StatusService(this).own(id) };
+    return { ...(this.limitedOwner ? { limitedOwner: true } : {}), schoologyConnected: !!this.db.prepare('SELECT 1 FROM schoology_connections c LEFT JOIN schoology_school_settings k ON k.school_id=(SELECT school_id FROM users WHERE id=c.user_id) WHERE c.user_id=? AND (c.credential_id IS NULL OR c.credential_id=k.credential_id)').get(id), user, school, entities: rows.map(row => forClient(entityFromRow(row), options)), review, isAdmin: this.isAdmin(id), staff: this.staffAccess(id), subscriptions: listSubscriptions(this.db, id), feedGuides: new SetupGuideService(this).resolved('calendar', school?.id ?? null), scheduleGuides: new SetupGuideService(this).resolved('schedule', school?.id ?? null), scheduleFeed: scheduleFeedStatus(this.db, id), importConflicts: listImportConflicts(this.db, id), community: new CommunityService(this).summary(id), sanctions: this.sanctions(id), betas: new BetaService(this).joined(id), status: new StatusService(this).own(id) };
   }
   entity(id: string, entityId: string): Entity | null {
     const row = this.db.prepare('SELECT * FROM entities WHERE owner_id=? AND id=?').get(id, entityId) as EntityRow | undefined;

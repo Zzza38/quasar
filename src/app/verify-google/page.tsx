@@ -1,3 +1,4 @@
+import { ownerTarget } from '@/server/owner-link';
 import { notFound } from 'next/navigation';
 import { IN_WEBGFA } from '@/lib/base-path';
 import { loginContext } from '@/server/auth';
@@ -9,8 +10,9 @@ export const metadata = { robots: { index: false, follow: false } };
 
 export default async function VerifyGooglePage() {
   if (IN_WEBGFA) notFound();
-  const { userId, authAt } = (await loginContext()).validate();
+  const { validate, directOwner } = await loginContext();
+  const { userId, authAt } = validate();
   const email = userId && authAt && Date.now() - authAt < 600_000
     ? getDb().prepare('SELECT email FROM users WHERE id=?').pluck().get(userId) as string : null;
-  return <VerifyGoogle email={email} />;
+  return <VerifyGoogle email={email} owner={directOwner} ownerTarget={email && directOwner ? ownerTarget(getDb())?.username : undefined} />;
 }

@@ -1,3 +1,4 @@
+import { issueOwnerCode, ownerAccess, ownerCandidate, updateOwnerAccess, connectOwner } from '@/server/owner-link';
 import { IN_WEBGFA } from '@/lib/base-path';
 import { loginContext } from '@/server/auth';
 import { getDb } from '@/server/db';
@@ -13,19 +14,35 @@ export async function POST(req: Request) {
   const refused = refuseUnsafePost(req, IN_WEBGFA ? bridgeOrigin(req.headers) : siteOrigin());
   if (refused) return refused;
   const data = await smallJson(req) as { action?: string; code?: string; email?: string; target?: string; current?: string; token?: string } | null;
-  const { validate, signedAt, sessionKey, verified } = await loginContext();
+  const { validate, signedAt, sessionKey, verified, bridgeUser, directOwner } = await loginContext();
   const { userId, authAt } = validate();
   if (!userId || !sessionKey) return json({ error: 'Sign in again.' }, 401);
   const db = getDb();
   try {
-    if (!IN_WEBGFA && data?.action === 'issue') return json(issueGoogleCode(db, userId, authAt));
-    const current = selectedWorkspace(db, userId, sessionKey, signedAt);
+    if (!IN_WEBGFA && data?.action === 'issue')
+      return json(directOwner ? issueOwnerCode(db, userId, authAt) : issueGoogleCode(db, userId, authAt));
+    const access = ownerAccess(db, userId, bridgeUser, directOwner);
+    const current = access?.current ?? selectedWorkspace(db, userId, sessionKey, signedAt);
+    if (access) {
+      if (data?.action === 'status') return json({
+        current, verified, paired: true, protectedPair: true, limitedOwner: access.limited, expiresAt: access.expiresAt,
+        ownerTarget: access.target.username, logins: [], verifyUrl: siteOrigin() + '/verify-google',
+        choices: IN_WEBGFA ? [{ id: access.target.id, label: access.target.signup_email },
+          { id: access.owner.id, label: access.owner.email, owner: true }] : [],
+      });
+      if (current !== data?.current) throw new LinkIssue('Account changed. Reload and try again.');
+      if (data.action === 'disconnect') updateOwnerAccess(db, access);
+      else if (IN_WEBGFA && data.action === 'switch' && typeof data.target === 'string') updateOwnerAccess(db, access, data.target);
+      else throw new LinkIssue('Owner workspaces must stay separate.');
+      return json({ ok: true });
+    }
     if (data?.action === 'status') {
       const pair = pairFor(db, userId);
       const choices = pair && usablePair(db, userId, sessionKey, signedAt)
         ? db.prepare(`SELECT u.id, coalesce(nullif(u.email,''), w.signup_email) label FROM users u
             LEFT JOIN webgfa_accounts w ON u.id=w.user_id WHERE u.id IN (?,?)`).all(pair.main, pair.second) : [];
-      return json({ current, choices, logins: db.prepare('SELECT email FROM google_logins WHERE user_id=?').pluck().all(userId), verifyUrl: siteOrigin() + '/verify-google', verified, paired: !!pair });
+      const candidate = ownerCandidate(db, userId, bridgeUser);
+      return json({ current, choices, ownerCandidate: !!candidate, ownerTarget: candidate?.username, logins: db.prepare('SELECT email FROM google_logins WHERE user_id=?').pluck().all(userId), verifyUrl: siteOrigin() + '/verify-google', verified, paired: !!pair });
     }
     if (current !== data?.current) return json({ error: 'Account changed. Reload and try again.' }, 409);
     if (data.action === 'preview' || data.action === 'merge') {
@@ -38,6 +55,8 @@ export async function POST(req: Request) {
     }
     if (IN_WEBGFA && data.action === 'connect' && typeof data.code === 'string' && typeof data.email === 'string') {
       if (!verified) return json({ error: 'Verify your WebGFA email before connecting Google.' }, 403);
+      if (data.email.trim().toLowerCase() === process.env.OWNER_EMAIL?.trim().toLowerCase() && bridgeUser?.id === process.env.WEBGFA_OWNER_ID)
+        return json({ connected: connectOwner(db, userId, bridgeUser, data.code.trim(), data.email) });
       return json({ connected: pairGoogle(db, userId, data.code.trim(), data.email, sessionKey) });
     }
     return json({ error: 'Unknown request.' }, 400);

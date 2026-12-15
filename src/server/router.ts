@@ -91,7 +91,13 @@ const analytics = t.middleware(async ({ ctx, path, type, getRawInput, next }) =>
   recordProcedure(ctx.service.db, { userId: ctx.userId, path, type, ok: result.ok, code: result.ok ? undefined : result.error.code, syncKind });
   return result;
 });
-const procedure = t.procedure.use(analytics);
+// Check each resolved procedure, including calls inside a batch. New routes are closed by default.
+const ownerWorkspacePaths = new Set(['session', 'workspace', 'sync']);
+const procedure = t.procedure.use(({ ctx, path, next }) => {
+  if (ctx.service.limitedOwner && !ownerWorkspacePaths.has(path))
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Open Quasar directly to use this feature.' });
+  return next();
+}).use(analytics);
 const authenticated = procedure.use(({ ctx, next }) => {
   const user = ctx.service.user(ctx.userId);
   if (ctx.service.db.prepare('SELECT 1 FROM users WHERE id=? AND suspended_at IS NOT NULL').get(user.id)) throw new TRPCError({ code: 'FORBIDDEN', message: SUSPENDED_MESSAGE });
@@ -168,7 +174,7 @@ export const appRouter = t.router({
     const access = ctx.service.staffAccess(ctx.userId);
     // /admin is outside the workspace, so staff betas (for <Beta> in the school review) come with the session.
     // `instanceWatch`: whether /admin offers the owner the Copies tab (src/server/instances.ts), which exists on the real site only.
-    return { user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [], instanceWatch: isAdmin && isRealSite() };
+    return { ...(ctx.service.limitedOwner ? { limitedOwner: true } : {}), user: ctx.service.user(ctx.userId), isAdmin, staff: access, adminReady: !!access && adminSignInAllowed(ctx.authAt), betas: access ? betas(ctx.service).joined(ctx.userId) : [], instanceWatch: isAdmin && isRealSite() };
   }),
   profile: t.router({
     save: accountScoped.input(namesSchema).mutation(({ctx, input}) => ctx.service.profile(ctx.userId, input)),
