@@ -43,6 +43,11 @@ function migrate(db: Db): void {
       approved INTEGER NOT NULL DEFAULT 0, member_locked INTEGER NOT NULL DEFAULT 0,
       support_locked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS email_challenges (
+      id TEXT PRIMARY KEY, recipient TEXT NOT NULL, digest TEXT NOT NULL,
+      issued INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS email_challenges_issued ON email_challenges(issued);
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, google_sub TEXT NOT NULL UNIQUE, email TEXT NOT NULL,
       display_name TEXT NOT NULL DEFAULT '', full_name TEXT NOT NULL DEFAULT '',
