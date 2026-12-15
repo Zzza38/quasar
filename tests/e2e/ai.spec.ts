@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { openDatabase } from '../../src/server/db';
 import { createBeta, readBetaRegistry, writeBetaRegistry } from '../../src/server/beta-registry';
 import { Service } from '../../src/server/service';
+import { addDays, todayIn } from '../../src/lib/format';
 import { exampleSchedule } from '../../src/domain/example';
 import { AI_BETA } from '../../src/domain/ai';
 
@@ -16,7 +17,7 @@ let mock: Server;
 const requests: Array<{ model: string; system: string; prompt: string }> = [];
 const spanish = randomUUID(), biology = randomUUID();
 /** A date `offset` days from today: fixed dates in seeds turn into "tomorrow" as the calendar catches up. */
-const fromToday = (offset: number) => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toLocaleDateString('en-CA'); };
+const fromToday = (offset: number) => addDays(todayIn(exampleSchedule.timeZone), offset);
 /** "Mystery" tasks are skipped the first time the model sees them, so auto-sort leaves one for the manual sheet. */
 const seen = new Set<string>();
 
