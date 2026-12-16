@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useBeta } from './betas';
 import { clearGradeCache } from '@/client/grade-cache';
 import { api, errorMessage, type RouterOutput } from '@/client/api';
 import { SCHOOLOGY_RETURN_PARAM } from '@/domain/schoology';
@@ -94,10 +93,9 @@ export function useSchoologyConnection(state: AppState, onConnected: () => void)
     void finish(returnedToken);
   }, [returned, returnedToken, state, finish]);
 
-  const newTab = useBeta('schoology-first');
   // Approval can complete in the other tab while this page still shows the recovery button.
   useEffect(() => {
-    if (!newTab || !state.online || !status?.pendingConnection) return;
+    if (!state.online || !status?.pendingConnection) return;
     const checkApproval = async () => {
       if ((await reload())?.connected) {
         await state.refresh();
@@ -106,25 +104,24 @@ export function useSchoologyConnection(state: AppState, onConnected: () => void)
     };
     window.addEventListener('focus', checkApproval);
     return () => window.removeEventListener('focus', checkApproval);
-  }, [newTab, state, status?.pendingConnection, reload]);
+  }, [state, status?.pendingConnection, reload]);
 
   const connect = async () => {
     setPending('connect'); setError('');
     // Open synchronously so the browser still treats this as a click.
-    const tab = newTab ? window.open('about:blank', '_blank') : null;
-    if (newTab && !tab) {
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
       setError('Allow pop-ups for Quasar, then try connecting again.');
       setPending(null);
       return;
     }
-    if (tab) tab.opener = null;
+    tab.opener = null;
     try {
       const { url } = await api.schoology.start.mutate({ accountId });
-      if (!tab) { window.location.assign(url); return; }
       tab.location.replace(url);
       await reload();
       setPending(null);
-    } catch (err) { tab?.close(); setError(errorMessage(err)); setPending(null); }
+    } catch (err) { tab.close(); setError(errorMessage(err)); setPending(null); }
   };
   const disconnect = async () => {
     setPending('disconnect'); setError('');
@@ -149,9 +146,8 @@ export type SchoologyConnection = ReturnType<typeof useSchoologyConnection>;
 export function SchoologyConnect({ state, connection }: { state: AppState; connection: SchoologyConnection }) {
   const { status, pending } = connection;
   const unavailable = status?.available === false;
-  const newTab = useBeta('schoology-first');
   return <div className="grid justify-items-center gap-3">
-    {newTab && !unavailable && <Callout tone="warning" icon="alert" className="max-w-md text-left">
+    {!unavailable && <Callout role="status" tone="warning" icon="alert" className="max-w-md text-left">
       <strong className="block text-base font-extrabold sm:text-lg">IF IT STAYS WHITE FOR 5 SECONDS THEN GO BACK TO THIS PAGE</strong>
       Schoology opens in a new tab. After you approve Quasar, come back here and select “Finish connecting” if the page stays blank.
     </Callout>}

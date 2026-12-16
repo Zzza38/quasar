@@ -1,9 +1,7 @@
 'use client';
 
 import type { AppState } from './app-state';
-import { useBeta } from './betas';
 import { SchoologySetup } from './schoology-setup';
-import { platformNames } from '@/domain/setup-guides';
 import { FeedGuide, FeedSubscribeForm } from './setup-guide';
 import { Frame, STEP_FEED } from './onboarding';
 import { Icon } from './icon';
@@ -14,9 +12,7 @@ export function FeedStep({ state, onDone, footer, notice }: {
 }) {
   const { online, timeZone, context, refresh: onSubscribed } = state;
   const { user: { id: userId }, subscriptions = [], feedGuides: guides } = context;
-  const schoologyFirst = useBeta('schoology-first');
   const connected = subscriptions.length > 0;
-  const names = platformNames('calendar', guides);
   const calendar = <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <Panel className="grid gap-3">
         <strong className="text-sm font-bold">1. Copy your calendar link</strong>
@@ -35,13 +31,11 @@ export function FeedStep({ state, onDone, footer, notice }: {
         <FeedSubscribeForm accountId={userId} online={online} schoolTimeZone={timeZone} id="setup-feed" onSubscribed={onSubscribed} autoFocus={false} defaultName={connected ? '' : 'School homework'} />
       </Panel>
     </div>;
-  return <Frame step={STEP_FEED} wide title="Get homework in automatically" description={schoologyFirst
-    ? 'Choose one way to import your assignments as tasks.'
-    : `Connect ${names || 'your school’s calendar'} once and your assignments show up as tasks on their own. It takes about two minutes.`} notice={notice} footer={footer}>
-    {schoologyFirst ? <SchoologySetup state={state}>{calendar}</SchoologySetup> : calendar}
+  return <Frame step={STEP_FEED} wide title="Get homework in automatically" description="Choose one way to import your assignments as tasks." notice={notice} footer={footer}>
+    <SchoologySetup state={state}>{calendar}</SchoologySetup>
     <div className="flex flex-wrap items-center gap-2">
       <Spacer />
-      {connected || (schoologyFirst && context.schoologyConnected)
+      {connected || context.schoologyConnected
         ? <Button variant="primary" size="lg" iconRight="arrowRight" onClick={onDone}>Finish setup</Button>
         : <Button variant="secondary" size="lg" iconRight="arrowRight" onClick={onDone}>Skip for now</Button>}
     </div>
