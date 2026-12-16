@@ -264,11 +264,6 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
       onDone={() => { classesStep.finish(accountId); feedStep.begin(accountId); rereadSetup((version) => version + 1); }}
       footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}{scheduleLock.dialog}</Fragment>;
   }
-  if (setupFeed) {
-    return <Fragment key={accountKey}><FeedStep userId={context.user.id} online={session.online} timeZone={timeZone} subscriptions={context.subscriptions ?? []} guides={context.feedGuides} onSubscribed={session.initialize}
-      onDone={() => { feedStep.finish(accountId); rereadSetup((version) => version + 1); }} notice={sessionNotice}
-      footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}</Fragment>;
-  }
   const state: AppState = {
     context: { ...context, school },
     snapshot,
@@ -290,6 +285,11 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     chatUnread: session.online ? chatUnread.count : null,
     setChatUnread: chatUnread.setChatUnread,
   };
+  if (setupFeed) {
+    return <Fragment key={accountKey}><FeedStep state={state}
+      onDone={() => { feedStep.finish(accountId); rereadSetup((version) => version + 1); }} notice={sessionNotice}
+      footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}</Fragment>;
+  }
   const onMessages = route.view === 'messages';
   // A phone thread fills the screen above the keyboard; Shell hides the dock (desktop never shows one).
   const room = route.params.get('room');

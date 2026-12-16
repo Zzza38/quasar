@@ -6,6 +6,7 @@ import { formatTimeZone } from '@/lib/format';
 import type { AppState } from './app-state';
 import { Icon } from './icon';
 import { Button, Callout, Chip, ErrorText, Eyebrow, Hint, Modal, Panel } from './primitives';
+import { SchoologySetup } from './schoology-setup';
 import { FeedGuide, FeedSubscribeForm } from './setup-guide';
 import { platformNames } from '@/domain/setup-guides';
 
@@ -34,6 +35,7 @@ export function CalendarFeeds({ state, openAdd = 0 }: { state: AppState; openAdd
   };
   const stamp = (value: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: state.timeZone }).format(new Date(value));
   return <section aria-labelledby="calendar-feeds-title" className="grid gap-3">
+    {!state.context.schoologyConnected && <SchoologySetup state={state} />}
     <div className="flex items-center justify-between gap-3">
       <div className="grid gap-0.5"><h3 id="calendar-feeds-title" className="contents"><Eyebrow>Connected calendars</Eyebrow></h3><Hint>Subscribe to an iCal link and its events show up as tasks.</Hint></div>
       <Button size="sm" icon="plus" disabled={!state.online || pending !== null} onClick={() => { setError(''); setAdding(true); }}>Add calendar</Button>

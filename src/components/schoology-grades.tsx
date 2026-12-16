@@ -93,10 +93,35 @@ export function useSchoologyConnection(state: AppState, onConnected: () => void)
     void finish(returnedToken);
   }, [returned, returnedToken, state, finish]);
 
+  // Approval can complete in the other tab while this page still shows the recovery button.
+  useEffect(() => {
+    if (!state.online || !status?.pendingConnection) return;
+    const checkApproval = async () => {
+      if ((await reload())?.connected) {
+        await state.refresh();
+        onConnectedRef.current();
+      }
+    };
+    window.addEventListener('focus', checkApproval);
+    return () => window.removeEventListener('focus', checkApproval);
+  }, [state, status?.pendingConnection, reload]);
+
   const connect = async () => {
     setPending('connect'); setError('');
-    try { window.location.assign((await api.schoology.start.mutate({ accountId })).url); }
-    catch (err) { setError(errorMessage(err)); setPending(null); }
+    // Open synchronously so the browser still treats this as a click.
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) {
+      setError('Allow pop-ups for Quasar, then try connecting again.');
+      setPending(null);
+      return;
+    }
+    tab.opener = null;
+    try {
+      const { url } = await api.schoology.start.mutate({ accountId });
+      tab.location.replace(url);
+      await reload();
+      setPending(null);
+    } catch (err) { tab.close(); setError(errorMessage(err)); setPending(null); }
   };
   const disconnect = async () => {
     setPending('disconnect'); setError('');
@@ -122,6 +147,10 @@ export function SchoologyConnect({ state, connection }: { state: AppState; conne
   const { status, pending } = connection;
   const unavailable = status?.available === false;
   return <div className="grid justify-items-center gap-3">
+    {!unavailable && <Callout role="status" tone="warning" icon="alert" className="max-w-md text-left">
+      <strong className="block text-base font-extrabold sm:text-lg">IF IT STAYS WHITE FOR 5 SECONDS THEN GO BACK TO THIS PAGE</strong>
+      Schoology opens in a new tab. After you approve Quasar, come back here and select “Finish connecting” if the page stays blank.
+    </Callout>}
     <Button variant="primary" busy={pending === 'connect' || pending === 'finish'} disabled={!state.online || pending !== null || unavailable} onClick={() => void connection.connect()}>Connect Schoology</Button>
     {unavailable && <Hint>Connecting Schoology isn’t set up on this server yet.</Hint>}
     {status?.pendingConnection && <div className="grid max-w-[44ch] justify-items-center gap-2 rounded-xl bg-muted/80 px-4 py-3">
