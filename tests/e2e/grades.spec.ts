@@ -288,18 +288,26 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   const page = await signedIn(browser, id);
   // Schoology's approval page: blank the first time (as some students have seen), then a normal return.
   let blank = true;
-  await page.route('https://app.schoology.com/oauth/authorize**', route => blank
+  await page.context().route('https://app.schoology.com/oauth/authorize**', route => blank
     ? route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body></body></html>' })
     : route.fulfill({ status: 302, headers: { location: `${origin}/classes?schoology=return&oauth_token=req-token` } }));
   await page.goto('/classes?tab=grades');
   const origin = new URL(page.url()).origin;
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();
   await shot(page, '8-desktop-unconnected');
-  await page.getByRole('button', { name: 'Connect Schoology', exact: true }).click();
-  await page.waitForURL(/app\.schoology\.com\/oauth\/authorize\?oauth_token=req-token&return_url=localhost/);
+  await expect(page.getByText('IF IT STAYS WHITE FOR 5 SECONDS THEN GO BACK TO THIS PAGE')).toBeVisible();
+  const openApproval = async () => {
+    const opened = page.context().waitForEvent('page');
+    await page.getByRole('button', { name: 'Connect Schoology', exact: true }).click();
+    return opened;
+  };
+  const approval = await openApproval();
+  await approval.waitForURL(/app\.schoology\.com\/oauth\/authorize\?oauth_token=req-token&return_url=localhost/);
+  await expect(page).toHaveURL(/\/classes\?tab=grades$/);
+  await approval.close();
+  await page.bringToFront();
 
-  // Came back by hand from the blank page: "Finish connecting" is offered. Schoology hasn't approved yet, so it says so and keeps the offer.
-  await page.goto('/classes?tab=grades');
+  // Recovery is available in the original tab without reloading it.
   await page.getByRole('button', { name: 'Finish connecting' }).click();
   await expect(alerts(page)).toContainText('Make sure you approved Quasar, then try Finish connecting again.');
   school.approved = true;
@@ -313,7 +321,11 @@ test('Schoology: connecting, the finish-connecting recovery, errors, and a refus
   await page.getByRole('dialog', { name: 'Schoology settings' }).getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('heading', { name: 'See your grades here' })).toBeVisible();
   blank = false;
-  await page.getByRole('button', { name: 'Connect Schoology', exact: true }).click();
+  const returned = await openApproval();
+  await expect(cards(returned).getByRole('listitem')).toHaveCount(3);
+  await returned.close();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(cards(page).getByRole('listitem')).toHaveCount(3);
   await expect(page).toHaveURL(/\/classes\?tab=grades$/);
 
