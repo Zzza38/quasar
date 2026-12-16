@@ -214,6 +214,8 @@ test('explicit community choice, class and task persistence, offline reload and 
   await page.getByRole('button', { name: 'Next: homework' }).click();
   // The homework calendar step explains Schoology first and rejects links that are not real feeds.
   await expect(page.getByRole('heading', { name: 'Get homework in automatically' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect Schoology' })).toBeVisible();
+  await page.getByRole('button', { name: 'Use an iCal link instead' }).click();
   await expect(page.getByRole('tab', { name: 'Schoology' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText(/Share Calendar/)).toBeVisible();
   await page.getByLabel('iCal link').fill('http://localhost/not-a-feed');

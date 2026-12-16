@@ -11,9 +11,7 @@ import { Icon, type IconName } from './icon';
 import { Button, Hint, IconButton, Panel } from './primitives';
 import { Card, CardContent, CardDescription, CardHeader } from './ui/card';
 import { checklist, isInstalled, isIos } from './setup-state';
-import { useBeta } from './betas';
 import { FeedGuide } from './setup-guide';
-import { platformNames } from '@/domain/setup-guides';
 
 type Item = { id: string; icon: IconName; title: string; detail: string; done: boolean; action?: ReactNode; manual?: boolean; skipped?: boolean };
 
@@ -57,7 +55,6 @@ const about = (title: string) => <span className="sr-only">: {title}</span>;
 export function SetupChecklist({ state }: { state: AppState }) {
   const { personal, schedule, context } = state;
   const userId = context.user.id;
-  const schoologyFirst = useBeta('schoology-first') && !context.schoologyConnected;
   const [, rerender] = useState(0);
   const [hidden, setHidden] = useState(() => checklist.dismissed(userId));
   const [installOpen, setInstallOpen] = useState(false);
@@ -86,8 +83,8 @@ export function SetupChecklist({ state }: { state: AppState }) {
     { id: 'classes', icon: 'book', title: 'Add your classes', detail: 'Type them in, pick from schoolmates, or scan a photo.', done: personal.classes.length > 0, action: <Button size="sm" onClick={() => state.navigate('classes')}>Open Classes</Button> },
     { id: 'place', icon: 'layers', title: 'Put each class on its period', detail: 'Drag a class onto its block, or tap the class and then the block, so the countdown knows what is next.', done: placed, action: <Button size="sm" onClick={() => state.navigate('classes')}>Open the timetable</Button> },
     ...(context.school.approved ? [] : [{ id: 'verify', icon: 'calendar' as IconName, title: 'Check the bell times', detail: 'A student entered this schedule. Compare it with the school’s published one and fix anything wrong, so everyone benefits.', ...tickedStep(false, checklist.ticked('verify', userId), false), action: <><Button size="sm" onClick={() => state.navigate('school', { fix: 'times' })}>Open the schedule</Button><Button size="sm" variant="link" onClick={() => tick('verify')}>It matches{about('Check the bell times')}</Button></> }]),
-    { id: 'calendar', icon: 'calendar', title: 'Connect your homework calendar', detail: schoologyFirst ? 'Connect Schoology in Grades, or use an iCal link from your school portal.' : `Paste the calendar link from ${platformNames('calendar', context.feedGuides) || 'your school portal'} and your assignments turn into tasks on their own.`, ...tickedStep(homeworkCalendarConnected(context), checklist.ticked('calendar', userId), true), action: <>
-      {schoologyFirst && <Button size="sm" variant="primary" onClick={() => state.navigate('classes', { tab: 'grades' })}>Connect Schoology</Button>}
+    { id: 'calendar', icon: 'calendar', title: 'Connect your homework calendar', detail: 'Connect Schoology in Grades, or use an iCal link from your school portal.', ...tickedStep(homeworkCalendarConnected(context), checklist.ticked('calendar', userId), true), action: <>
+      {!context.schoologyConnected && <Button size="sm" variant="primary" onClick={() => state.navigate('classes', { tab: 'grades' })}>Connect Schoology</Button>}
       <Button size="sm" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_ACCOUNT_EVENT, { detail: { feed: 'add' } }))}>Add calendar</Button><Button size="sm" variant="ghost" onClick={() => setFeedOpen((open) => !open)} aria-expanded={feedOpen}>Where is the link?</Button><Button size="sm" variant="link" onClick={() => tick('calendar')}>Not now{about('Connect your homework calendar')}</Button></> },
     // Inside WebGFA there is no service worker, so neither reminders nor installing the app can work there.
     ...(IN_WEBGFA ? [] : [{ id: 'reminders', icon: 'bell' as IconName, title: 'Turn on reminders', detail: 'Get a nudge before a task is due, on this device.', ...tickedStep(reminders, checklist.ticked('reminders', userId), true), action: <><Button size="sm" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_ACCOUNT_EVENT))}>Open Account</Button><Button size="sm" variant="link" onClick={() => tick('reminders')}>Not now{about('Turn on reminders')}</Button></> },

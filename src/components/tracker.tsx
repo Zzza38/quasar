@@ -293,10 +293,9 @@ export function Tracker({ initial, initialRoute }: { initial?: InitialBoot; init
     setChatUnread: chatUnread.setChatUnread,
   };
   if (setupFeed) {
-    return <Fragment key={accountKey}><BetaProvider accountId={accountId} betas={context.betas ?? []} online={session.online} refresh={session.initialize}>
-      <FeedStep state={state}
+    return <Fragment key={accountKey}><FeedStep state={state}
       onDone={() => { feedStep.finish(accountId); rereadSetup((version) => version + 1); }} notice={sessionNotice}
-      footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} /></BetaProvider>{logoutDialog}</Fragment>;
+      footer={<SignOutButton email={context.user.email} onClick={session.requestLogout} disabled={session.logout.pending || !session.online} />} />{logoutDialog}</Fragment>;
   }
   const onMessages = route.view === 'messages';
   // A phone thread fills the screen above the keyboard; Shell hides the dock (desktop never shows one).
