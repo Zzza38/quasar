@@ -4,6 +4,14 @@
     "slug": "quasar-preview",
     "version": "0.1.0",
     "icon": "./generated/icon.png",
-    "platforms": ["ios", "android"]
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.getquasarapp.preview",
+      "supportsTablet": false
+    }
   }
 }

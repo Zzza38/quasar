@@ -1,0 +1,68 @@
+name: Unsigned iOS preview
+
+on:
+  pull_request:
+    paths:
+      - mobile/**
+      - src/domain/example.ts
+      - src/domain/schedule.ts
+      - src/domain/period-status.ts
+      - public/brand/icon-512.png
+      - .github/workflows/ios-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.8.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm prebuild:ios
+      - run: pod install --project-directory=ios
+      - name: Compile for a physical iPhone without signing
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/QuasarPreview.xcworkspace \
+            -scheme QuasarPreview -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build -quiet
+      - name: Check and package the device app
+        run: |
+          app="$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/QuasarPreview.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$executable" -verify_arch arm64
+          test -s "$app/main.jsbundle"
+          test ! -f "$app/embedded.mobileprovision"
+          mkdir Payload
+          ditto "$app" "Payload/QuasarPreview.app"
+          ditto -c -k --norsrc --keepParent Payload Quasar-unsigned.ipa
+          unzip -tq Quasar-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quasar-unsigned
+          path: mobile/Quasar-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

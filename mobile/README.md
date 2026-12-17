@@ -10,3 +10,13 @@ Run commands in this directory with Node 24 and pnpm 12. The web app keeps its o
 - Follow the repository preview rules before starting Metro. Set DATABASE_PATH to the private snapshot outside this directory. Set EXPO_PACKAGER_PROXY_URL to the private Tailscale HTTPS origin and run `pnpm start --port 8187` with the matching port. Open that origin with the exps:// scheme in Expo Go.
 
 Each command that runs the app or compiler first copies the shared schedule sources and app icon into generated/. Edit the originals and restart after changing them.
+
+## Local rendering
+
+Run `pnpm exec playwright install --with-deps chromium webkit` once on a test machine. Run `pnpm test` to export the React Native Web version and exercise it in WebKit and Chromium. The tests load files directly from the export through Playwright's request interception. Screenshots are written under test-results. These tests don't run UIKit or verify signing.
+
+## SideStore build
+
+The Unsigned iOS preview workflow builds the sample app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-unsigned artifact from the Actions run within seven days, unzip the download once, then open Quasar-unsigned.ipa in SideStore. Keep the IPA itself zipped. SideStore must sign and refresh the installed app with your personal account. The artifact retention period is independent of the device provisioning period.
+
+Only the sample schedule is bundled. Keep private files and account credentials out of this public build. The preview has no extensions or Watch target.
