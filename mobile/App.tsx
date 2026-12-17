@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
 import { Manrope_500Medium } from '@expo-google-fonts/manrope/500Medium';
@@ -73,6 +73,12 @@ function NowCard({ now }: { now: number }) {
 
 export default function App() {
   const [loaded, error] = useFonts({ Medium: Manrope_500Medium, Bold: Manrope_700Bold, Extra: Manrope_800ExtraBold });
+  const [fontTimeout, setFontTimeout] = useState(false);
+  useEffect(() => {
+    if (loaded || error) return;
+    const timer = setTimeout(() => setFontTimeout(true), 2000);
+    return () => clearTimeout(timer);
+  }, [loaded, error]);
   const [offset, setOffset] = useState(() => initial - Date.now());
   const [clock, setClock] = useState(Date.now);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -89,8 +95,12 @@ export default function App() {
     setOffset(timestamp - time);
     scroll.current?.scrollTo({ y: 0 });
   };
-  if (!loaded && !error) return null;
-  return <SafeAreaProvider>
+  if (!loaded && !error && !fontTimeout) {
+    return <View style={{ flex: 1, backgroundColor: '#0b0d12', justifyContent: 'center', alignItems: 'center' }}>
+      <Text style={{ color: ink }}>Quasar</Text>
+    </View>;
+  }
+  return <SafeAreaProvider initialMetrics={initialWindowMetrics}>
     <SafeAreaView style={{ flex: 1, backgroundColor: '#0b0d12' }}>
       <StatusBar barStyle="light-content" />
       <View style={[s.row, s.header]}>

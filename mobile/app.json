@@ -11,7 +11,21 @@
     ],
     "ios": {
       "bundleIdentifier": "com.getquasarapp.preview",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "buildNumber": "2",
+      "infoPlist": {
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "SceneDelegate"
+              }
+            ]
+          }
+        }
+      }
     }
   }
 }

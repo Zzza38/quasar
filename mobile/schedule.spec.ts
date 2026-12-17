@@ -1,9 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { resolve, sep } from 'node:path';
 
-test('sample schedule follows the clock, period jumps and reset', async ({ page }, info) => {
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
+test.beforeEach(async ({ page }) => {
   const root = resolve('dist/web');
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -12,6 +10,21 @@ test('sample schedule follows the clock, period jumps and reset', async ({ page 
     return route.fulfill({ path });
   });
   await page.clock.install();
+});
+
+test('Today still opens when fonts never resolve', async ({ page }) => {
+  await page.addInitScript(() => {
+    document.fonts.load = () => new Promise(() => {});
+  });
+  await page.goto('https://preview.test/');
+  await expect(page.getByText('Quasar', { exact: true })).toBeVisible();
+  await page.clock.fastForward(2500);
+  await expect(page.getByText('37 min')).toBeVisible();
+});
+
+test('sample schedule follows the clock, period jumps and reset', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
   await page.goto('https://preview.test/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await expect(page.getByText('37 min')).toBeVisible();

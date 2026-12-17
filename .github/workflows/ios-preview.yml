@@ -42,6 +42,14 @@ jobs:
       - run: pnpm check
       - run: pnpm prebuild:ios
       - run: pod install --project-directory=ios
+      - name: Launch the release build on an iPhone simulator
+        run: bash check-ios-launch.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Quasar-simulator
+          path: ${{ runner.temp }}/today.png
+          retention-days: 7
       - name: Compile for a physical iPhone without signing
         run: |
           set -o pipefail
@@ -57,6 +65,8 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
           xcrun lipo "$app/$executable" -verify_arch arm64
           test -s "$app/main.jsbundle"
+          delegate=$(/usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName' "$app/Info.plist")
+          test "$delegate" = SceneDelegate
           test ! -f "$app/embedded.mobileprovision"
           mkdir Payload
           ditto "$app" "Payload/QuasarPreview.app"
