@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Quasar Preview",
+    "slug": "quasar-preview",
+    "version": "0.1.0",
+    "icon": "./generated/icon.png",
+    "platforms": ["ios", "android"]
+  }
+}
