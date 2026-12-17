@@ -7,7 +7,8 @@ devices = json.load(sys.stdin)["devices"]
 print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
            for d in group if d["name"].startswith("iPhone")))
 ')
-xcrun simctl bootstatus "$device" -b
+# Keep the simulator off while the Intel runner compiles both binaries.
+xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
 xcodebuild -workspace ios/QuasarPreview.xcworkspace \
   -scheme QuasarPreview -configuration Release \
   -destination "platform=iOS Simulator,id=$device" \
@@ -15,15 +16,28 @@ xcodebuild -workspace ios/QuasarPreview.xcworkspace \
   ONLY_ACTIVE_ARCH=YES build -quiet
 app="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/QuasarPreview.app"
 test -s "$app/main.jsbundle"
+xcrun simctl bootstatus "$device" -b
+launch_log="$RUNNER_TEMP/quasar-launch.log"
+cleanup() {
+  if [[ -f "$launch_log" ]]; then tail -100 "$launch_log"; fi
+  if [[ -n "${console_pid:-}" ]]; then kill "$console_pid" 2>/dev/null || true; fi
+  xcrun simctl shutdown "$device" || true
+}
+trap cleanup EXIT
 xcrun simctl install "$device" "$app"
-xcrun simctl launch "$device" com.getquasarapp.preview
-xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
+# Stream stdout and stderr from launch, including crashes before React mounts.
+xcrun simctl launch --console "$device" com.getquasarapp.preview >"$launch_log" 2>&1 &
+console_pid=$!
 for attempt in 1 2 3 4 5; do
-  sleep 3
+  sleep 5
   xcrun simctl io "$device" screenshot "$RUNNER_TEMP/today.png"
+  if ! kill -0 "$console_pid" 2>/dev/null; then
+    echo "::error::Quasar exited before Today appeared."
+    break
+  fi
   if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/today.png"; then
     exit 0
   fi
 done
-xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "QuasarPreview"' | tail -100
+xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "QuasarPreview" OR eventMessage CONTAINS "com.getquasarapp.preview"' | tail -100
 exit 1
