@@ -6,3 +6,6 @@ for (const name of ['example', 'schedule', 'period-status']) {
   copyFileSync(`../src/domain/${name}.ts`, `generated/${name}.ts`);
 }
 copyFileSync('../public/brand/icon-512.png', 'generated/icon.png');
+for (const name of ['format', 'color']) {
+  copyFileSync(`../src/lib/${name}.ts`, `generated/${name}.ts`);
+}

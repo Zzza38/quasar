@@ -2,6 +2,8 @@
 
 This Expo Go prototype runs the sample school day from Quasar's schedule engine. Tap a period to advance the simulated clock. Reset returns to 23 minutes into the first class. No login, account data, or network API is connected. Live Activities, widgets and watchOS require separate native targets.
 
+The React Native screen follows the dark Ocean theme. Tap the countdown to switch between minutes and seconds. Schedule scrolls to the timeline and Today returns to the top. Tasks, Classes and People are disabled in this sample.
+
 Run commands in this directory with Node 24 and pnpm 12. The web app keeps its own npm lockfile.
 
 - `pnpm install --frozen-lockfile` installs the mobile dependencies.
