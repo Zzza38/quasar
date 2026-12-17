@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { StatusBar, Text, View } from 'react-native';
 
 // Load the schedule only after Expo has registered the root. This lets the
 // preview report module initialization errors as well as render failures.
@@ -16,7 +16,7 @@ export default class Startup extends Component {
   }
 
   render(): ReactNode {
-    if (this.state.failure === null) return <Today />;
+    if (this.state.failure === null) return <><StatusBar hidden /><Today /></>;
     return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: '#0b0d12' }}>
       <Text style={{ color: 'white', fontSize: 20 }}>Quasar couldn't start</Text>
       <Text selectable style={{ color: '#eceff5', marginTop: 12 }}>{this.state.failure}</Text>

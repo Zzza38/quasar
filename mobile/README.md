@@ -1,8 +1,16 @@
 # Quasar mobile preview
 
-This Expo Go prototype runs the sample school day from Quasar's schedule engine. Tap a period to advance the simulated clock. Reset returns to 23 minutes into the first class. No login, account data, or network API is connected. Live Activities, widgets and watchOS require separate native targets.
+Quasar uses React Native on iOS and Android. Without an account, Today shows a sample day. Tap a period to move the simulated clock or Reset demo to start over. Sign in switches the app to the live workspace and the school’s local time.
 
-The React Native screen follows the dark Ocean theme. Tap the countdown to switch between minutes and seconds. Schedule scrolls to the timeline and Today returns to the top. Tasks, Classes and People are disabled in this sample.
+## Connect a device
+
+1. Sign in at https://getquasarapp.com in a regular browser. Join the private mobile beta under Account → Betas.
+2. In Account → Connect mobile app, generate a single-use code. Copy it into Sign in in the native app within two minutes. The beta join code and the sign-in code are different.
+3. The app saves a device credential in SecureStore. Sign out revokes this device. Disconnect all mobile apps in the browser revokes all devices and outstanding codes. Leaving the beta also disconnects devices.
+
+Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option, native push, widgets, Live Activities or watchOS.
+
+## Development
 
 Run commands in this directory with Node 24 and pnpm 12. The web app keeps its own npm lockfile.
 
@@ -15,11 +23,11 @@ Each command that runs the app or compiler first copies the shared schedule sour
 
 ## Local rendering
 
-Run `pnpm exec playwright install --with-deps chromium webkit` once on a test machine. Run `pnpm test` to export the React Native Web version and exercise it in WebKit and Chromium. The tests load files directly from the export through Playwright's request interception. Screenshots are written under test-results. These tests don't run UIKit or verify signing.
+Run `pnpm exec playwright install --with-deps chromium webkit` once on a test machine. Run `pnpm test` to export the React Native Web version and exercise it in WebKit and Chromium. The tests load files directly from the export and intercept API requests with synthetic fixtures. The server tests in src/app/api/mobile exercise the real sync router against a temporary database. Screenshots are written under test-results. These tests don't run UIKit or verify signing.
 
 ## SideStore build
 
-The Unsigned iOS preview workflow builds the sample app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-unsigned artifact from the Actions run within seven days, unzip the download once, then open Quasar-unsigned.ipa in SideStore. Keep the IPA itself zipped. SideStore must sign and refresh the installed app with your personal account. The artifact retention period is independent of the device provisioning period.
+The Unsigned iOS preview workflow builds the React Native app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-unsigned artifact from the Actions run within seven days, unzip the download once, then open Quasar-unsigned.ipa in SideStore. Keep the IPA itself zipped. SideStore must sign and refresh the installed app with your personal account. The artifact retention period is independent of the device provisioning period.
 
 Only the sample schedule is bundled. Keep private files and account credentials out of this public build. The preview has no extensions or Watch target.
 
