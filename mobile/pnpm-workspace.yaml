@@ -6,3 +6,7 @@ minimumReleaseAgeExclude:
   - expo-modules-core@58.2.3
   - expo-server@58.1.2
   - expo@58.1.4
+
+# tsx uses the platform binary installed through the esbuild optional dependencies.
+allowBuilds:
+  esbuild: false
