@@ -14,7 +14,8 @@ import type { NowCardStyle } from '@/lib/now-split';
 import { NotificationSettings } from './notification-settings';
 import { Button, Callout, Eyebrow, Hint, Modal, Spacer } from './primitives';
 import { AvatarSettings } from './avatar-settings';
-import { BetasButton, useBeta } from './betas';
+import { MobileCode } from './mobile-login';
+import { Beta, BetasButton, useBeta } from './betas';
 import { AI_BETA } from '@/domain/ai';
 import { AiSettings } from './ai-tasks';
 import { OwnStatusRow, StatusSettingsPanel, avatarStatus, useOwnStatus } from './status';
@@ -402,6 +403,7 @@ export function Shell({ session, context, view, navigate, taskCount, chatUnread,
           <AccountLinks accountId={context.user.id} />
           <AiAccountBlock />
           <BetasButton accountId={context.user.id} betas={context.betas ?? []} online={online} onChanged={session.initialize} />
+          {!IN_WEBGFA && <Beta id="mobile-app"><MobileCode key={context.user.id} accountId={context.user.id} /></Beta>}
           <div className="grid gap-2 border-t pt-5">
             <Button icon="info" onClick={() => { window.location.assign(withBase('/help')); }}>Help and FAQ</Button>
             {/* A context saved before staff roles has no `staff` (see CONTEXT_VERSION); the owner still has isAdmin. */}
