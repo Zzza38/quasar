@@ -8,5 +8,5 @@
     "paths": {"@/*": ["./src/*"]}
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts", ".next-webgfa/types/**/*.ts", ".next-webgfa/dev/types/**/*.ts"],
-  "exclude": ["node_modules", "data"]
+  "exclude": ["node_modules", "data", "mobile"]
 }

@@ -1,0 +1,8 @@
+.expo/
+dist/
+generated/
+ios/
+android/
+test-results/
+Payload/
+*.ipa
