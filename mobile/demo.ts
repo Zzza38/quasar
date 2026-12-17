@@ -1,7 +1,7 @@
-import { exampleSchedule, examplePersonalSchedule } from './generated/example';
-import { resolveDay } from './generated/schedule';
+import sample from './generated/day.json';
+import type { ResolvedDay } from './generated/schedule';
 
-export const day = resolveDay(exampleSchedule, exampleSchedule.anchorDate, examplePersonalSchedule);
+export const day = sample as ResolvedDay & { dateLabel: string };
 
 export function atTime(now: number) {
   const index = day.periods.findIndex(period => Date.parse(period.endAt) > now);

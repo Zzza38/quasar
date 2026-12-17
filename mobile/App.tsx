@@ -16,7 +16,7 @@ import ListChecks from 'lucide-react-native/icons/list-checks';
 import Users from 'lucide-react-native/icons/users';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { atTime, day } from './demo';
-import { classColor, formatDate, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime } from './generated/format';
+import { classColor, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime } from './generated/period-format';
 import { heroBase } from './generated/color';
 import type { ResolvedPeriod } from './generated/schedule';
 
@@ -25,7 +25,6 @@ const name = (p: ResolvedPeriod) => p.class?.name ?? p.label;
 const room = (p: ResolvedPeriod) => formatRoom(p.class?.room ?? '');
 const color = (p: ResolvedPeriod) => classColor(p.class?.id, p.kind, p.class?.color).dot;
 const detail = (p: ResolvedPeriod) => [p.class && p.label, room(p), p.class?.teacher].filter(Boolean).join(' · ');
-const date = formatDate(day.date, { weekday: 'long', year: true });
 const ink = '#eceff5', muted = '#9ba4b5', accent = '#a5f3fc', soft = '#0f3a44';
 const tabs = [
   ['Schedule', CalendarDays], ['Tasks', ListChecks], ['Today', House], ['Classes', BookOpen], ['People', Users],
@@ -109,7 +108,7 @@ export default function App() {
       </View>
       <ScrollView ref={scroll} contentContainerStyle={s.page}>
         <View style={{ gap: 5 }}>
-          <Text style={[s.label, { color: muted }]}>{date.toUpperCase()}</Text>
+          <Text style={[s.label, { color: muted }]}>{day.dateLabel.toUpperCase()}</Text>
           <Text style={s.heading}>Good morning, Alex</Text>
           <View style={[s.row, s.chip]}><Layers size={14} color={accent} /><Text style={[s.small, { color: accent }]}>{day.cycleDayLabel}</Text></View>
         </View>

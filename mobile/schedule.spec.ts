@@ -51,12 +51,12 @@ test('sample schedule follows the clock, period jumps and reset', async ({ page 
   expect(errors).toEqual([]);
 });
 
-test('a schedule initialization error leaves a readable screen', async ({ page }) => {
+test('the sample schedule starts without a device date formatter', async ({ page }) => {
   await page.addInitScript(() => {
     Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
       construct() { throw new Error('Date formatting unavailable'); },
     });
   });
   await page.goto('https://preview.test/');
-  await expect(page.getByText("Quasar couldn't start")).toBeVisible();
+  await expect(page.getByText('37 min')).toBeVisible();
 });

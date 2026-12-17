@@ -7,7 +7,7 @@ devices = json.load(sys.stdin)["devices"]
 print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
            for d in group if d["name"].startswith("iPhone")))
 ')
-# Keep the simulator off while the Intel runner compiles both binaries.
+# Keep the simulator off while the runner compiles both binaries.
 xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
 xcodebuild -workspace ios/QuasarPreview.xcworkspace \
   -scheme QuasarPreview -configuration Release \
@@ -39,5 +39,11 @@ for attempt in 1 2 3 4 5; do
     exit 0
   fi
 done
-xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "QuasarPreview" OR eventMessage CONTAINS "com.getquasarapp.preview"' | tail -100
+# Capture only this preview's crash reports, never the runner's full diagnostics.
+for directory in "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Logs/CrashReporter"; do
+  for report in "$directory"/QuasarPreview*.ips; do
+    if [[ -f "$report" ]]; then cp "$report" "$RUNNER_TEMP/"; fi
+  done
+done
+xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "QuasarPreview"' | tail -150
 exit 1
