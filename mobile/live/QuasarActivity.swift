@@ -2,8 +2,64 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-// System date text continues to change even when iOS defers the stale view.
-// After the bell it can still tell the student how far away the next start is.
+// ActivityKit archives the view and doesn't run a WidgetKit timeline. System
+// timer views keep advancing even if the app is suspended. Reveal the next
+// opaque card with a short, full-height timer fill at its scheduled bell.
+private struct BellReveal: View {
+  let date: Date
+
+  var body: some View {
+    ProgressView(timerInterval: date...date.addingTimeInterval(0.25), countsDown: false)
+      .progressViewStyle(.linear)
+      .labelsHidden()
+      .tint(.white)
+      .scaleEffect(x: 1.1, y: 120)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .clipped()
+      .background(Color.black)
+      .compositingGroup()
+      // The unfilled track is translucent. Exclude it from the alpha mask.
+      .contrast(4)
+      .luminanceToAlpha()
+      .accessibilityHidden(true)
+  }
+}
+
+private struct BellCards<Content: View>: View {
+  @Environment(\.bellReferenceDate) private var reference
+  let state: BellState
+  @ViewBuilder let card: (BellState?) -> Content
+
+  var body: some View {
+    let phases = state.phases(at: max(reference, .now))
+    ZStack {
+      ForEach(phases.indices, id: \.self) { index in
+        let phase = phases[index]
+        if index == 0 {
+          card(phase.state)
+        } else {
+          card(phase.state)
+            .mask { BellReveal(date: phase.start) }
+        }
+      }
+    }
+    // A visual mask alone would let VoiceOver read every hidden panel twice.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(state.lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")))
+  }
+}
+
+private enum BellReferenceDate: EnvironmentKey {
+  static let defaultValue = Date.distantPast
+}
+
+private extension EnvironmentValues {
+  var bellReferenceDate: Date {
+    get { self[BellReferenceDate.self] }
+    set { self[BellReferenceDate.self] = newValue }
+  }
+}
+
 private struct NextBell: View {
   let period: BellPeriod
 
@@ -20,59 +76,52 @@ private struct NextBell: View {
 
 private struct LockCard: View {
   let state: BellState
-  let stale: Bool
 
   var body: some View {
-    let lesson = stale ? state.handoff : state.period
-    VStack(alignment: .leading, spacing: 7) {
-      HStack {
-        Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
-        Spacer()
-        Text(stale ? "SCHEDULED" : state.active ? "ENDS IN" : "STARTS IN")
-      }.font(.caption2.bold()).tracking(1)
-      if let lesson {
-        HStack(spacing: 8) {
-          if #available(iOS 17.0, *) {
-            Button(intent: RefreshPeriod()) {
-              Label("Refresh class countdown", systemImage: "arrow.clockwise")
-                .labelStyle(.iconOnly).font(.headline).frame(width: 32, height: 32)
-            }.buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
+    BellCards(state: state) { scene in
+      VStack(alignment: .leading, spacing: 7) {
+        HStack {
+          Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
+          Spacer()
+          if let scene { Text(scene.active ? "ENDS IN" : "STARTS IN") }
+        }.font(.caption2.bold()).tracking(1)
+        if let scene {
+          HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+              Text(scene.period.title).font(.title3.bold())
+              if !scene.period.room.isEmpty { Text(scene.period.room).font(.subheadline) }
+            }
+            Spacer(minLength: 4)
+            Countdown(state: scene).font(.title.bold()).frame(width: 115)
           }
-          VStack(alignment: .leading, spacing: 1) {
-            Text(lesson.title).font(.title3.bold())
-            if !lesson.room.isEmpty { Text(lesson.room).font(.subheadline) }
-          }
-          Spacer(minLength: 4)
-          if stale {
-            NextBell(period: lesson)
-          } else {
-            Countdown(state: state).font(.title.bold()).frame(width: 115)
-          }
-        }
-        if stale {
-          Text(lesson.range).font(.subheadline.weight(.semibold))
-        } else {
-          if state.active {
-            ProgressView(timerInterval: state.interval, countsDown: false)
+          if scene.active {
+            ProgressView(timerInterval: scene.interval, countsDown: false)
               .labelsHidden().tint(.white)
           }
-          if let next = state.next {
+          if let next = scene.next {
             Divider().overlay(.white.opacity(0.25))
             HStack {
-              Text(state.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
+              Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
               Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.subheadline.weight(.semibold))
               Spacer(minLength: 2)
               NextBell(period: next)
             }
+          } else if state.truncated != true {
+            Text("Last period of the day").font(.caption)
           }
+        } else {
+          Text(state.truncated == true ? "Open Quasar for more classes" : "School's out").font(.title3.bold())
         }
-      } else {
-        Text("School's out").font(.title3.bold())
       }
-    }.lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white).padding(16)
-      .activityBackgroundTint(lesson?.tint ?? Color(red: 0.08, green: 0.09, blue: 0.12))
-      .activitySystemActionForegroundColor(.white)
+      .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .frame(height: 120)
+      .padding(.horizontal, 16).padding(.vertical, 12)
+      .background(scene?.period.tint ?? Color(red: 0.08, green: 0.09, blue: 0.12))
+    }
+    .activityBackgroundTint(.clear)
+    .activitySystemActionForegroundColor(.white)
   }
 }
 
@@ -80,33 +129,32 @@ private struct LockCard: View {
 private struct ActivityCard: View {
   @Environment(\.activityFamily) private var family
   let state: BellState
-  let stale: Bool
 
   var body: some View {
     if family == .small {
-      // The Watch Smart Stack has room for two rows.
-      if let lesson = stale ? state.handoff : state.period {
-        VStack(alignment: .leading, spacing: 2) {
-          HStack {
-            Circle().fill(lesson.tint).frame(width: 8, height: 8)
-            Text(lesson.title).font(.headline)
-            Spacer(minLength: 1)
-            Text(lesson.room).font(.caption2)
-          }
-          if stale {
-            Text(lesson.range).font(.caption)
-          } else {
+      BellCards(state: state) { scene in
+        VStack(alignment: .leading, spacing: 3) {
+          if let scene {
             HStack {
-              Text(state.active ? "Ends in" : "Starts in")
-              Countdown(state: state).bold()
+              Circle().fill(scene.period.tint).frame(width: 8, height: 8)
+              Text(scene.period.title).font(.headline)
+              Spacer(minLength: 1)
+              Text(scene.period.room).font(.caption)
+            }
+            HStack {
+              Text(scene.active ? "Ends in" : "Starts in")
+              Countdown(state: scene).bold()
             }.font(.caption)
+          } else {
+            Text(state.truncated == true ? "Open Quasar" : "School's out")
           }
-        }.lineLimit(1).minimumScaleFactor(0.7)
-      } else {
-        Text("School's out")
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .foregroundStyle(.white).background(Color.black)
       }
     } else {
-      LockCard(state: state, stale: stale)
+      LockCard(state: state)
     }
   }
 }
@@ -121,31 +169,45 @@ struct WatchEnabledActivity: Widget {
 struct QuasarActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: PeriodAttributes.self) { context in
-      if #available(iOS 18.0, *) {
-        ActivityCard(state: context.state, stale: context.isStale)
-      } else {
-        LockCard(state: context.state, stale: context.isStale)
+      Group {
+        if #available(iOS 18.0, *) {
+          ActivityCard(state: context.state)
+        } else {
+          LockCard(state: context.state)
+        }
       }
+      // iOS can prepare its stale presentation early. It must already start
+      // at the next bell even if the clock still says the prior class.
+      .environment(\.bellReferenceDate, context.isStale ? context.state.deadline : .distantPast)
     } dynamicIsland: { context in
-      let lesson = context.isStale ? context.state.handoff : context.state.period
+      let state = context.state
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          Text(lesson?.title ?? "School's out").bold().lineLimit(1)
+          BellCards(state: state) { scene in
+            Text(scene?.period.title ?? (state.truncated == true ? "Open Quasar" : "School's out"))
+              .bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
+          }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          if context.isStale {
-            Text(lesson?.room ?? "").lineLimit(1)
-          } else {
-            Countdown(state: context.state).frame(width: 86)
+          BellCards(state: state) { scene in
+            Group {
+              if let scene { Countdown(state: scene) } else { Text(" ") }
+            }.frame(width: 86).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          Text(context.isStale ? lesson?.range ?? "" : context.state.next?.summary ?? "").lineLimit(1)
+          BellCards(state: state) { scene in
+            Text(scene?.next?.summary ?? " ").lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
+          }
         }
       } compactLeading: {
         Image(systemName: "sparkle")
       } compactTrailing: {
-        if !context.isStale { Countdown(state: context.state).frame(width: 54).minimumScaleFactor(0.65) }
+        BellCards(state: state) { scene in
+          Group {
+            if let scene { Countdown(state: scene) } else { Text(" ") }
+          }.frame(width: 54).minimumScaleFactor(0.65).background(Color.black)
+        }
       } minimal: {
         Image(systemName: "sparkle")
       }

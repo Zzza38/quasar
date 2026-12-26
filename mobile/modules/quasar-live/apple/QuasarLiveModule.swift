@@ -10,9 +10,16 @@ public class QuasarLiveModule: Module {
     Name("QuasarLive")
 
     AsyncFunction("sync") { (json: String?, start: Bool) async throws -> Bool in
+      #if targetEnvironment(simulator)
+      // The launch check can exercise a full day in under two minutes. No
+      // fixture is compiled into a device build or put in shared storage.
+      if json == nil, let fixture = ProcessInfo.processInfo.environment["QUASAR_BELL_CHECK"] {
+        return try await Self.update(JSONDecoder().decode(BellSchedule.self, from: Data(fixture.utf8)), start: true)
+      }
+      #endif
       let data = json.map { Data($0.utf8) }
       let schedule = try data.map { try JSONDecoder().decode(BellSchedule.self, from: $0) }
-      // Keep an app-local copy for the Lock Screen intent even without App Groups.
+      // Watch Connectivity also works without a shared App Group.
       if UserDefaults.standard.data(forKey: ScheduleStore.key) != data {
         UserDefaults.standard.set(data, forKey: ScheduleStore.key)
       }
@@ -27,10 +34,6 @@ public class QuasarLiveModule: Module {
     AsyncFunction("stop") {
       await Self.stop()
     }
-  }
-
-  public static func refreshFromLockScreen() async throws {
-    _ = try await update(ScheduleStore.read(.standard), start: false)
   }
 
   private static func stop() async {

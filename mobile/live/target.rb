@@ -12,12 +12,17 @@ unless widget
 end
 
 group = project.main_group['QuasarActivity'] || project.new_group('QuasarActivity', '../live')
-files = %w[QuasarActivity.swift Countdown.swift ScheduleWidget.swift RefreshPeriod.swift] +
+# Also retire the old App Intent in an existing Expo prebuild.
+group.files.select { |file| file.path == 'RefreshPeriod.swift' }.each do |file|
+  widget.source_build_phase.remove_file_reference(file)
+  app.source_build_phase.remove_file_reference(file)
+  file.remove_from_project
+end
+files = %w[QuasarActivity.swift Countdown.swift ScheduleWidget.swift] +
         %w[PeriodAttributes BellSchedule ScheduleStore].map { |name| "../modules/quasar-live/apple/#{name}.swift" }
 files.each do |path|
   ref = group.files.find { |f| f.path == path } || group.new_file(path)
   widget.source_build_phase.add_file_reference(ref, true)
-  app.source_build_phase.add_file_reference(ref, true) if path == 'RefreshPeriod.swift'
 end
 widget.build_configurations.each do |config|
   config.build_settings.merge!(
@@ -25,7 +30,6 @@ widget.build_configurations.each do |config|
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.getquasarapp.preview.activity',
     'INFOPLIST_FILE' => '../live/Info.plist',
     'SWIFT_VERSION' => '5.0',
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) QUASAR_WIDGET',
     'CODE_SIGN_ENTITLEMENTS' => '../live/Schedule.entitlements',
     'APPLICATION_EXTENSION_API_ONLY' => 'YES',
     'TARGETED_DEVICE_FAMILY' => '1',

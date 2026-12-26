@@ -36,14 +36,7 @@ private struct ScheduleEntry: TimelineEntry {
 
 private struct ScheduleProvider: TimelineProvider {
   func placeholder(in context: Context) -> ScheduleEntry {
-    let now = Date()
-    let period = BellPeriod(title: "Algebra", room: "Room 101", color: "#1179ac",
-                            start: now.timeIntervalSince1970 - 1380, end: now.timeIntervalSince1970 + 2220,
-                            startsAt: "8:00 AM", endsAt: "9:00 AM")
-    let next = BellPeriod(title: "English", room: "Room 204", color: "#4f46e5",
-                          start: period.end + 600, end: period.end + 4200,
-                          startsAt: "9:10 AM", endsAt: "10:10 AM")
-    return ScheduleEntry(date: now, state: BellState(period: period, next: next, active: true, sample: true))
+    ScheduleEntry(date: .now, state: nil)
   }
 
   func getSnapshot(in context: Context, completion: @escaping (ScheduleEntry) -> Void) {
@@ -94,7 +87,7 @@ private struct ScheduleView: View {
           }
         } else {
           HStack {
-            Text(state.sample ? "SAMPLE" : state.active ? "RIGHT NOW" : "UP NEXT").tracking(1)
+            Text(state.active ? "RIGHT NOW" : "UP NEXT").tracking(1)
             Spacer(minLength: 2)
             Image(systemName: "sparkle.magnifyingglass")
           }.font(.caption2.bold())

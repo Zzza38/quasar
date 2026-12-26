@@ -1,12 +1,16 @@
 # Quasar mobile preview
 
-Quasar uses React Native on iOS and Android. Without an account, Today shows a sample day. Tap a period to move the simulated clock or Reset demo to start over. Sign in switches the app to the live workspace and the school’s local time.
+Quasar uses React Native on iOS and Android. A new install opens on sign-in. A saved device reconnects to the live workspace and uses the school’s local time. Signing out returns to sign-in. Release builds have no demo day.
 
 ## Connect a device
 
-1. Sign in at https://getquasarapp.com in a regular browser. Join the private mobile beta under Account → Betas.
-2. In Account → Connect mobile app, generate a single-use code. Copy it into Sign in in the native app within two minutes. The beta join code and the sign-in code are different.
-3. The app saves a device credential in SecureStore. Sign out revokes this device. Disconnect all mobile apps in the browser revokes all devices and outstanding codes. Leaving the beta also disconnects devices.
+1. Sign in at https://getquasarapp.com and join the private mobile beta under Account → Betas.
+2. In Quasar on the phone, use the same sign-in method. Google and Apple open the system browser. Confirm the account before returning to the app. Email accounts receive a six-digit code that lasts ten minutes.
+3. If the browser can’t return to the app, open Account → Connect mobile app on the website. Generate a single-use code and paste it into Use a sign-in code on the phone within two minutes. The beta join code and the sign-in code are different.
+
+The app saves a device credential in SecureStore. Sign out revokes this device. Disconnect all mobile apps in the browser revokes all devices and outstanding codes. Leaving the beta also disconnects devices.
+
+The web server handles provider credentials. Apple requires a [Sign in with Apple Services ID](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web), the return URL `https://getquasarapp.com/api/auth/callback/apple`, and server-only `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` settings. Renew the client secret before it expires. When Apple is unconfigured the app explains this and offers Google or email. Accounts with the same email from different providers aren’t automatically linked.
 
 Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option or native push.
 
@@ -14,9 +18,9 @@ Choose Line, Block or Split in Account to change how the Now card shows the next
 
 ## Live Activities on iPhone
 
-On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them. The sample day works without an account. Jump to another period to test the transition.
+On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them.
 
-iOS runs the countdown and progress bar while the app sleeps. Quasar updates the card at each bell while the app is active. When the phone is locked, iOS can leave the timer at 0:00 or show just the scheduled time. Tap the circular arrow on iOS 17 or later to recalculate the countdown from the last synced schedule. On older versions, open Quasar. Reopen the app to pick up changes made on the web. The Dynamic Island shows a small sparkle and countdown.
+Quasar sends the remaining bells to iOS. The card uses system timers to move through classes and passing time without a refresh button. A Live Activity can hold up to 16 periods, fewer with unusually long names or rooms. Reopen Quasar to sync schedule edits or load more classes. The Dynamic Island shows a small sparkle and countdown.
 
 On a paired Apple Watch with watchOS 11 or later and an iPhone with iOS 18 or later, the Smart Stack can show a compact version of the Live Activity. It includes the class, room and countdown. The phone sends the activity to the watch.
 
@@ -32,7 +36,7 @@ The paired build includes a watchOS 11 app. It receives the same display data ov
 
 The companion requires its own provisioning. The SideStore and unsigned phone downloads leave it out. Both phone downloads include the Smart Stack layout for forwarded Live Activities.
 
-To run the companion in Xcode, use a fresh generated project. Run `pnpm prebuild:ios` followed by `QUASAR_WATCH=1 pod install --project-directory=ios` from this directory. In `ios/QuasarPreview.xcworkspace`, run QuasarPreview on the iPhone, then QuasarWatch on a paired Apple Watch. Open the sample day and jump to another class to verify that the watch updates. For a phone-only build, use a fresh generated project with the normal `pod install --project-directory=ios`.
+To run the companion in Xcode, use a fresh generated project. Run `pnpm prebuild:ios` followed by `QUASAR_WATCH=1 pod install --project-directory=ios` from this directory. In `ios/QuasarPreview.xcworkspace`, run QuasarPreview on the iPhone, then QuasarWatch on a paired Apple Watch. Sign in and open Today to check that the watch receives the schedule. For a phone-only build, use a fresh generated project with the normal `pod install --project-directory=ios`.
 
 ## Development
 
@@ -41,6 +45,7 @@ Run commands in this directory with Node 24 and pnpm 12. The web app keeps its o
 - `pnpm install --frozen-lockfile` installs the mobile dependencies.
 - `pnpm check` checks the types.
 - `pnpm bundle` exports iOS and Android Hermes bundles into the ignored dist directory. They require a native runtime.
+- `pnpm web:sample` produces a separate test export with a simulated day. `pnpm web`, `pnpm bundle` and `pnpm prebuild:ios` clear this fixture before generating release files.
 - Follow the repository preview rules before starting Metro. Set DATABASE_PATH to the private snapshot outside this directory. Set EXPO_PACKAGER_PROXY_URL to the private Tailscale HTTPS origin and run `pnpm start --port 8187` with the matching port. Open that origin with the exps:// scheme in Expo Go.
 
 Each command that runs the app or compiler first copies the shared schedule sources and app icon into generated/. Edit the originals and restart after changing them.
@@ -53,10 +58,10 @@ Run `pnpm exec playwright install --with-deps chromium webkit` once on a test ma
 
 The Unsigned iOS preview workflow builds the React Native app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-SideStore artifact from the Actions run within seven days, unzip the download once, then open Quasar-SideStore.ipa in SideStore. Keep the IPA itself zipped. This copy uses an ad hoc signature to carry the app and widget sharing entitlements. SideStore still needs to sign and refresh it with your personal account. The separate Quasar-unsigned artifact has no signing step and can be used if the signer rejects App Groups. The artifact retention period is independent of the device provisioning period.
 
-Only the sample schedule is bundled. Keep private files and account credentials out of this public build. Keep the QuasarActivity extension when signing in SideStore. It needs its own App ID. Removing it disables both widgets and Live Activities.
+Keep private files and account credentials out of this public build. Keep the QuasarActivity extension when signing in SideStore. It needs its own App ID. Removing it disables both widgets and Live Activities.
 
 ## iPhone launch check
 
 The Expo template registers its Swift scene delegate as `@objc(SceneDelegate)`. The scene manifest in app.json must use that runtime name so UIKit can start React Native. Recheck the generated SceneDelegate.swift after changing Expo versions.
 
-Before packaging an IPA, the macOS job launches a Release build on an iPhone simulator and checks the screen for Algebra and English. The Quasar-simulator artifact contains the simulator screenshot. This catches a blank window even when the process stays alive. SideStore signing and installation still need a physical device.
+Before packaging an IPA, the macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. The simulator stays locked through passing time, a class change, an adjacent period and the last bell. The Quasar-simulator artifact contains the screenshots and a continuous recording. SideStore signing and installation still need a physical device.

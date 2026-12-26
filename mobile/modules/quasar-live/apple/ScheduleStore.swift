@@ -18,6 +18,6 @@ enum ScheduleStore {
 
   static func read(_ defaults: UserDefaults) -> BellSchedule? {
     guard let data = defaults.data(forKey: key) else { return nil }
-    return try? JSONDecoder().decode(BellSchedule.self, from: data)
+    return BellSchedule.synced(from: data)
   }
 }

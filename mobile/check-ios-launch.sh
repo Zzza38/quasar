@@ -46,12 +46,13 @@ xcrun simctl launch --console "$device" com.getquasarapp.preview >"$launch_log" 
 console_pid=$!
 for attempt in 1 2 3 4 5; do
   sleep 5
-  xcrun simctl io "$device" screenshot "$RUNNER_TEMP/today.png"
+  xcrun simctl io "$device" screenshot "$RUNNER_TEMP/login.png"
   if ! kill -0 "$console_pid" 2>/dev/null; then
-    echo "::error::Quasar exited before Today appeared."
+    echo "::error::Quasar exited before sign-in appeared."
     break
   fi
-  if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/today.png"; then
+  if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/login.png" Google Apple email '!Algebra' '!sample'; then
+    bash live/check-lock.sh "$device"
     exit 0
   fi
 done

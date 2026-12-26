@@ -21,6 +21,10 @@ struct BellState: Codable, Hashable {
   let next: BellPeriod?
   let active: Bool
   let sample: Bool
+  // Only ActivityKit needs the rest of the day. A nil tail also decodes
+  // activities created before the app was upgraded.
+  var later: [BellPeriod]?
+  var truncated: Bool?
 
   var deadline: Date { active ? period.endDate : period.startDate }
   var interval: ClosedRange<Date> {
@@ -29,9 +33,20 @@ struct BellState: Codable, Hashable {
     return min(from, deadline)...deadline
   }
 
-  // Once iOS marks the activity stale it may leave this view on screen for hours.
-  // Show a dated scheduled period without claiming it's still in progress.
-  var handoff: BellPeriod? { active ? next : period }
+  var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }
+
+  // Build each scene at its own bell, including passing time. Once archived
+  // the extension doesn't have to execute Swift at the start of each lesson.
+  func phases(at date: Date) -> [BellPhase] {
+    let schedule = BellSchedule(sample: sample, periods: lessons)
+    let dates = [date] + schedule.changes(after: date)
+    return dates.map { BellPhase(start: $0, state: schedule.state(at: $0)) }
+  }
+}
+
+struct BellPhase {
+  let start: Date
+  let state: BellState?
 }
 
 struct BellSchedule: Codable, Equatable {
@@ -39,10 +54,28 @@ struct BellSchedule: Codable, Equatable {
   let periods: [BellPeriod]
   var upcomingLabel: String?
 
+  // Earlier builds could leave a demo in App Groups or Watch Connectivity.
+  static func synced(from data: Data) -> BellSchedule? {
+    guard let day = try? JSONDecoder().decode(Self.self, from: data), !day.sample else { return nil }
+    return day
+  }
+
   // A weekend sync can prefill the widget for Monday. Never carry Friday's
   // Live Activity over to a different school day.
   func liveState(at date: Date) -> BellState? {
-    upcomingLabel == nil ? state(at: date) : nil
+    guard upcomingLabel == nil, var snapshot = state(at: date) else { return nil }
+    // ActivityKit limits dynamic data to 4 KB. Keep the nearest bells and
+    // reserve space for encoding overhead, including multibyte room names.
+    let remaining = periods.drop(while: { $0.endDate <= date })
+    snapshot.later = Array(remaining.dropFirst(2).prefix(14))
+    snapshot.truncated = remaining.count > snapshot.lessons.count
+    let encoder = JSONEncoder()
+    while (try? encoder.encode(snapshot).count) ?? Int.max > 3600 {
+      guard let last = snapshot.later, !last.isEmpty else { return nil }
+      snapshot.later = Array(last.dropLast())
+      snapshot.truncated = true
+    }
+    return snapshot
   }
 
   func displayDate(at date: Date) -> String? {

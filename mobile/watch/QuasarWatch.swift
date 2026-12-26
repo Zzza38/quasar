@@ -54,7 +54,7 @@ private final class PhoneSchedule: NSObject, ObservableObject, WCSessionDelegate
 
   private func receive(_ context: [String: Any]) {
     guard let data = context[ScheduleStore.key] as? Data else { return }
-    let value = try? JSONDecoder().decode(BellSchedule.self, from: data)
+    let value = BellSchedule.synced(from: data)
     DispatchQueue.main.async { self.schedule = value }
   }
 }
@@ -107,7 +107,7 @@ private struct WatchCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(state.sample ? "SAMPLE DAY" : state.active ? "RIGHT NOW" : "UP NEXT")
+      Text(state.active ? "RIGHT NOW" : "UP NEXT")
         .font(.caption2.bold()).tracking(0.8)
       Text(state.period.title).font(.title3.bold()).lineLimit(2)
       if !state.period.room.isEmpty { Text(state.period.room).font(.caption).lineLimit(1) }

@@ -53,7 +53,10 @@ jobs:
         with:
           name: Quasar-simulator
           path: |
-            ${{ runner.temp }}/today.png
+            ${{ runner.temp }}/login.png
+            ${{ runner.temp }}/email.png
+            ${{ runner.temp }}/bell-*.png
+            ${{ runner.temp }}/bells.mp4
             ${{ runner.temp }}/QuasarPreview*.ips
           retention-days: 7
       - name: Compile for a physical iPhone without signing
