@@ -29,6 +29,15 @@ export function Settings(p: Props) {
       <Action disabled={busy} onPress={() => run(() => api.send('profile.save', { displayName, fullName }))}>Save profile</Action>
     </Card>
     <Card>
+      <Text style={s.bold}>Next class on the Now card</Text>
+      <Row>{(['classic', 'block', 'split'] as const).map(style =>
+        <Action key={style} active={style === (w.user.nowCard ?? (w.user.nowSplit ? 'split' : 'block'))} disabled={busy}
+          onPress={() => run(() => api.send('profile.nowCard', { style }))}>
+          {{ classic: 'Line', block: 'Block', split: 'Split' }[style]}
+        </Action>)}</Row>
+      <Text style={s.small}>This also changes the card on the web.</Text>
+    </Card>
+    <Card>
       <Text style={s.value}>Status</Text>
       <Choices options={['available','busy','away','invisible']} value={availability} change={choose} />
       <Field label="Location" value={location} change={locate} />

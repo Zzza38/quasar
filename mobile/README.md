@@ -10,6 +10,8 @@ Quasar uses React Native on iOS and Android. Without an account, Today shows a s
 
 Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option or native push.
 
+Choose Line, Block or Split in Account to change how the Now card shows the next class on your phone and on the web. Tap the countdown to switch to seconds. On Today or Schedule, tap a period to change its class, leave it unset or mark it free. A class assignment applies every time the period meets. Choose Adjust this day to edit times for one date.
+
 ## Live Activities on iPhone
 
 On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them. The sample day works without an account. Jump to another period to test the transition.

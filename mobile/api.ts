@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { randomUUID } from 'expo-crypto';
+import type { NowCardStyle } from './generated/now-split';
 import type { PersonalSchedule, ResolvedDay, SchoolPeriod } from './generated/schedule';
 
 export const origin = 'https://getquasarapp.com';
@@ -15,7 +16,7 @@ export type Task = {
 };
 export type Workspace = {
   status: { auto: boolean; rules: object; manual: { availability: string; location: string } | null };
-  user: { id: string; displayName: string; fullName: string; email: string };
+  user: { id: string; displayName: string; fullName: string; email: string; nowCard?: NowCardStyle; nowSplit?: boolean };
   school: { id: string; name: string; version: number } | null;
   tasks: Entity<Task>[]; personal: PersonalSchedule; base: Entity<PersonalSchedule> | null; periods: SchoolPeriod[];
   today: Day; selected: Day | null; upcoming: Day | null; localTime: string; timeZone: string; review: boolean; unread: number;

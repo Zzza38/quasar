@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { resolve, sep } from 'node:path';
 
 test.beforeEach(async ({ page }) => {
@@ -150,4 +150,139 @@ test('class assignment and no-school override preserve each other across refresh
   await tap('Restore regular day');
   await expect(page.getByText('Day 1')).toBeVisible();
   expect(base.data.dateOverrides).toHaveLength(0);
+});
+
+async function connectSchoolDay(page: Page, future = false) {
+  await page.clock.setSystemTime(new Date(future ? '2026-09-06T12:30:00Z' : '2026-09-08T12:30:00Z'));
+  const user = { id: 'user', displayName: 'Casey', fullName: 'Casey Smith', email: 'test@example.org', nowCard: 'split' };
+  const classes = [
+    { id: 'math', name: 'Algebra', room: '101', teacher: 'Ms. Lee', color: '#0891b2' },
+    { id: 'english', name: 'English', room: '204', teacher: 'Mr. Ray', color: '#4f46e5' },
+    { id: 'science', name: 'Environmental Science and Sustainability', room: 'Lab 3', color: '#059669' },
+  ];
+  const personal = {
+    classes, assignments: { a: 'math', b: 'english' } as Record<string, string>, freePeriods: ['c'],
+    scheduleLocked: true, dateOverrides: [], cycleDayOverrides: [],
+  };
+  const base = { id: 'personal', kind: 'personal', version: 3, deleted: false, data: personal };
+  const slots = [
+    { periodId: 'a', slotId: 'one', label: 'Period A', start: '08:00', end: '09:00' },
+    { periodId: 'b', slotId: 'two', label: 'Period B', start: '09:10', end: '10:10' },
+  ];
+  const day = () => ({
+    date: '2026-09-08', dateLabel: 'Tuesday, Sep 8, 2026', cycleDayLabel: 'Day 1', issues: [], closed: false,
+    periods: slots.map(s => ({
+      ...s, kind: 'class', startAt: '2026-09-08T' + s.start + ':00-04:00', endAt: '2026-09-08T' + s.end + ':00-04:00',
+      class: classes.find(c => c.id === base.data.assignments[s.periodId]), free: base.data.freePeriods.includes(s.periodId),
+    })),
+  });
+  let failNext = false;
+  await page.route('https://getquasarapp.com/**', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const body = req.postDataJSON();
+    const reply = (json: object) => route.fulfill({ json, headers });
+    if (body.action === 'redeem') return reply({ token: 'fixture' });
+    expect(req.headers().authorization).toBe('Bearer fixture');
+    if (body.action === 'workspace') return reply({
+      user, today: future ? { ...day(), date: '2026-09-06', dateLabel: 'Sunday, Sep 6, 2026', closed: true, periods: [] } : day(),
+      selected: body.date === '2026-09-08' ? day() : null, upcoming: future ? day() : null,
+      periods: slots.map(s => ({ id: s.periodId, label: s.label, kind: 'class' })),
+      school: { name: 'Test High' }, localTime: '08:30', personal: base.data, base, tasks: [], betas: [],
+      status: { auto: true, manual: null, rules: {} }, unread: 0,
+    });
+    expect(body.accountId).toBe('user');
+    if (req.url().endsWith('/profile.nowCard')) {
+      user.nowCard = body.style;
+      return reply({ result: { data: user } });
+    }
+    expect(req.url()).toContain('/trpc/sync');
+    expect(body.base).toEqual(base);
+    expect(body.kind).toBe('personal');
+    if (failNext) {
+      failNext = false;
+      return reply({ result: { data: { status: 'conflict' } } });
+    }
+    base.data = body.data;
+    base.version++;
+    return reply({ result: { data: { status: 'applied' } } });
+  });
+  await page.goto('https://preview.test/');
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
+  await tap('Sign in');
+  await page.getByLabel('Sign-in code').fill('fixture-only');
+  await tap('Connect account');
+  await expect(page.getByText('Good morning, Casey')).toBeVisible();
+  return { tap, base, user, conflict: () => { failNext = true; } };
+}
+
+test('Now card follows the account style, tap precision and passing time', async ({ page }, info) => {
+  const { tap, user } = await connectSchoolDay(page);
+  await expect(page.getByRole('progressbar', { name: 'Period progress' })).toHaveAttribute('aria-valuenow', '50');
+  await expect(page.getByText('10 min passing')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('split.png') });
+  await page.getByRole('button', { name: /^Right now, Algebra, Room 101, Ends in/ }).tap();
+  await expect(page.getByText(/^29:\d\d$|^30:00$/)).toBeVisible();
+  for (const [label, style] of [['Line', 'classic'], ['Block', 'block'], ['Split', 'split']]) {
+    await tap('Account');
+    await tap(label);
+    await expect.poll(() => user.nowCard).toBe(style);
+    await tap('Today');
+    if (style === 'classic') await expect(page.getByText(/Then English at 9:10 AM/)).toBeVisible();
+    if (style === 'block') await expect(page.getByText('Room 204 · Mr. Ray', { exact: true })).toBeVisible();
+  }
+  await expect(page.getByText('10 min passing')).toBeVisible();
+  await page.clock.fastForward(30 * 60000);
+  await expect(page.getByRole('button', { name: /^Up next, English, Room 204, Starts in/ })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'Period progress' })).toHaveCount(0);
+  await page.clock.fastForward(10 * 60000);
+  await expect(page.getByText('Last period of the day')).toBeVisible();
+});
+
+test('Today and Schedule edit a single period and preserve other assignments', async ({ page }, info) => {
+  const { tap, base, conflict } = await connectSchoolDay(page);
+  await tap('View Algebra');
+  await expect(page.getByRole('radio')).toHaveCount(0);
+  await tap('Unlock schedule to edit');
+  const option = (name: string) => page.getByRole('radio', { name, exact: true });
+  await expect(option('Algebra')).toBeChecked();
+  await page.screenshot({ path: info.outputPath('period.png') });
+  conflict();
+  await option('Free period').tap();
+  await expect(page.getByRole('alert')).toContainText('changed on another device');
+  await expect(option('Algebra')).toBeChecked();
+  await option('Free period').tap();
+  await expect(option('Free period')).toBeChecked();
+  expect(base.data.assignments).toEqual({ b: 'english' });
+  expect(base.data.freePeriods).toEqual(['c', 'a']);
+  await tap('Done');
+  await tap('Full schedule');
+  await tap('View Free period');
+  await option('Not set').tap();
+  await expect(option('Not set')).toBeChecked();
+  expect(base.data.freePeriods).toEqual(['c']);
+  await option('Environmental Science and Sustainability').tap();
+  await expect(option('Environmental Science and Sustainability')).toBeChecked();
+  expect(base.data.assignments).toEqual({ a: 'science', b: 'english' });
+  await tap('Adjust this day');
+  await expect(page.getByText('Tuesday, Sep 8, 2026 · only this date')).toBeVisible();
+  await tap('Cancel');
+  await tap('Quasar');
+  await expect(page.getByRole('button', { name: /^Right now, Environmental Science/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('long-title.png') });
+});
+
+test('a weekend points to the next school day without counting its periods as today', async ({ page }) => {
+  const { tap } = await connectSchoolDay(page, true);
+  await expect(page.getByText('Tuesday, Sep 8, 2026 at 8:00 AM')).toBeVisible();
+  await expect(page.getByText('periods left')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Toggle countdown precision' })).toHaveCount(0);
+  await tap('Full schedule');
+  await expect(page.getByText('Tuesday, Sep 8, 2026', { exact: true })).toBeVisible();
+  await tap('View English');
+  await page.getByRole('dialog').getByRole('button', { name: 'Unlock schedule to edit' }).tap();
+  await tap('Adjust this day');
+  await expect(page.getByText('Tuesday, Sep 8, 2026 · only this date')).toBeVisible();
 });

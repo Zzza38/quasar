@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import { Action, Card, Choices, Field, Row, s } from './ui';
 import type { Client, Entity, Task, Workspace } from './api';
 import type { PersonalSchedule, StudentClass, ScheduleSlot } from './generated/schedule';
-import { formatRange } from './generated/period-format';
+import { Timeline, type Selection } from './Periods';
 import { Social } from './Social';
 import { Settings } from './Settings';
 
@@ -13,6 +13,7 @@ export type Props = {
   w: Workspace; api: Client; screen: Screen; busy: boolean;
   run: (job: () => Promise<unknown>, refresh?: boolean) => Promise<void>;
   open: (screen: Screen) => void; selectDay: (date: string) => void; logout: () => void;
+  selectPeriod: (selection: Selection) => void; adjustDate?: string;
 };
 export function Screens(p: Props) {
   return <>
@@ -160,10 +161,16 @@ function Schedule(p: Props) {
   const { w, api, run, selectDay, busy, open } = p;
   const day = w.selected ?? w.today;
   const [date, setDate] = useState('');
-  const [draft, edit] = useState<{ slots: ScheduleSlot[]; original: Workspace }>();
+  const dayDraft = () => ({
+    original: w,
+    date: day.date,
+    slots: day.periods.map(t => ({ id: t.slotId, periodId: t.periodId, start: t.start, end: t.end })),
+  });
+  const [draft, edit] = useState<{ date: string; slots: ScheduleSlot[]; original: Workspace } | undefined>(() =>
+    p.adjustDate === day.date && w.personal.scheduleLocked === false && !day.issues.length ? dayDraft() : undefined);
   const move = (n: number) => selectDay(new Date(Date.parse(day.date + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10));
   const change = (original: Workspace, override?: PersonalSchedule['dateOverrides'][number]) => run(async () => {
-    const dateOverrides = original.personal.dateOverrides.filter(d => d.date !== day.date);
+    const dateOverrides = original.personal.dateOverrides.filter(d => d.date !== (override?.date ?? day.date));
     if (override) dateOverrides.push(override);
     await api.save(original.base, { ...original.personal, dateOverrides }, 'personal');
     edit(undefined);
@@ -171,7 +178,7 @@ function Schedule(p: Props) {
   if (draft) {
     const update = (slot: ScheduleSlot, patch: Partial<ScheduleSlot>) => edit({ ...draft, slots: draft.slots.map(s => s.id === slot.id ? { ...s, ...patch } : s) });
     return <>
-      <Text style={s.bold}>{day.dateLabel} · only this date</Text>
+      <Text style={s.bold}>{(draft.original.selected ?? draft.original.today).dateLabel} · only this date</Text>
       {draft.slots.map(slot => <Card key={slot.id}>
         <Row>{w.periods.map(t => <Action key={t.id} active={slot.periodId === t.id} onPress={() => update(slot, { periodId: t.id })}>{t.label}</Action>)}</Row>
         <Field label="Start (HH:mm)" value={slot.start} change={start => update(slot, { start })} />
@@ -179,7 +186,7 @@ function Schedule(p: Props) {
         <Action danger onPress={() => edit({ ...draft, slots: draft.slots.filter(s => s.id !== slot.id) })}>Remove period</Action>
       </Card>)}
       <Action disabled={!w.periods.length} onPress={() => edit({ ...draft, slots: [...draft.slots, { id: randomUUID(), periodId: w.periods[0].id, start: '', end: '' }] })}>Add period</Action>
-      <Row><Action active disabled={busy} onPress={() => change(draft.original, { date: day.date, slots: [...draft.slots].sort((a,b) => a.start.localeCompare(b.start)) })}>Save day</Action>
+      <Row><Action active disabled={busy} onPress={() => change(draft.original, { date: draft.date, slots: [...draft.slots].sort((a,b) => a.start.localeCompare(b.start)) })}>Save day</Action>
         <Action onPress={() => edit(undefined)}>Cancel</Action></Row>
     </>;
   }
@@ -187,16 +194,13 @@ function Schedule(p: Props) {
     <Row><Action onPress={() => move(-1)}>Previous</Action><Action onPress={() => selectDay('')}>Today</Action><Action onPress={() => move(1)}>Next</Action></Row>
     <Text style={s.value}>{day.dateLabel}</Text>
     <Text style={s.meta}>{day.closed ? 'No school' : day.cycleDayLabel}</Text>
-    {day.periods.map(t => <View style={[s.row, s.card, s.period]} key={t.slotId}>
-      <Text style={s.small}>{formatRange(t.start, t.end)}</Text>
-      <View style={{ flex: 1 }}><Text style={s.bold}>{t.class?.name ?? t.label}</Text><Text style={s.small}>{[t.class?.room, t.class?.teacher].filter(Boolean).join(' · ')}</Text></View>
-    </View>)}
+    {!!day.periods.length && <Card><Timeline day={day} now={Date.now()} select={p.selectPeriod} /></Card>}
     {!!day.issues.length && <Text style={s.meta}>Some periods have invalid or overlapping times.</Text>}
     <Field label="Go to date (YYYY-MM-DD)" value={date} change={setDate} />
     <Action disabled={!date} onPress={() => selectDay(date)}>Go to date</Action>
     <Lock {...p} />
     {w.personal.scheduleLocked === false && <>
-      <Action disabled={!!day.issues.length} onPress={() => edit({ original: w, slots: day.periods.map(t => ({ id: t.slotId, periodId: t.periodId, start: t.start, end: t.end })) })}>Edit this day</Action>
+      <Action disabled={!!day.issues.length} onPress={() => edit(dayDraft())}>Edit this day</Action>
       {!day.closed && <Action onPress={() => change(w, { date: day.date, closed: true })}>Mark as no school</Action>}
       {w.personal.dateOverrides.some(d => d.date === day.date) && <Action onPress={() => change(w)}>Restore regular day</Action>}
     </>}

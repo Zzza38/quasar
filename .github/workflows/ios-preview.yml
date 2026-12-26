@@ -10,6 +10,7 @@ on:
       - src/lib/format.ts
       - src/lib/period-format.ts
       - src/lib/color.ts
+      - src/lib/now-split.ts
       - public/brand/icon-512.png
       - .github/workflows/ios-preview.yml
   workflow_dispatch:

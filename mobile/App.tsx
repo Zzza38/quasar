@@ -18,17 +18,15 @@ import Users from 'lucide-react-native/icons/users';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useLiveActivity, endLiveActivity } from './LiveButton';
 import { atTime, day as sample } from './demo';
-import { classColor, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime } from './generated/period-format';
+import { nowSplit, type NowCardStyle } from './generated/now-split';
+import { SplitCard } from './SplitCard';
+import { periodColor as color, periodDetail as detail, periodName as name, periodRoom as room, PeriodSheet, Timeline, type Selection } from './Periods';
+import { formatMinutes, formatRange, formatSeconds, formatTime } from './generated/period-format';
 import { heroBase } from './generated/color';
-import type { ResolvedPeriod } from './generated/schedule';
 
 import { ink, muted, accent, s, Action, Field } from './ui';
 
 const initial = Date.parse(sample.periods[0].startAt) + 23 * 60000;
-const name = (p: ResolvedPeriod) => p.class?.name ?? p.label;
-const room = (p: ResolvedPeriod) => formatRoom(p.class?.room ?? '');
-const color = (p: ResolvedPeriod) => classColor(p.class?.id, p.kind, p.class?.color).dot;
-const detail = (p: ResolvedPeriod) => [p.class && p.label, room(p), p.class?.teacher].filter(Boolean).join(' · ');
 const tabs = [
   ['Schedule', CalendarDays], ['Tasks', ListChecks], ['Today', House], ['Classes', BookOpen], ['People', Users],
 ] as const;
@@ -55,34 +53,51 @@ function livePayload(day: Day, offset: number, isSample: boolean, upcomingLabel?
   return JSON.stringify({ sample: isSample, periods, upcomingLabel: upcomingLabel?.replace(/, \d{4}$/, '') });
 }
 
-function NowCard({ now, day, children }: { now: number; day: Day; children: React.ReactNode }) {
+function NowCard({ now, day, style, future, children }: {
+  now: number; day: Day; style: NowCardStyle; future: boolean; children: React.ReactNode;
+}) {
   const [seconds, setSeconds] = useState(false);
   const current = atTime(now, day);
   if (!current) return <Text style={s.heading}>School's out</Text>;
   const { period, active, index, minutes, progress } = current;
   const next = day.periods[index + 1];
   const target = Date.parse(active ? period.endAt : period.startAt);
+  const from = active ? period : day.periods[index - 1];
+  const upcoming = active ? next : period;
+  const split = style === 'split' && !future && from && upcoming ? nowSplit({
+    start: Date.parse(from.startAt), end: Date.parse(from.endAt), nextStart: Date.parse(upcoming.startAt), now,
+  }) : null;
+  if (split) return <View style={{ borderRadius: 24, overflow: 'hidden' }}>
+    <SplitCard current={active ? period : undefined} next={upcoming} split={split} now={now} />
+    {children}
+  </View>;
   return <View style={{ borderRadius: 24, overflow: 'hidden' }}>
     <View style={{ backgroundColor: heroBase(color(period)) }}>
       <LinearGradient colors={['#ffffff0a', '#0b102038']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 20, gap: 8 }}>
         <Text style={s.label}>{active ? 'RIGHT NOW' : 'UP NEXT'}</Text>
         <Text style={s.lesson}>{name(period)}</Text>
         <Text style={s.meta}>{[formatRange(period.start, period.end), detail(period)].filter(Boolean).join('  ·  ')}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Toggle countdown precision" onPress={() => setSeconds(!seconds)}
-          style={[s.row, { alignItems: 'baseline', marginTop: 8 }]}>
-          <Text style={s.label}>{active ? 'ENDS IN' : 'STARTS IN'}</Text>
-          <Text style={[s.lesson, { fontSize: 30 }]}>{seconds ? formatSeconds(Math.ceil((target - now) / 1000)) : formatMinutes(minutes)}</Text>
-        </Pressable>
+        {future || (!active && minutes >= 720) ?
+          <Text style={s.bold}>{future ? day.dateLabel : 'Today'} at {formatTime(period.start)}</Text> :
+          <Pressable accessibilityRole="button" accessibilityLabel="Toggle countdown precision" onPress={() => setSeconds(!seconds)}
+            style={[s.row, { alignItems: 'baseline', flexWrap: 'wrap', marginTop: 8 }]}>
+            <Text style={s.label}>{active ? 'ENDS IN' : 'STARTS IN'}</Text>
+            <Text style={[s.lesson, { fontSize: 30 }]}>{seconds ? formatSeconds(Math.ceil((target - now) / 1000)) : formatMinutes(minutes)}</Text>
+          </Pressable>}
         {active && <View style={s.track}><View style={[s.fill, { width: `${progress * 100}%` }]} /></View>}
+        {style !== 'block' && next && <Text style={s.meta}>→ Then <Text style={s.bold}>{name(next)}</Text> at {formatTime(next.start)}</Text>}
+        {active && !next && <Text style={s.meta}>Last period of the day</Text>}
       </LinearGradient>
     </View>
-    {next && <View style={[s.next, { backgroundColor: heroBase(color(next)) }]}>
+    {style === 'block' && next && <View style={[s.next, { backgroundColor: heroBase(color(next)) }]}>
       <View style={s.row}>
         <Text style={s.label}>{active ? 'NEXT' : 'THEN'}</Text>
         <Text style={[s.bold, { flex: 1 }]}>{name(next)}</Text>
         <Text style={s.bold}>{formatTime(next.start)}</Text>
       </View>
-      {!!room(next) && <Text style={[s.meta, { fontSize: 13 }]}>{room(next)}</Text>}
+      {(!!room(next) || !!next.class?.teacher) && <Text style={[s.meta, { fontSize: 13 }]}>
+        {[room(next), next.class?.teacher].filter(Boolean).join(' · ')}
+      </Text>}
     </View>}
     {children}
   </View>;
@@ -114,6 +129,8 @@ function Today() {
   const [token, setToken] = useState('');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [screen, setScreen] = useState<Screen>('Today');
+  const [selection, setSelection] = useState<Selection>();
+  const [adjustment, setAdjustment] = useState<{ date: string; key: number }>();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorText, setError] = useState('');
@@ -124,6 +141,8 @@ function Today() {
   const generation = useRef(0);
   const open = (next: Screen) => {
     setError('');
+    setSelection(undefined);
+    setAdjustment(undefined);
     setScreen(next);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
@@ -168,6 +187,16 @@ function Today() {
     await load(key, '', generation.current);
     open('Today');
   }
+  const selectPeriod = (choice: Selection) => {
+    setError('');
+    setSelection(choice);
+  };
+  const showSchedule = (target: Day, edit = false) => run(async () => {
+    const selected = target.date === workspace?.today.date ? '' : target.date;
+    if (selected !== date) await load(token, selected, generation.current);
+    open('Schedule');
+    if (edit) setAdjustment({ date: target.date, key: generation.current });
+  }, false);
   useEffect(() => { void run(async () => {
     const key = await restore();
     if (key) { open('Sign in'); await connect(key); }
@@ -191,6 +220,7 @@ function Today() {
   const tasks = workspace?.tasks.filter(e => !e.data.completed) ?? [];
   const overdue = tasks.filter(({ data: t }) => t.dueDate && workspace && (t.dueDate < workspace.today.date || (t.dueDate === workspace.today.date && t.dueTime && t.dueTime < workspace.localTime)));
   const due = tasks.filter(e => e.data.dueDate === workspace?.today.date);
+  const periodsLeft = current && !workspace?.upcoming ? day.periods.length - current.index : 0;
   const hour = Number(workspace?.localTime.slice(0, 2) ?? 8);
   const api = client(token, workspace?.user.id ?? '');
   const jump = (timestamp: number) => {
@@ -213,9 +243,9 @@ function Today() {
           <Text style={[s.bold, { color: accent }]}>{workspace ? 'Account' : 'Sign in'}</Text>
         </Pressable>
       </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView aria-hidden={!!selection} style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {!!notice && <Pressable onPress={() => setNotice('')}><Text style={[s.meta, { padding: 12 }]}>{notice}</Text></Pressable>}
-      {!!errorText && <Pressable onPress={() => setError('')}><Text accessibilityRole="alert" style={[s.meta, { color: '#fca5a5', padding: 12 }]}>{errorText}</Text></Pressable>}
+      {!!errorText && !selection && <Pressable onPress={() => setError('')}><Text accessibilityRole="alert" style={[s.meta, { color: '#fca5a5', padding: 12 }]}>{errorText}</Text></Pressable>}
       <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
         refreshControl={workspace ? <RefreshControl refreshing={busy} onRefresh={() => run(async () => {})} tintColor={accent} /> : undefined}>
         {screen === 'Sign in' ? <>
@@ -236,7 +266,8 @@ function Today() {
             <Action onPress={() => open('Today')}>Back to sample</Action>
           </>}
         </> : workspace && screen !== 'Today' ?
-          <Screens key={screen} screen={screen} w={workspace} api={api} run={run} busy={busy} open={open}
+          <Screens key={screen + (adjustment?.key ?? '')} screen={screen} w={workspace} api={api} run={run} busy={busy} open={open}
+            selectPeriod={selectPeriod} adjustDate={adjustment?.date}
             selectDay={value => run(() => load(token, value, generation.current), false)}
             logout={() => run(async () => { await request(token, { action: 'logout' }); await clear(); }, false)} />
         : <>
@@ -245,35 +276,27 @@ function Today() {
           <Text style={s.heading}>Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {workspace?.user.displayName || (workspace ? 'there' : 'Alex')}</Text>
           <View style={[s.row, s.chip]}><Layers size={14} color={accent} /><Text style={[s.small, { color: accent }]}>{workspace?.upcoming ? 'Next: ' : ''}{day.closed ? 'No school today' : day.cycleDayLabel}</Text></View>
         </View>
-        <NowCard now={now} day={day}>{activity}</NowCard>
+        <NowCard now={now} day={day} future={!!workspace?.upcoming}
+          style={workspace?.user.nowCard ?? (workspace?.user.nowSplit ? 'split' : 'block')}>{activity}</NowCard>
         {workspace && !workspace.school && <Action onPress={() => open('School')}>Choose your school</Action>}
         <View style={[s.row, { gap: 12 }]}>
           <Pressable onPress={() => open(workspace ? 'Tasks' : 'Sign in')} style={[s.row, s.card, s.stat]}>
-            <View style={[s.icon, { backgroundColor: '#0f2a1b' }]}><ListChecks size={17} color="#4ade80" /></View>
+            <View style={[s.icon, { backgroundColor: overdue.length ? '#451a22' : due.length ? '#0f3a44' : '#0f2a1b' }]}><ListChecks size={17} color={overdue.length ? '#fca5a5' : due.length ? accent : '#4ade80'} /></View>
             <View><Text style={s.value}>{overdue.length || due.length}</Text><Text style={s.small}>{overdue.length ? 'overdue' : 'due today'}</Text></View>
           </Pressable>
-          <Pressable onPress={() => workspace ? open('Schedule') : scroll.current?.scrollTo({ y: timelineY })} style={[s.row, s.card, s.stat]}>
+          <Pressable onPress={() => workspace ? showSchedule(workspace.today) : scroll.current?.scrollTo({ y: timelineY })} style={[s.row, s.card, s.stat]}>
             <View style={s.icon}><Clock size={17} color={accent} /></View>
-            <View style={{ flexShrink: 1 }}><Text style={s.value}>{current && !workspace?.upcoming ? day.periods.length - current.index : 0}</Text>
-              <Text style={s.small}>{current?.index === day.periods.length - 1 ? 'period left' : 'periods left'}</Text></View>
+            <View style={{ flexShrink: 1 }}><Text style={s.value}>{periodsLeft}</Text>
+              <Text style={s.small}>{periodsLeft === 1 ? 'period left' : 'periods left'}</Text></View>
           </Pressable>
         </View>
         <View style={[s.card, { padding: 14, gap: 6 }]} onLayout={e => setTimelineY(e.nativeEvent.layout.y)}>
           <View style={s.row}>
             <Text style={[s.bold, { flex: 1, fontSize: 19 }]}>{workspace?.upcoming ? day.dateLabel : 'Today'}</Text>
-            <Pressable accessibilityRole="button" hitSlop={10} onPress={() => workspace ? open('Schedule') : jump(initial)}><Text style={[s.small, { color: accent }]}>{workspace ? 'Full schedule' : 'Reset demo'}</Text></Pressable>
+            <Pressable accessibilityRole="button" hitSlop={10} onPress={() => workspace ? showSchedule(day) : jump(initial)}><Text style={[s.small, { color: accent }]}>{workspace ? 'Full schedule' : 'Reset demo'}</Text></Pressable>
           </View>
           <Text style={s.small}>{day.periods.length ? day.periods.length + ' periods · ' + formatRange(day.periods[0].start, day.periods[day.periods.length - 1].end) : 'No periods scheduled'}</Text>
-          {day.periods.map((p, i) => {
-            const selected = current?.active && current.index === i;
-            return <Pressable key={p.slotId} accessibilityRole="button" accessibilityLabel={(workspace ? 'View ' : 'Jump to ') + name(p)}
-              onPress={() => workspace ? open('Classes') : jump(Date.parse(p.startAt))} style={[s.row, s.period, selected && s.selected]}>
-              <View style={{ width: 64 }}><Text style={[s.small, { color: selected ? '#fcd34d' : ink, fontFamily: 'Bold' }]}>{formatTime(p.start)}</Text><Text style={s.small}>{formatTime(p.end)}</Text></View>
-              <View style={{ width: 6, borderRadius: 3, alignSelf: 'stretch', backgroundColor: color(p), opacity: now >= Date.parse(p.endAt) ? 0.4 : 1 }} />
-              <View style={{ flex: 1 }}><View style={s.row}><Text style={s.bold}>{name(p)}</Text>{selected && <Text style={s.now}>Now</Text>}</View>
-                {!!detail(p) && <Text style={s.small}>{detail(p)}</Text>}</View>
-            </Pressable>;
-          })}
+          <Timeline day={day} now={now} select={selectPeriod} jump={workspace ? undefined : jump} />
           {!workspace && <Text style={s.small}>Tap a period to jump to its start.</Text>}
         </View>
         {workspace && <>
@@ -290,6 +313,9 @@ function Today() {
         </>}
       </ScrollView>
       </KeyboardAvoidingView>
+      {workspace && selection && <PeriodSheet {...selection} w={workspace} api={api} run={run} busy={busy}
+        open={open} error={errorText} close={() => { setSelection(undefined); setError(''); }}
+        adjust={() => showSchedule(selection.day, true)} />}
       <View style={[s.row, s.card, s.dock]}>
         {tabs.map(([label, Icon]) => {
           const home = label === 'Today';
