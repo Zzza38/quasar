@@ -48,7 +48,7 @@ export async function requestEmailCode(db: Db, input: unknown) {
   }
 }
 
-export function verifyEmailCode(db: Db, input: unknown) {
+export function verifyEmailCode(db: Db, input: unknown, existingOnly = false) {
   const parsed = answerSchema.safeParse(input);
   if (!parsed.success || !process.env.NEXTAUTH_SECRET) return null;
   const { email, code, challenge } = parsed.data;
@@ -64,6 +64,7 @@ export function verifyEmailCode(db: Db, input: unknown) {
     if (accounts.length > 1 || db.prepare('SELECT 1 FROM google_logins WHERE lower(email)=?').get(email) || email === process.env.OWNER_EMAIL?.trim().toLowerCase() ||
         (existing && !existing.google_sub.startsWith('email:'))) return 'GoogleAccount';
     if (existing?.suspended_at) return 'Suspended';
+    if (!existing && existingOnly) return 'NoAccount';
     const id = existing?.id ?? randomUUID();
     const now = new Date().toISOString();
     if (!existing) db.prepare('INSERT INTO users(id,google_sub,email,created_at) VALUES(?,?,?,?)').run(id, 'email:' + id, email, now);
