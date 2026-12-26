@@ -1,6 +1,10 @@
-const { withPodfile, withInfoPlist } = require('expo/config-plugins');
+const { withPodfile, withInfoPlist, withEntitlementsPlist } = require('expo/config-plugins');
 
 module.exports = config => {
+  withEntitlementsPlist(config, config => {
+    config.modResults['com.apple.security.application-groups'] = ['group.com.getquasarapp.preview.schedule'];
+    return config;
+  });
   withInfoPlist(config, config => {
     config.modResults.NSSupportsLiveActivities = true;
     return config;

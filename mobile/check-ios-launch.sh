@@ -7,6 +7,9 @@ devices = json.load(sys.stdin)["devices"]
 print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
            for d in group if d["name"].startswith("iPhone")))
 ')
+xcrun swiftc modules/quasar-live/apple/BellSchedule.swift live/check-schedule.swift -o "$RUNNER_TEMP/check-schedule"
+"$RUNNER_TEMP/check-schedule"
+
 # Keep the simulator off while the runner compiles both binaries.
 xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
 xcodebuild -workspace ios/QuasarPreview.xcworkspace \

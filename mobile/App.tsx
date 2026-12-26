@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, AppState, Linking, RefreshControl, KeyboardAvoidingView, Text, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -41,19 +41,18 @@ function Brand() {
   </Svg>;
 }
 
-function livePayload(now: number, day: Day, offset: number) {
-  const current = atTime(now, day);
-  if (!current) return null;
-  const { period, active, index } = current;
-  const next = day.periods[index + 1];
-  const target = Date.parse(active ? period.endAt : period.startAt);
-  // Translate the simulated school day to wall time for the system timer.
-  return JSON.stringify({
-    title: name(period), room: room(period), color: heroBase(color(period)), active,
-    next: next ? [name(next), room(next), formatTime(next.start)].filter(Boolean).join(' · ') : '',
-    start: ((active ? Date.parse(period.startAt) : target - 86400000) - offset) / 1000,
-    end: (target - offset) / 1000,
-  });
+function livePayload(day: Day, offset: number, isSample: boolean, upcomingLabel?: string) {
+  // Keep school-local labels, but anchor the demo's countdown to the real clock.
+  const periods = day.periods.map(p => ({
+    title: Array.from(name(p)).slice(0, 80).join(''),
+    room: Array.from(room(p)).slice(0, 48).join(''),
+    color: heroBase(color(p)),
+    start: (Date.parse(p.startAt) - offset) / 1000,
+    end: (Date.parse(p.endAt) - offset) / 1000,
+    startsAt: formatTime(p.start),
+    endsAt: formatTime(p.end),
+  }));
+  return JSON.stringify({ sample: isSample, periods, upcomingLabel: upcomingLabel?.replace(/, \d{4}$/, '') });
 }
 
 function NowCard({ now, day, children }: { now: number; day: Day; children: React.ReactNode }) {
@@ -182,13 +181,17 @@ function Today() {
   }, [token, date, !!workspace]);
   const now = clock + (workspace ? 0 : offset);
   const day = workspace?.upcoming ?? workspace?.today ?? sample;
-  const activity = useLiveActivity(restoring || (token && !workspace) ? undefined :
-    workspace?.upcoming ? null : livePayload(now, day, workspace ? 0 : offset));
+  const current = atTime(now, day);
+  const payload = useMemo(() => {
+    if (Platform.OS !== 'ios' || restoring || (token && !workspace)) return undefined;
+    if (!current) return null;
+    return livePayload(day, workspace ? 0 : offset, !workspace, workspace?.upcoming?.dateLabel);
+  }, [restoring, token, workspace, day, offset, !!current]);
+  const activity = useLiveActivity(payload, current?.active ? current.period.endAt : current?.period.startAt, !!workspace?.upcoming);
   const tasks = workspace?.tasks.filter(e => !e.data.completed) ?? [];
   const overdue = tasks.filter(({ data: t }) => t.dueDate && workspace && (t.dueDate < workspace.today.date || (t.dueDate === workspace.today.date && t.dueTime && t.dueTime < workspace.localTime)));
   const due = tasks.filter(e => e.data.dueDate === workspace?.today.date);
   const hour = Number(workspace?.localTime.slice(0, 2) ?? 8);
-  const current = atTime(now, day);
   const api = client(token, workspace?.user.id ?? '');
   const jump = (timestamp: number) => {
     const time = Date.now();

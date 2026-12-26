@@ -5,13 +5,18 @@ import Radio from 'lucide-react-native/icons/radio';
 import { s } from './ui';
 
 const native = Platform.OS === 'ios' ? requireOptionalNativeModule<{
+  stop: () => Promise<void>;
   sync: (payload: string | null, start: boolean) => Promise<boolean>;
 }>('QuasarLive') : null;
 
 // Serialize taps, foreground refreshes and sign-out so an older update can't win.
 let pending = Promise.resolve(false);
-function sync(payload: string | null, start = false) {
-  pending = pending.catch(() => false).then(() => native!.sync(payload, start));
+function sync(payload: string | null, action: 'refresh' | 'start' | 'stop' = 'refresh') {
+  pending = pending.catch(() => false).then(async () => {
+    if (action !== 'stop') return native!.sync(payload, action === 'start');
+    await native!.stop();
+    return false;
+  });
   return pending;
 }
 
@@ -19,7 +24,7 @@ export async function endLiveActivity() {
   if (native) await sync(null);
 }
 
-export function useLiveActivity(payload: string | null | undefined) {
+export function useLiveActivity(payload: string | null | undefined, deadline: string | undefined, upcoming: boolean) {
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -36,15 +41,15 @@ export function useLiveActivity(payload: string | null | undefined) {
       if (state === 'active') refresh();
     });
     return () => { mounted = false; subscription.remove(); };
-  }, [payload]);
+  }, [payload, deadline]);
 
-  if (!native || !payload) return null;
+  if (!native || !payload || upcoming) return null;
   const label = live ? 'End Live Activity' : 'Start Live Activity';
   async function toggle() {
     setBusy(true);
     setError('');
     try {
-      const result = await sync(live ? null : payload ?? null, !live);
+      const result = await sync(payload ?? null, live ? 'stop' : 'start');
       if (!live && !result) setError('Enable Live Activities for Quasar in iPhone Settings.');
       setLive(result);
     } catch {

@@ -8,13 +8,21 @@ Quasar uses React Native on iOS and Android. Without an account, Today shows a s
 2. In Account → Connect mobile app, generate a single-use code. Copy it into Sign in in the native app within two minutes. The beta join code and the sign-in code are different.
 3. The app saves a device credential in SecureStore. Sign out revokes this device. Disconnect all mobile apps in the browser revokes all devices and outstanding codes. Leaving the beta also disconnects devices.
 
-Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option, native push, Home Screen widgets or watchOS.
+Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option or native push.
 
 ## Live Activities on iPhone
 
 On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them. The sample day works without an account. Jump to another period to test the transition.
 
-iOS runs the countdown and progress bar while the app sleeps. At the bell the card asks you to open Quasar to refresh. While Quasar is active it updates the same card as periods change. Automatic background schedule updates would require additional work. Dynamic Island shows a small sparkle and countdown.
+iOS runs the countdown and progress bar while the app sleeps. Quasar updates the card at each bell while the app is active. When the phone is locked, iOS can leave the timer at 0:00 or show just the scheduled time. Tap the circular arrow on iOS 17 or later to recalculate the countdown from the last synced schedule. On older versions, open Quasar. Reopen the app to pick up changes made on the web. The Dynamic Island shows a small sparkle and countdown.
+
+On a paired Apple Watch with watchOS 11 or later and an iPhone with iOS 18 or later, the Smart Stack can show a compact version of the Live Activity. It includes the class, room and countdown. The phone sends the activity to the watch.
+
+## Schedule widgets
+
+Open Quasar once, then add the Class schedule widget to the Home Screen in either size, or choose the rectangular Lock Screen widget. The medium widget also shows the following period. Quasar gives WidgetKit a timeline of class starts, breaks and ends. A sync after school can load the next school day. Open Quasar to fetch another day or any changes.
+
+The app shares only display information with the widget, including class names, rooms, colors and times. Signing out removes the account schedule. Ending a Live Activity leaves the widget in place. The widget needs a shared App Group, and a signer that drops this permission can leave the widget unavailable.
 
 ## Development
 
@@ -33,9 +41,9 @@ Run `pnpm exec playwright install --with-deps chromium webkit` once on a test ma
 
 ## SideStore build
 
-The Unsigned iOS preview workflow builds the React Native app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-unsigned artifact from the Actions run within seven days, unzip the download once, then open Quasar-unsigned.ipa in SideStore. Keep the IPA itself zipped. SideStore must sign and refresh the installed app with your personal account. The artifact retention period is independent of the device provisioning period.
+The Unsigned iOS preview workflow builds the React Native app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-SideStore artifact from the Actions run within seven days, unzip the download once, then open Quasar-SideStore.ipa in SideStore. Keep the IPA itself zipped. This copy uses an ad hoc signature to carry the app and widget sharing entitlements. SideStore still needs to sign and refresh it with your personal account. The separate Quasar-unsigned artifact has no signing step and can be used if the signer rejects App Groups. The artifact retention period is independent of the device provisioning period.
 
-Only the sample schedule is bundled. Keep private files and account credentials out of this public build. Keep the QuasarActivity extension when signing in SideStore. It needs its own App ID. Removing the extension disables the Lock Screen card. The preview has no Watch target.
+Only the sample schedule is bundled. Keep private files and account credentials out of this public build. Keep the QuasarActivity extension when signing in SideStore. It needs its own App ID. Removing it disables both widgets and Live Activities.
 
 ## iPhone launch check
 

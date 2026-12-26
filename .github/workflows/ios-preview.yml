@@ -81,3 +81,11 @@ jobs:
           path: mobile/Quasar-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve widget sharing entitlements for SideStore
+        run: bash live/package-sidestore.sh "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/QuasarPreview.app" Quasar-SideStore.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quasar-SideStore
+          path: mobile/Quasar-SideStore.ipa
+          if-no-files-found: error
+          retention-days: 7
