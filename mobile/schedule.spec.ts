@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { resolve, sep } from 'node:path';
 
 test.beforeEach(async ({ page }) => {
-  const root = resolve('dist/web');
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    const root = resolve(url.origin === 'https://sample.test' ? 'dist/sample' : 'dist/web');
     const path = resolve(root, url.pathname.slice(1) || 'index.html');
-    if (url.origin !== 'https://preview.test' || !path.startsWith(root + sep)) return route.abort();
+    if (!['https://sample.test', 'https://preview.test'].includes(url.origin) || !path.startsWith(root + sep)) return route.abort();
     return route.fulfill({ path });
   });
   await page.clock.install();
@@ -16,7 +17,7 @@ test('Today still opens when fonts never resolve', async ({ page }) => {
   await page.addInitScript(() => {
     document.fonts.load = () => new Promise(() => {});
   });
-  await page.goto('https://preview.test/');
+  await page.goto('https://sample.test/');
   await expect(page.getByText('Quasar', { exact: true })).toBeVisible();
   await page.clock.fastForward(2500);
   await expect(page.getByText('37 min')).toBeVisible();
@@ -25,7 +26,7 @@ test('Today still opens when fonts never resolve', async ({ page }) => {
 test('sample schedule follows the clock, period jumps and reset', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('https://preview.test/');
+  await page.goto('https://sample.test/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await expect(page.getByText('37 min')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -57,7 +58,7 @@ test('the sample schedule starts without a device date formatter', async ({ page
       construct() { throw new Error('Date formatting unavailable'); },
     });
   });
-  await page.goto('https://preview.test/');
+  await page.goto('https://sample.test/');
   await expect(page.getByText('37 min')).toBeVisible();
 });
 
@@ -87,7 +88,7 @@ test('connect, create, edit, complete and delete a task, then sign out', async (
   });
   await page.goto('https://preview.test/');
   const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
-  await tap('Sign in');
+  await tap('Use a sign-in code');
   await page.getByLabel('Sign-in code').fill('fixture-only');
   await tap('Connect account');
   await expect(page.getByText('Good morning, Casey')).toBeVisible();
@@ -108,9 +109,8 @@ test('connect, create, edit, complete and delete a task, then sign out', async (
   expect(writes).toEqual([0, 1, 2, 3]);
   await tap('Account');
   await tap('Sign out');
-  await expect(page.getByText('Sign in to Quasar')).toBeVisible();
-  await tap('Back to sample');
-  await expect(page.getByText('37 min')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.getByText(/sample|Casey|37 min/i)).toHaveCount(0);
 });
 
 test('class assignment and no-school override preserve each other across refreshes', async ({ page }) => {
@@ -133,7 +133,7 @@ test('class assignment and no-school override preserve each other across refresh
   });
   await page.goto('https://preview.test/');
   const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
-  await tap('Sign in');
+  await tap('Use a sign-in code');
   await page.getByLabel('Sign-in code').fill('fixture-only');
   await tap('Connect account');
   await expect(page.getByRole('button', { name: 'Account' })).toBeVisible();
@@ -210,7 +210,7 @@ async function connectSchoolDay(page: Page, future = false) {
   });
   await page.goto('https://preview.test/');
   const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
-  await tap('Sign in');
+  await tap('Use a sign-in code');
   await page.getByLabel('Sign-in code').fill('fixture-only');
   await tap('Connect account');
   await expect(page.getByText('Good morning, Casey')).toBeVisible();
@@ -286,3 +286,133 @@ test('a weekend points to the next school day without counting its periods as to
   await tap('Adjust this day');
   await expect(page.getByText('Tuesday, Sep 8, 2026 · only this date')).toBeVisible();
 });
+
+test('production opens on sign-in without sample data or tabs', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('https://preview.test/');
+  for (const provider of ['Google', 'Apple', 'email']) {
+    await expect(page.getByRole('button', { name: 'Continue with ' + provider })).toBeVisible();
+  }
+  await expect(page.getByText(/sample|algebra|english|today|alex/i)).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('login.png') });
+  await page.getByRole('button', { name: 'Continue with email' }).tap();
+  await expect(page.getByLabel('Email address')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Send code' })).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('email.png') });
+  await page.getByRole('button', { name: 'Back to sign in' }).tap();
+  await expect(page.getByRole('button', { name: 'Continue with Apple' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('email, verification and connection errors stay on the signed-out screen', async ({ page }, info) => {
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,authorization' };
+  const email = 'student@example.org';
+  await page.route('https://getquasarapp.com/api/**', async route => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const body = req.postDataJSON();
+    if (body.action === 'providers') return route.fulfill({ json: { apple: false }, headers });
+    if (req.url().endsWith('/email-code')) {
+      expect(body).toEqual({ email });
+      return route.fulfill({ json: { challenge: 'challenge' }, headers });
+    }
+    expect(body).toEqual({ action: 'email', email, challenge: 'challenge', code: '123456' });
+    return route.fulfill({ status: 401, json: { error: 'Code expired' }, headers });
+  });
+  await page.goto('https://preview.test/');
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
+  await tap('Continue with Apple');
+  await expect(page.getByRole('alert')).toContainText('Apple sign-in isn’t available');
+  await tap('Continue with email');
+  await page.getByLabel('Email address').fill(email);
+  await tap('Send code');
+  await expect(page.getByLabel('Verification code')).toBeFocused();
+  await page.screenshot({ path: info.outputPath('verification.png') });
+  await page.getByLabel('Verification code').fill('123 456');
+  await tap('Verify and continue');
+  await expect(page.getByRole('alert')).toHaveText('Code expired');
+  await tap('Change email or request another code');
+  await expect(page.getByLabel('Email address')).toHaveValue(email);
+  await expect(page.getByText(/sample|algebra|english|today|alex/i)).toHaveCount(0);
+});
+
+for (const method of ['Google', 'Apple', 'email']) {
+  test(method + ' sign-in opens the authorized workspace on a small phone', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,authorization' };
+    const email = 'student@example.org';
+    const code = 'x'.repeat(32);
+    let challenge: string | null = null;
+    let redemptions = 0;
+    await page.route('https://getquasarapp.com/api/**', async route => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const body = req.postDataJSON();
+      const reply = (json: object) => route.fulfill({ json, headers });
+      if (body.action === 'providers') return reply({ apple: true });
+      if (req.url().endsWith('/email-code')) {
+        expect(body).toEqual({ email });
+        return reply({ challenge: 'inbox' });
+      }
+      if (body.action === 'workspace') {
+        expect(req.headers().authorization).toBe('Bearer device');
+        return reply({
+          user: { id: 'user', displayName: 'Casey', email }, localTime: '08:45', tasks: [],
+          today: { date: '2026-09-08', dateLabel: 'Tuesday, Sep 8', closed: true, periods: [] },
+        });
+      }
+      if (method === 'email') {
+        expect(body).toEqual({ action: 'email', email, challenge: 'inbox', code: '012345' });
+      } else {
+        expect(body).toEqual({ action: 'redeem', code, verifier: expect.stringMatching(/^[a-f0-9]{64}$/) });
+        expect(createHash('sha256').update(body.verifier).digest('hex')).toBe(challenge);
+      }
+      redemptions++;
+      return reply({ token: 'device' });
+    });
+    // Exercise the Expo browser handoff without opening a real account or
+    // sending a code. Only the external identity provider is simulated.
+    await page.addInitScript(() => {
+      window.open = url => {
+        sessionStorage.setItem('sign-in-url', String(url));
+        return { closed: false, focus() {}, close() {} } as Window;
+      };
+    });
+    await page.goto('https://preview.test/');
+    const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
+    await tap('Continue with ' + method);
+    if (method === 'email') {
+      await page.getByLabel('Email address').fill(email);
+      await tap('Send code');
+      await page.getByLabel('Verification code').fill('012 345');
+      await tap('Verify and continue');
+    } else {
+      for (const mismatch of [true, false]) {
+        await page.waitForFunction(() => !!localStorage.getItem('ExpoWebBrowserRedirectHandle'));
+        const url = new URL(await page.evaluate(() => sessionStorage.getItem('sign-in-url')!));
+        expect(url.origin + url.pathname).toBe('https://getquasarapp.com/mobile/connect');
+        expect(url.searchParams.get('provider')).toBe(method.toLowerCase());
+        expect(url.searchParams.has('verifier')).toBe(false);
+        challenge = url.searchParams.get('challenge');
+        const state = url.searchParams.get('state')!;
+        await page.evaluate(({ state, mismatch, code }) => {
+          const url = 'com.getquasarapp.preview://sign-in?state=' + (mismatch ? 'other' : state) + '&code=' + code;
+          window.postMessage({ expoSender: state, url }, location.origin);
+        }, { state, mismatch, code });
+        if (mismatch) {
+          await expect(page.getByRole('alert')).toContainText('didn’t match this device');
+          expect(redemptions).toBe(0);
+          await tap('Continue with ' + method);
+        }
+      }
+    }
+    await expect(page.getByText('Good morning, Casey')).toBeVisible();
+    expect(redemptions).toBe(1);
+    await expect(page.getByText(/sample|algebra|alex/i)).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}

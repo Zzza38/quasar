@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, AppState, Linking, RefreshControl, KeyboardAvoidingView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, AppState, RefreshControl, KeyboardAvoidingView, Text, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
@@ -9,8 +9,9 @@ import { Manrope_800ExtraBold } from '@expo-google-fonts/manrope/800ExtraBold';
 import BookOpen from 'lucide-react-native/icons/book-open';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import Clock from 'lucide-react-native/icons/clock';
-import { client, remember, request, restore, SignedOut, origin, type Day, type Workspace } from './api';
+import { client, remember, request, restore, SignedOut, type Day, type Workspace } from './api';
 import { Screens, type Screen } from './Screens';
+import { SignIn } from './SignIn';
 import House from 'lucide-react-native/icons/house';
 import Layers from 'lucide-react-native/icons/layers';
 import ListChecks from 'lucide-react-native/icons/list-checks';
@@ -26,7 +27,7 @@ import { heroBase } from './generated/color';
 
 import { ink, muted, accent, s, Action, Field } from './ui';
 
-const initial = Date.parse(sample.periods[0].startAt) + 23 * 60000;
+const initial = sample ? Date.parse(sample.periods[0].startAt) + 23 * 60000 : 0;
 const tabs = [
   ['Schedule', CalendarDays], ['Tasks', ListChecks], ['Today', House], ['Classes', BookOpen], ['People', Users],
 ] as const;
@@ -121,17 +122,19 @@ function Today() {
   const [clock, setClock] = useState(Date.now);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [timelineY, setTimelineY] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setClock(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   const [restoring, setRestoring] = useState(true);
   const [token, setToken] = useState('');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [screen, setScreen] = useState<Screen>('Today');
+  const showClock = !!workspace || (!!sample && screen !== 'Sign in');
+  useEffect(() => {
+    if (!showClock) return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [showClock]);
   const [selection, setSelection] = useState<Selection>();
   const [adjustment, setAdjustment] = useState<{ date: string; key: number }>();
-  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorText, setError] = useState('');
   const [date, setDate] = useState('');
@@ -149,7 +152,6 @@ function Today() {
   const clear = async () => {
     generation.current++;
     setToken('');
-    setCode('');
     setQuickTask('');
     setNotice('');
     setWorkspace(null);
@@ -210,17 +212,17 @@ function Today() {
   }, [token, date, !!workspace]);
   const now = clock + (workspace ? 0 : offset);
   const day = workspace?.upcoming ?? workspace?.today ?? sample;
-  const current = atTime(now, day);
+  const current = day ? atTime(now, day) : null;
   const payload = useMemo(() => {
     if (Platform.OS !== 'ios' || restoring || (token && !workspace)) return undefined;
-    if (!current) return null;
+    if (!day || !current) return null;
     return livePayload(day, workspace ? 0 : offset, !workspace, workspace?.upcoming?.dateLabel);
   }, [restoring, token, workspace, day, offset, !!current]);
   const activity = useLiveActivity(payload, current?.active ? current.period.endAt : current?.period.startAt, !!workspace?.upcoming);
   const tasks = workspace?.tasks.filter(e => !e.data.completed) ?? [];
   const overdue = tasks.filter(({ data: t }) => t.dueDate && workspace && (t.dueDate < workspace.today.date || (t.dueDate === workspace.today.date && t.dueTime && t.dueTime < workspace.localTime)));
   const due = tasks.filter(e => e.data.dueDate === workspace?.today.date);
-  const periodsLeft = current && !workspace?.upcoming ? day.periods.length - current.index : 0;
+  const periodsLeft = day && current && !workspace?.upcoming ? day.periods.length - current.index : 0;
   const hour = Number(workspace?.localTime.slice(0, 2) ?? 8);
   const api = client(token, workspace?.user.id ?? '');
   const jump = (timestamp: number) => {
@@ -229,10 +231,21 @@ function Today() {
     setOffset(timestamp - time);
     scroll.current?.scrollTo({ y: 0 });
   };
-  if (!loaded && !error && !fontTimeout) {
+  if (restoring || (!loaded && !error && !fontTimeout)) {
     return <View style={{ flex: 1, backgroundColor: '#0b0d12', justifyContent: 'center', alignItems: 'center' }}>
       <Text style={{ color: ink }}>Quasar</Text>
     </View>;
+  }
+  if (!day || screen === 'Sign in' || (token && !workspace)) {
+    return <SignIn busy={busy} error={errorText} clearError={() => setError('')} reconnect={!!token}
+      run={job => { void run(job, false); }} retry={() => run(() => connect(token), false)}
+      forget={() => run(clear, false)} sample={sample ? () => open('Today') : undefined}
+      accept={async key => {
+        await endLiveActivity();
+        try { await remember(key); }
+        catch { setNotice('Secure storage is unavailable. You’ll need to sign in again next launch.'); }
+        await connect(key);
+      }} />;
   }
   return <SafeAreaView edges={['left', 'right', 'bottom']} style={{ flex: 1, backgroundColor: '#0b0d12' }}>
       <View style={[s.row, s.header, Platform.OS === 'android' && { paddingTop: insets.top, height: 56 + insets.top }, compact && { height: Math.max(insets.top, 52), paddingHorizontal: 30 }]}>
@@ -248,24 +261,7 @@ function Today() {
       {!!errorText && !selection && <Pressable onPress={() => setError('')}><Text accessibilityRole="alert" style={[s.meta, { color: '#fca5a5', padding: 12 }]}>{errorText}</Text></Pressable>}
       <ScrollView ref={scroll} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
         refreshControl={workspace ? <RefreshControl refreshing={busy} onRefresh={() => run(async () => {})} tintColor={accent} /> : undefined}>
-        {screen === 'Sign in' ? <>
-          <Text style={s.heading}>Sign in to Quasar</Text>
-          {token ? <><Action disabled={busy} onPress={() => run(() => connect(token), false)}>{busy ? 'Connecting…' : 'Retry connection'}</Action>
-            <Action disabled={busy} onPress={() => run(clear, false)}>Forget this device</Action></> : <>
-            <Text style={s.meta}>Open Quasar in your browser. Join the mobile beta in Account → Betas, then choose Account → Connect mobile app and copy your sign-in code.</Text>
-            <Action onPress={() => Linking.openURL(origin)}>Open Quasar in browser</Action>
-            <Field label="Sign-in code" value={code} change={setCode} secret />
-            <Action active disabled={busy || !code.trim()} onPress={() => run(async () => {
-              const result = await request<{ token: string }>('', { action: 'redeem', code: code.trim() });
-              await endLiveActivity();
-              setCode('');
-              try { await remember(result.token); }
-              catch { setNotice('Secure storage is unavailable. You’ll need a new code next launch.'); }
-              await connect(result.token);
-            }, false)}>{busy ? 'Connecting…' : 'Connect account'}</Action>
-            <Action onPress={() => open('Today')}>Back to sample</Action>
-          </>}
-        </> : workspace && screen !== 'Today' ?
+        {workspace && screen !== 'Today' ?
           <Screens key={screen + (adjustment?.key ?? '')} screen={screen} w={workspace} api={api} run={run} busy={busy} open={open}
             selectPeriod={selectPeriod} adjustDate={adjustment?.date}
             selectDay={value => run(() => load(token, value, generation.current), false)}

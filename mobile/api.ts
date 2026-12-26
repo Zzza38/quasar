@@ -38,16 +38,22 @@ export async function request<T>(token: string, input: object, path?: string, qu
   const timer = setTimeout(() => controller.abort(), path?.match(/^(ai|study|plan|schoology)\./) ? 120000 : 30000);
   try {
     const body = JSON.stringify(input);
-    const response = await fetch(origin + '/api/' + (path ? 'trpc/' + path : 'mobile') +
+    const rpc = path && path !== 'email-code';
+    const response = await fetch(origin + '/api/' + (rpc ? 'trpc/' + path : path ?? 'mobile') +
       (query ? '?input=' + encodeURIComponent(body) : ''), {
       method: query ? 'GET' : 'POST', credentials: 'omit', signal: controller.signal,
       headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: query ? undefined : body,
     });
     if (response.status === 401 && token) throw new SignedOut('Sign in again to continue.');
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object') throw new Error('Quasar didn’t respond as expected. Check your connection and try again.');
     if (!response.ok || data.error) throw new Error(data.error?.message || (typeof data.error === 'string' ? data.error : 'Quasar could not complete that request.'));
-    return path ? data.result.data : data;
+    return rpc ? data.result.data : data;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Quasar took too long to respond. Try again.');
+    if (error instanceof TypeError) throw new Error('Couldn’t reach Quasar. Check your connection and try again.');
+    throw error;
   } finally { clearTimeout(timer); }
 }
 
