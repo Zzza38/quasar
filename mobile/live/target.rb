@@ -12,7 +12,7 @@ unless widget
 end
 
 group = project.main_group['QuasarActivity'] || project.new_group('QuasarActivity', '../live')
-files = %w[QuasarActivity.swift ScheduleWidget.swift RefreshPeriod.swift] +
+files = %w[QuasarActivity.swift Countdown.swift ScheduleWidget.swift RefreshPeriod.swift] +
         %w[PeriodAttributes BellSchedule ScheduleStore].map { |name| "../modules/quasar-live/apple/#{name}.swift" }
 files.each do |path|
   ref = group.files.find { |f| f.path == path } || group.new_file(path)
@@ -31,5 +31,9 @@ widget.build_configurations.each do |config|
     'TARGETED_DEVICE_FAMILY' => '1',
     'SKIP_INSTALL' => 'YES'
   )
+end
+if ENV['QUASAR_WATCH'] == '1'
+  require_relative '../watch/target'
+  add_watch(project, app)
 end
 project.save

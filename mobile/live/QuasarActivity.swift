@@ -2,20 +2,19 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-extension BellPeriod {
-  var tint: Color {
-    let rgb = Int(color.dropFirst(), radix: 16) ?? 0x26365b
-    return Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
-                 blue: Double(rgb & 255) / 255)
-  }
-}
-
-struct Countdown: View {
-  let state: BellState
+// System date text continues to change even when iOS defers the stale view.
+// After the bell it can still tell the student how far away the next start is.
+private struct NextBell: View {
+  let period: BellPeriod
 
   var body: some View {
-    Text(timerInterval: state.interval, countsDown: true)
-      .monospacedDigit().multilineTextAlignment(.trailing).lineLimit(1)
+    if #available(iOS 18.0, *) {
+      Text(.currentDate, format: .reference(to: period.startDate, allowedFields: [.hour, .minute, .second], maxFieldCount: 1))
+        .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
+        .multilineTextAlignment(.trailing).frame(width: 102, alignment: .trailing)
+    } else {
+      Text(period.startsAt).font(.caption.bold())
+    }
   }
 }
 
@@ -29,7 +28,7 @@ private struct LockCard: View {
       HStack {
         Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
         Spacer()
-        Text(stale ? "SCHEDULE" : state.active ? "ENDS IN" : "STARTS IN")
+        Text(stale ? "SCHEDULED" : state.active ? "ENDS IN" : "STARTS IN")
       }.font(.caption2.bold()).tracking(1)
       if let lesson {
         HStack(spacing: 8) {
@@ -45,7 +44,7 @@ private struct LockCard: View {
           }
           Spacer(minLength: 4)
           if stale {
-            Text("Scheduled").font(.caption.bold())
+            NextBell(period: lesson)
           } else {
             Countdown(state: state).font(.title.bold()).frame(width: 115)
           }
@@ -61,7 +60,10 @@ private struct LockCard: View {
             Divider().overlay(.white.opacity(0.25))
             HStack {
               Text(state.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
-              Text(next.summary).font(.subheadline.weight(.semibold))
+              Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.subheadline.weight(.semibold))
+              Spacer(minLength: 2)
+              NextBell(period: next)
             }
           }
         }

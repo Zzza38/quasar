@@ -5,6 +5,10 @@ set -euo pipefail
 # Add an ad hoc signature to a copy, keeping the original unsigned IPA intact.
 app="$1"
 out="$2"
+if [[ -d "$app/Watch" ]]; then
+  echo "Build the phone-only project before packaging for SideStore." >&2
+  exit 1
+fi
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir "$root/Payload"

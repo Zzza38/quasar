@@ -26,6 +26,14 @@ Open Quasar once, then add the Class schedule widget to the Home Screen in eithe
 
 The app shares only display information with the widget, including class names, rooms, colors and times. Signing out removes the account schedule. Ending a Live Activity leaves the widget in place. The widget needs a shared App Group, and a signer that drops this permission can leave the widget unavailable.
 
+## Apple Watch companion
+
+The paired build includes a watchOS 11 app. It receives the same display data over Watch Connectivity, then uses the bell times on the watch to advance between classes. Open Quasar on the iPhone to send schedule changes. The watch can show the last synced day without a connection and needs the phone to get a new day.
+
+The companion requires its own provisioning. The SideStore and unsigned phone downloads leave it out. Both phone downloads include the Smart Stack layout for forwarded Live Activities.
+
+To run the companion in Xcode, use a fresh generated project. Run `pnpm prebuild:ios` followed by `QUASAR_WATCH=1 pod install --project-directory=ios` from this directory. In `ios/QuasarPreview.xcworkspace`, run QuasarPreview on the iPhone, then QuasarWatch on a paired Apple Watch. Open the sample day and jump to another class to verify that the watch updates. For a phone-only build, use a fresh generated project with the normal `pod install --project-directory=ios`.
+
 ## Development
 
 Run commands in this directory with Node 24 and pnpm 12. The web app keeps its own npm lockfile.

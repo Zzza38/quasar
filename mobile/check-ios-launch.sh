@@ -10,6 +10,15 @@ print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
 xcrun swiftc modules/quasar-live/apple/BellSchedule.swift live/check-schedule.swift -o "$RUNNER_TEMP/check-schedule"
 "$RUNNER_TEMP/check-schedule"
 
+# The companion is provisioned separately. Check its Swift code without
+# requiring an installed watchOS simulator runtime on the phone build runner.
+if watch_sdk=$(xcrun --sdk watchsimulator --show-sdk-path 2>/dev/null); then
+  xcrun swiftc -typecheck -parse-as-library -sdk "$watch_sdk" \
+    -target "$(uname -m)-apple-watchos11.0-simulator" \
+    modules/quasar-live/apple/{BellSchedule,ScheduleStore}.swift \
+    live/Countdown.swift watch/QuasarWatch.swift
+fi
+
 # Keep the simulator off while the runner compiles both binaries.
 xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
 xcodebuild -workspace ios/QuasarPreview.xcworkspace \
@@ -20,6 +29,8 @@ xcodebuild -workspace ios/QuasarPreview.xcworkspace \
 app="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/QuasarPreview.app"
 test -s "$app/main.jsbundle"
 test -x "$app/PlugIns/QuasarActivity.appex/QuasarActivity"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = \
+  "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/PlugIns/QuasarActivity.appex/Info.plist")"
 test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true
 xcrun simctl bootstatus "$device" -b
 launch_log="$RUNNER_TEMP/quasar-launch.log"

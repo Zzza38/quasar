@@ -20,6 +20,7 @@ public class QuasarLiveModule: Module {
         shared.set(data, forKey: ScheduleStore.key)
         WidgetCenter.shared.reloadTimelines(ofKind: ScheduleStore.widgetKind)
       }
+      WatchPublisher.shared.publish()
       return try await Self.update(schedule, start: start)
     }
 
