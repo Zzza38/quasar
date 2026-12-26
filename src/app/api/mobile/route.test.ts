@@ -1,10 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openDatabase, type Db } from '@/server/db';
 import { Service } from '@/server/service';
 import { exampleSchedule } from '@/domain/example';
 import { POST } from './route';
 import { POST as rpc } from '../trpc/[trpc]/route';
+import { requestEmailCode } from '@/server/email-signup';
+
+const { sendMail } = vi.hoisted(() => ({ sendMail: vi.fn() }));
+vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail }) }));
 
 let db: Db;
 const userId = randomUUID();
@@ -34,6 +38,52 @@ function post(body: object, token = '', path = 'mobile', from = origin) {
 const issue = async () => (await (await post({ action: 'issue', accountId: userId })).json()).code;
 const redeem = (code: string) => post({ action: 'redeem', code });
 const connect = async () => (await (await redeem(await issue())).json()).token;
+
+it('binds the browser handoff to the app, leaving manual codes separate', async () => {
+  const verifier = randomBytes(32).toString('hex');
+  const challenge = createHash('sha256').update(verifier).digest('hex');
+  const authorize = (value: unknown) => post({ action: 'issue', accountId: userId, challenge: value });
+  expect((await authorize('bad')).status).toBe(401);
+  expect((await authorize(null)).status).toBe(401);
+  const { code } = await (await authorize(challenge)).json();
+  expect((await redeem(code)).status).toBe(401);
+  expect((await post({ action: 'redeem', code, verifier: challenge })).status).toBe(401);
+  const prove = () => post({ action: 'redeem', code, verifier });
+  const { token } = await (await prove()).json();
+  expect((await post({ action: 'workspace' }, token)).ok).toBe(true);
+  expect((await prove()).status).toBe(401);
+  const manual = await issue();
+  expect((await post({ action: 'redeem', code: manual, verifier })).status).toBe(401);
+  expect((await redeem(manual)).ok).toBe(true);
+});
+
+async function emailProof(email = 'test@example.org') {
+  vi.stubEnv('GMAIL_USER', 'test@example.org');
+  vi.stubEnv('GMAIL_APP_PASSWORD', 'test');
+  vi.stubEnv('NEXTAUTH_SECRET', 'test');
+  const { challenge } = await requestEmailCode(db, { email });
+  return { action: 'email', email, challenge, code: sendMail.mock.lastCall![0].text.match(/\d{6}/)[0] };
+}
+
+it('issues one revocable device session after email proof and mobile membership', async () => {
+  db.prepare("UPDATE users SET google_sub='email:' || id WHERE id=?").run(userId);
+  const proof = await emailProof();
+  expect((await post({ ...proof, code: proof.code === '000000' ? '111111' : '000000' })).status).toBe(401);
+  const { token } = await (await post(proof)).json();
+  expect((await post(proof)).status).toBe(401);
+  expect((await post({ action: 'workspace' }, token)).ok).toBe(true);
+  db.exec('UPDATE users SET session_epoch=session_epoch+1');
+  expect((await post({ action: 'workspace' }, token)).status).toBe(401);
+});
+
+it('does not authorize a Google account, a new address or a nonmember through mobile email', async () => {
+  expect((await post(await emailProof())).status).toBe(403);
+  expect((await post(await emailProof('new@example.org'))).status).toBe(403);
+  expect(db.prepare('SELECT COUNT(*) FROM users').pluck().get()).toBe(1);
+  db.exec("UPDATE users SET email='other@example.org', google_sub='email:' || id; DELETE FROM beta_members");
+  expect((await post(await emailProof('other@example.org'))).status).toBe(403);
+  expect(db.prepare('SELECT COUNT(*) FROM mobile_sessions').pluck().get()).toBe(0);
+});
 
 it('redeems once and syncs a real task through the same router as the website', async () => {
   const code = await issue();

@@ -1,8 +1,25 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from './db';
 import { currentBetaRegistry } from './beta-registry';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+export const validProof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+// Browser authorization codes are redeemable only by the initiating app.
+// Keep manual codes separate and compatible with older installed clients.
+export function pairingDigest(code: string, challenge?: string) {
+  return digest(challenge === undefined ? code : 'browser:' + code + ':' + challenge);
+}
+
+export function createMobileSession(db: Db, id: string, epoch: number) {
+  if (!mobileMember(db, id)) return null;
+  const token = 'quasar_' + randomBytes(32).toString('base64url');
+  db.prepare('DELETE FROM mobile_sessions WHERE expires<=?').run(Date.now());
+  const saved = db.prepare(`INSERT INTO mobile_sessions(user_id,digest,epoch,expires)
+    SELECT id,?,session_epoch,? FROM users WHERE id=? AND session_epoch=? AND suspended_at IS NULL`)
+    .run(digest(token), Date.now() + 30 * 86400000, id, epoch);
+  return saved.changes === 1 ? token : null;
+}
 
 export function mobileMember(db: Db, id: string) {
   return currentBetaRegistry().betas.some(b => b.key === 'mobile-app')
