@@ -16,6 +16,7 @@ import Layers from 'lucide-react-native/icons/layers';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import Users from 'lucide-react-native/icons/users';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { useLiveActivity, endLiveActivity } from './LiveButton';
 import { atTime, day as sample } from './demo';
 import { classColor, formatMinutes, formatRange, formatRoom, formatSeconds, formatTime } from './generated/period-format';
 import { heroBase } from './generated/color';
@@ -40,7 +41,22 @@ function Brand() {
   </Svg>;
 }
 
-function NowCard({ now, day }: { now: number; day: Day }) {
+function livePayload(now: number, day: Day, offset: number) {
+  const current = atTime(now, day);
+  if (!current) return null;
+  const { period, active, index } = current;
+  const next = day.periods[index + 1];
+  const target = Date.parse(active ? period.endAt : period.startAt);
+  // Translate the simulated school day to wall time for the system timer.
+  return JSON.stringify({
+    title: name(period), room: room(period), color: heroBase(color(period)), active,
+    next: next ? [name(next), room(next), formatTime(next.start)].filter(Boolean).join(' · ') : '',
+    start: ((active ? Date.parse(period.startAt) : target - 86400000) - offset) / 1000,
+    end: (target - offset) / 1000,
+  });
+}
+
+function NowCard({ now, day, children }: { now: number; day: Day; children: React.ReactNode }) {
   const [seconds, setSeconds] = useState(false);
   const current = atTime(now, day);
   if (!current) return <Text style={s.heading}>School's out</Text>;
@@ -69,6 +85,7 @@ function NowCard({ now, day }: { now: number; day: Day }) {
       </View>
       {!!room(next) && <Text style={[s.meta, { fontSize: 13 }]}>{room(next)}</Text>}
     </View>}
+    {children}
   </View>;
 }
 
@@ -94,6 +111,7 @@ function Today() {
     const timer = setInterval(() => setClock(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const [restoring, setRestoring] = useState(true);
   const [token, setToken] = useState('');
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [screen, setScreen] = useState<Screen>('Today');
@@ -119,7 +137,7 @@ function Today() {
     setWorkspace(null);
     setDate('');
     open('Sign in');
-    await remember(null);
+    await Promise.all([remember(null), endLiveActivity()]);
   };
   async function load(key: string, selected: string, version: number) {
     const result = await request<Workspace>(key, { action: 'workspace', date: selected || undefined });
@@ -154,7 +172,7 @@ function Today() {
   useEffect(() => { void run(async () => {
     const key = await restore();
     if (key) { open('Sign in'); await connect(key); }
-  }, false); }, []);
+  }, false).finally(() => setRestoring(false)); }, []);
   useEffect(() => {
     if (!token || !workspace) return;
     const refresh = () => { if (AppState.currentState === 'active') void run(async () => {}, true, true); };
@@ -164,6 +182,8 @@ function Today() {
   }, [token, date, !!workspace]);
   const now = clock + (workspace ? 0 : offset);
   const day = workspace?.upcoming ?? workspace?.today ?? sample;
+  const activity = useLiveActivity(restoring || (token && !workspace) ? undefined :
+    workspace?.upcoming ? null : livePayload(now, day, workspace ? 0 : offset));
   const tasks = workspace?.tasks.filter(e => !e.data.completed) ?? [];
   const overdue = tasks.filter(({ data: t }) => t.dueDate && workspace && (t.dueDate < workspace.today.date || (t.dueDate === workspace.today.date && t.dueTime && t.dueTime < workspace.localTime)));
   const due = tasks.filter(e => e.data.dueDate === workspace?.today.date);
@@ -204,6 +224,7 @@ function Today() {
             <Field label="Sign-in code" value={code} change={setCode} secret />
             <Action active disabled={busy || !code.trim()} onPress={() => run(async () => {
               const result = await request<{ token: string }>('', { action: 'redeem', code: code.trim() });
+              await endLiveActivity();
               setCode('');
               try { await remember(result.token); }
               catch { setNotice('Secure storage is unavailable. You’ll need a new code next launch.'); }
@@ -221,7 +242,7 @@ function Today() {
           <Text style={s.heading}>Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {workspace?.user.displayName || (workspace ? 'there' : 'Alex')}</Text>
           <View style={[s.row, s.chip]}><Layers size={14} color={accent} /><Text style={[s.small, { color: accent }]}>{workspace?.upcoming ? 'Next: ' : ''}{day.closed ? 'No school today' : day.cycleDayLabel}</Text></View>
         </View>
-        <NowCard now={now} day={day} />
+        <NowCard now={now} day={day}>{activity}</NowCard>
         {workspace && !workspace.school && <Action onPress={() => open('School')}>Choose your school</Action>}
         <View style={[s.row, { gap: 12 }]}>
           <Pressable onPress={() => open(workspace ? 'Tasks' : 'Sign in')} style={[s.row, s.card, s.stat]}>

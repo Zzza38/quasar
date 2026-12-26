@@ -2,6 +2,7 @@
   "expo": {
     "name": "Quasar Preview",
     "slug": "quasar-preview",
+    "plugins": ["./live/plugin.js"],
     "version": "0.1.0",
     "icon": "./generated/icon.png",
     "platforms": [

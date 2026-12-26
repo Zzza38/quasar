@@ -8,7 +8,13 @@ Quasar uses React Native on iOS and Android. Without an account, Today shows a s
 2. In Account → Connect mobile app, generate a single-use code. Copy it into Sign in in the native app within two minutes. The beta join code and the sign-in code are different.
 3. The app saves a device credential in SecureStore. Sign out revokes this device. Disconnect all mobile apps in the browser revokes all devices and outstanding codes. Leaving the beta also disconnects devices.
 
-Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option, native push, widgets, Live Activities or watchOS.
+Changes go to the live account. The client uses Quasar’s account-scoped API for writes, including the original revision for task and schedule edits. Pull to refresh or return to the app to check for changes. Saving requires a connection. Keep the editor open if a request fails. The preview does not yet include the website’s durable offline queue, every editor option, native push, Home Screen widgets or watchOS.
+
+## Live Activities on iPhone
+
+On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them. The sample day works without an account. Jump to another period to test the transition.
+
+iOS runs the countdown and progress bar while the app sleeps. At the bell the card asks you to open Quasar to refresh. While Quasar is active it updates the same card as periods change. Automatic background schedule updates would require additional work. Dynamic Island shows a small sparkle and countdown.
 
 ## Development
 
@@ -29,7 +35,7 @@ Run `pnpm exec playwright install --with-deps chromium webkit` once on a test ma
 
 The Unsigned iOS preview workflow builds the React Native app on macOS for physical iPhones on pull requests that change the mobile app or its shared sources. The job needs no Apple account. Download the Quasar-unsigned artifact from the Actions run within seven days, unzip the download once, then open Quasar-unsigned.ipa in SideStore. Keep the IPA itself zipped. SideStore must sign and refresh the installed app with your personal account. The artifact retention period is independent of the device provisioning period.
 
-Only the sample schedule is bundled. Keep private files and account credentials out of this public build. The preview has no extensions or Watch target.
+Only the sample schedule is bundled. Keep private files and account credentials out of this public build. Keep the QuasarActivity extension when signing in SideStore. It needs its own App ID. Removing the extension disables the Lock Screen card. The preview has no Watch target.
 
 ## iPhone launch check
 

@@ -16,6 +16,8 @@ xcodebuild -workspace ios/QuasarPreview.xcworkspace \
   ONLY_ACTIVE_ARCH=YES build -quiet
 app="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/QuasarPreview.app"
 test -s "$app/main.jsbundle"
+test -x "$app/PlugIns/QuasarActivity.appex/QuasarActivity"
+test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true
 xcrun simctl bootstatus "$device" -b
 launch_log="$RUNNER_TEMP/quasar-launch.log"
 cleanup() {
