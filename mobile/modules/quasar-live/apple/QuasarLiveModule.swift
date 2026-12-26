@@ -11,7 +11,7 @@ public class QuasarLiveModule: Module {
 
     AsyncFunction("sync") { (json: String?, start: Bool) async throws -> Bool in
       #if targetEnvironment(simulator)
-      // The launch check can exercise a full day in under two minutes. No
+      // The launch check can exercise a full day in a few minutes. No
       // fixture is compiled into a device build or put in shared storage.
       if json == nil, let fixture = ProcessInfo.processInfo.environment["QUASAR_BELL_CHECK"] {
         return try await Self.update(JSONDecoder().decode(BellSchedule.self, from: Data(fixture.utf8)), start: true)

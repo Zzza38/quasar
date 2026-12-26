@@ -64,4 +64,6 @@ Keep private files and account credentials out of this public build. Keep the Qu
 
 The Expo template registers its Swift scene delegate as `@objc(SceneDelegate)`. The scene manifest in app.json must use that runtime name so UIKit can start React Native. Recheck the generated SceneDelegate.swift after changing Expo versions.
 
-Before packaging an IPA, the macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. The simulator stays locked through passing time, a class change, an adjacent period and the last bell. The Quasar-simulator artifact contains the screenshots and a continuous recording. SideStore signing and installation still need a physical device.
+The macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. The simulator stays locked through passing time, a class change, an adjacent period and the last bell.
+
+The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. Quasar-simulator-app contains the simulator build for reproducing failures on a compatible Mac. Once the login screen passes, the job packages both phone downloads even if a later interaction fails. The job only passes when the email form and all five Lock Screen states pass. SideStore signing and installation still need a physical device.

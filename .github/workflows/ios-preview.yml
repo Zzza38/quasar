@@ -57,8 +57,16 @@ jobs:
             ${{ runner.temp }}/email.png
             ${{ runner.temp }}/bell-*.png
             ${{ runner.temp }}/bells.mp4
+            ${{ runner.temp }}/input-*.log
             ${{ runner.temp }}/QuasarPreview*.ips
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Quasar-simulator-app
+          path: ${{ runner.temp }}/QuasarPreview-simulator.zip
+          compression-level: 0
+          retention-days: 3
       - name: Compile for a physical iPhone without signing
         run: |
           set -o pipefail
@@ -95,3 +103,9 @@ jobs:
           path: mobile/Quasar-SideStore.ipa
           if-no-files-found: error
           retention-days: 7
+      - name: Require email and unattended Live Activity checks
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/lock-check-passed" ]]; then
+            echo "::error::The simulator did not verify the email form and all five Lock Screen states."
+            exit 1
+          fi

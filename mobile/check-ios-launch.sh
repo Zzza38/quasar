@@ -2,10 +2,11 @@
 set -euo pipefail
 
 device=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 devices = json.load(sys.stdin)["devices"]
-print(next(d["udid"] for runtime, group in devices.items() if ".iOS-" in runtime
-           for d in group if d["name"].startswith("iPhone")))
+ios = sorted((runtime for runtime in devices if ".iOS-" in runtime),
+             key=lambda name: tuple(map(int, re.findall(r"\d+", name.split(".iOS-")[1]))), reverse=True)
+print(next(d["udid"] for runtime in ios for d in devices[runtime] if d["name"].startswith("iPhone")))
 ')
 xcrun swiftc modules/quasar-live/apple/BellSchedule.swift live/check-schedule.swift -o "$RUNNER_TEMP/check-schedule"
 "$RUNNER_TEMP/check-schedule"
@@ -32,7 +33,12 @@ test -x "$app/PlugIns/QuasarActivity.appex/QuasarActivity"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = \
   "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/PlugIns/QuasarActivity.appex/Info.plist")"
 test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true
+# Save the unmodified simulator binary before installing. The simulator's
+# data container and the test schedule aren't part of this archive.
+ditto -c -k --norsrc --keepParent "$app" "$RUNNER_TEMP/QuasarPreview-simulator.zip"
 xcrun simctl bootstatus "$device" -b
+open -g "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$device" || true
+xcrun simctl list devices booted
 launch_log="$RUNNER_TEMP/quasar-launch.log"
 cleanup() {
   if [[ -f "$launch_log" ]]; then tail -100 "$launch_log"; fi
@@ -52,7 +58,13 @@ for attempt in 1 2 3 4 5; do
     break
   fi
   if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/login.png" Google Apple email '!Algebra' '!sample'; then
-    bash live/check-lock.sh "$device"
+    # Preserve both IPAs if an interaction fails. The final workflow step
+    # still fails this same job unless the whole screen check passed.
+    if bash live/check-lock.sh "$device"; then
+      touch "$RUNNER_TEMP/lock-check-passed"
+    else
+      echo "::warning::Simulator interactions failed. See the screenshots and input logs."
+    fi
     exit 0
   fi
 done
