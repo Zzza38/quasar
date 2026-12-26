@@ -58,6 +58,7 @@ jobs:
             ${{ runner.temp }}/bell-*.png
             ${{ runner.temp }}/bells.mp4
             ${{ runner.temp }}/input-*.log
+            ${{ runner.temp }}/lock-check.log
             ${{ runner.temp }}/QuasarPreview*.ips
           retention-days: 7
       - uses: actions/upload-artifact@v4
@@ -106,6 +107,7 @@ jobs:
       - name: Require email and unattended Live Activity checks
         run: |
           if [[ ! -f "$RUNNER_TEMP/lock-check-passed" ]]; then
+            if [[ -f "$RUNNER_TEMP/lock-check.log" ]]; then tail -50 "$RUNNER_TEMP/lock-check.log"; fi
             echo "::error::The simulator did not verify the email form and all five Lock Screen states."
             exit 1
           fi

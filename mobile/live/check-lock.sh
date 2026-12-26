@@ -6,9 +6,13 @@ bundle=com.getquasarapp.preview
 output=${RUNNER_TEMP:?}
 verify="$output/verify-launch"
 mkdir -p "$output/axe"
-archive=AXe-macOS-v2.3.0-universal.tar.gz
-curl --retry 3 --max-time 60 -fsSL "https://github.com/cameroncooke/AXe/releases/download/v2.3.0/$archive" -o "$output/$archive"
-echo "30ce35792b98bf65374383ff68c764a55241402b4948f8bf660b156ddcb0357a  $output/$archive" | shasum -a 256 -c -
+# AXe 2.3 rejects hardware buttons when a hosted simulator takes over a
+# second to refresh its display. 1.8 sends the button event directly to
+# the selected simulator. Confirm what actually happened from screenshots.
+version=v1.8.0
+archive=AXe-macOS-$version-universal.tar.gz
+curl --retry 3 --max-time 60 -fsSL "https://github.com/cameroncooke/AXe/releases/download/$version/$archive" -o "$output/$archive"
+echo "7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834  $output/$archive" | shasum -a 256 -c -
 tar -xzf "$output/$archive" -C "$output/axe"
 axe=$(find "$output/axe" -type f -name axe -print | sed -n '1p')
 test -x "$axe"
@@ -17,20 +21,12 @@ capture() {
   xcrun simctl io "$device" screenshot "$output/$1.png"
 }
 
-# Cold simulators can refuse the first input or time out acquiring the
-# accessibility tree. Use the visible control's exact location and log
-# the transport receipt. Never repeat a hardware press that may have landed.
+# Never repeat a hardware press that may have landed.
 send_input() {
-  local name=$1 log attempt
+  local log="$output/input-$1.log"
   shift
-  for attempt in 1 2 3; do
-    log="$output/input-$name-$attempt.log"
-    if "$axe" "$@" --udid "$device" --verbose >"$log" 2>&1; then return 0; fi
-    tail -20 "$log"
-    grep -qi 'no input was sent' "$log" || return 1
-    sleep 2
-  done
-  return 1
+  echo "Simulator input: $*" | tee "$log"
+  "$axe" "$@" --udid "$device" 2>&1 | tee -a "$log"
 }
 tap_visible() {
   local point x y
@@ -66,14 +62,21 @@ def period(title, room, color, start, end):
     return dict(title=title, room=room, color=color, start=now+start, end=now+end,
                 startsAt=label(start), endsAt=label(end))
 print(json.dumps(dict(sample=False, periods=[
-    period("Algebra", "Room 101", "#1179ac", -90, 60),
-    period("English", "Room 204", "#4f46e5", 85, 110),
-    period("Lunch", "Cafeteria", "#137353", 110, 135),
+    period("Algebra", "Room 101", "#1179ac", -90, 90),
+    period("English", "Room 204", "#4f46e5", 120, 150),
+    period("Lunch", "Cafeteria", "#137353", 150, 180),
 ])))
 PY
 )
 SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch "$device" "$bundle"
-sleep 6
+# Wait for the signed-out React tree to mount and request the activity.
+# A returned PID can still mean the app is on its launch screen.
+for attempt in 1 2 3; do
+  sleep 4
+  capture bell-launch
+  if "$verify" "$output/bell-launch.png" Google Apple email; then break; fi
+done
+sleep 2
 send_input lock button lock
 sleep 2
 send_input home button home
@@ -102,13 +105,14 @@ trap finish_recording EXIT
 capture_at() {
   local delay=$((start + $1 - $(date +%s)))
   if (( delay > 0 )); then sleep "$delay"; fi
+  echo "Capturing $2 at $(( $(date +%s) - start )) seconds"
   capture "bell-$2"
 }
-capture_at 38 current
-capture_at 68 passing
-capture_at 93 next
-capture_at 118 adjacent
-capture_at 143 finished
+capture_at 55 current
+capture_at 100 passing
+capture_at 130 next
+capture_at 160 adjacent
+capture_at 190 finished
 trap - EXIT
 finish_recording
 

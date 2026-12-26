@@ -60,7 +60,7 @@ for attempt in 1 2 3 4 5; do
   if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/login.png" Google Apple email '!Algebra' '!sample'; then
     # Preserve both IPAs if an interaction fails. The final workflow step
     # still fails this same job unless the whole screen check passed.
-    if bash live/check-lock.sh "$device"; then
+    if bash live/check-lock.sh "$device" 2>&1 | tee "$RUNNER_TEMP/lock-check.log"; then
       touch "$RUNNER_TEMP/lock-check-passed"
     else
       echo "::warning::Simulator interactions failed. See the screenshots and input logs."
