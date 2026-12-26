@@ -57,8 +57,10 @@ export function SignIn({ busy, error, reconnect, clearError, run, accept, retry,
   const [code, setCode] = useState('');
   const [working, setWorking] = useState('');
   const main = step === 'login' || reconnect;
-  const radius = Math.min(width * .61, height * .285, 290);
-  const center = main ? Math.max(148, Math.min(height * .258, 287)) : height < 700 ? 77 : 105;
+  const safeWidth = width - insets.left - insets.right;
+  const safeHeight = height - insets.top - insets.bottom;
+  const radius = Math.min(safeWidth * .61, safeHeight * .285, 290);
+  const center = main ? Math.max(148, Math.min(safeHeight * .258, 287)) : Math.max(77, Math.min(safeHeight * .122, 105));
   const artWidth = main ? radius * 2 : center * 2.55;
   const switchTo = (next: Step) => {
     setStep(next);
@@ -112,15 +114,20 @@ export function SignIn({ busy, error, reconnect, clearError, run, accept, retry,
   const action = step === 'email' ? 'Send code' : step === 'pair' ? 'Connect account' : 'Verify and continue';
   const submitForm = () => { if (valid) submit(action, step === 'email' ? send : finish); };
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+    {/* Keep the scroll viewport below the camera even when the keyboard scrolls a field into view. */}
+    <ScrollView testID="sign-in-viewport" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+      contentInsetAdjustmentBehavior="never"
+      style={{ marginTop: insets.top, marginLeft: insets.left, marginRight: insets.right }}
       contentContainerStyle={[styles.content, { paddingBottom: Math.max(22, insets.bottom + 10) }]}>
-      <View pointerEvents="none" style={[styles.art, { width: artWidth, top: center - artWidth / 2 }]}>
-        <Image source={require('./assets/orbit.jpg')} accessible={false} fadeDuration={0} style={{ width: artWidth, height: artWidth }} />
-        {artWidth <= width && <LinearGradient colors={[sky, '#080a1100', '#080a1100', sky]}
+      <View testID="sign-in-artwork" pointerEvents="none" style={[styles.art, { width: artWidth, height: center + artWidth / 2 }]}>
+        <Image source={require('./assets/orbit.jpg')} accessible={false} fadeDuration={0}
+          style={{ position: 'absolute', bottom: 0, width: artWidth, height: artWidth }} />
+        {artWidth <= safeWidth && <LinearGradient colors={[sky, '#080a1100', '#080a1100', sky]}
           locations={[0, .2, .8, 1]} start={{ x: 0, y: .5 }} end={{ x: 1, y: .5 }} style={StyleSheet.absoluteFill} />}
+        {insets.top > 0 && <LinearGradient colors={[sky, '#080a1100']} style={{ height: center * .3 }} />}
       </View>
       {!main && <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" disabled={busy} onPress={() => switchTo('login')}
-        style={[styles.back, { top: Math.max(insets.top, 20) }]}><ArrowLeft size={22} color={light} /></Pressable>}
+        style={[styles.back, { top: Math.max(0, 20 - insets.top) }]}><ArrowLeft size={22} color={light} /></Pressable>}
       <View style={{ height: center * 2, justifyContent: 'center', marginBottom: main ? -center * .31 : -10 }}>
         <QuasarMark size={main ? Math.min(radius * .49, 124) : 65} />
       </View>
@@ -170,7 +177,7 @@ export function SignIn({ busy, error, reconnect, clearError, run, accept, retry,
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: sky },
   content: { flexGrow: 1, alignItems: 'center', overflow: 'hidden' },
-  art: { position: 'absolute', alignSelf: 'center' },
+  art: { position: 'absolute', top: 0, alignSelf: 'center', overflow: 'hidden' },
   back: { position: 'absolute', left: 16, width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   text: { gap: 5, alignItems: 'center', maxWidth: 450, paddingHorizontal: 24 },
   brand: { fontFamily: 'Extra', fontSize: 52, letterSpacing: -2.7, lineHeight: 63, color: light, textAlign: 'center' },

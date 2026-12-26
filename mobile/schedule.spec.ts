@@ -308,6 +308,59 @@ test('production opens on sign-in without sample data or tabs', async ({ page },
   expect(errors).toEqual([]);
 });
 
+test('the camera cutout stays clear throughout sign-in', async ({ page }, info) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.route('https://getquasarapp.com/api/**', route => route.fulfill({
+    json: { challenge: 'inbox' },
+    headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' },
+  }));
+  await page.goto('https://preview.test/');
+  const viewport = page.getByTestId('sign-in-viewport');
+  const art = page.getByTestId('sign-in-artwork');
+  const back = page.getByRole('button', { name: 'Back to sign in' });
+  const tap = (name: string) => page.getByRole('button', { name, exact: true }).tap();
+  await expect(art).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
+  // Supply the same insets a native device reports to the safe-area provider.
+  // Only its hidden measurement element gets the simulated padding.
+  async function setInsets(top: number, side: number, bottom: number) {
+    await page.addStyleTag({ content: `div[style*="safe-area-inset-top"] {
+      padding: ${top}px ${side}px ${bottom}px !important; transition: none !important;
+    }` });
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    // A focused field may scroll its contents on rotation. The viewport
+    // itself must always stay inside the cutout and both side insets.
+    await expect.poll(() => viewport.boundingBox()).toMatchObject({
+      x: side, y: top, width: page.viewportSize()!.width - 2 * side,
+    });
+  }
+  async function checkScreen(name: string) {
+    expect((await art.boundingBox())!.y).toBeGreaterThanOrEqual(62);
+    if (name !== 'login') expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(62);
+    await page.screenshot({ path: info.outputPath(name + '.png') });
+  }
+  await setInsets(47, 0, 34);
+  await setInsets(62, 0, 34);
+  await checkScreen('login');
+  await tap('Continue with email');
+  await expect(page.getByLabel('Email address')).toBeFocused();
+  await checkScreen('email');
+  await page.getByLabel('Email address').fill('student@example.org');
+  await tap('Send code');
+  await expect(page.getByLabel('Verification code')).toBeFocused();
+  await checkScreen('verification');
+  await back.tap();
+  await tap('Use a sign-in code');
+  await checkScreen('pair');
+  await page.setViewportSize({ width: 874, height: 402 });
+  await setInsets(0, 62, 21);
+  await expect.poll(async () => (await back.boundingBox())!.x).toBeGreaterThanOrEqual(62);
+  await page.screenshot({ path: info.outputPath('landscape.png') });
+  await back.tap();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+});
+
 test('email, verification and connection errors stay on the signed-out screen', async ({ page }, info) => {
   const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,authorization' };
   const email = 'student@example.org';
