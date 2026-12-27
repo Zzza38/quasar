@@ -32,6 +32,7 @@ private struct ScheduleEntry: TimelineEntry {
   let state: BellState?
   var hasGroup = true
   var upcomingLabel: String?
+  var nextDay: NextSchoolDay?
 }
 
 private struct ScheduleProvider: TimelineProvider {
@@ -44,8 +45,8 @@ private struct ScheduleProvider: TimelineProvider {
     let now = Date()
     let shared = ScheduleStore.shared
     let schedule = shared.flatMap(ScheduleStore.read)
-    completion(ScheduleEntry(date: now, state: schedule?.state(at: now),
-                             hasGroup: shared != nil, upcomingLabel: schedule?.displayDate(at: now)))
+    completion(ScheduleEntry(date: now, state: schedule?.state(at: now), hasGroup: shared != nil,
+                             upcomingLabel: schedule?.displayDate(at: now), nextDay: schedule?.preview(at: now)))
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
@@ -55,7 +56,7 @@ private struct ScheduleProvider: TimelineProvider {
     let dates = [now] + (schedule?.changes(after: now) ?? [])
     let entries = dates.map { date in
       ScheduleEntry(date: date, state: schedule?.state(at: date), hasGroup: shared != nil,
-                    upcomingLabel: schedule?.displayDate(at: date))
+                    upcomingLabel: schedule?.displayDate(at: date), nextDay: schedule?.preview(at: date))
     }
     // Quasar explicitly reloads the widget when the user syncs, jumps or signs out.
     completion(Timeline(entries: entries, policy: .never))
@@ -109,6 +110,18 @@ private struct ScheduleView: View {
               .padding(.vertical, 4)
               .background { RoundedRectangle(cornerRadius: 8).fill(state.footerTint).padding(.horizontal, -8) }
           }
+        }
+      } else if let day = entry.nextDay {
+        if family == .accessoryRectangular {
+          Text(day.title).font(.headline)
+          Text(day.dateLabel + " · " + day.startsAt).font(.caption)
+        } else {
+          Text("NEXT SCHOOL DAY").font(.caption2.bold()).tracking(1)
+          Text(day.title).font(.title2.bold())
+          if !day.room.isEmpty { Text(day.room).font(.subheadline) }
+          Spacer(minLength: 1)
+          Text(day.dateLabel).font(.caption)
+          Text(day.startsAt).font(.headline)
         }
       } else {
         QuasarBrand()

@@ -37,6 +37,14 @@ if locating {
 let text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
 let screen = normalized(text)
 for term in CommandLine.arguments.dropFirst(2) {
+  if term == "--lock-clock" {
+    let clock = observations.contains { line in
+      guard line.boundingBox.midY > 0.65, let value = line.topCandidates(1).first?.string else { return false }
+      return value.range(of: #"[0-9]{1,2}:[0-5][0-9]"#, options: .regularExpression) != nil
+    }
+    guard clock else { print("No Lock Screen clock found in \(image.lastPathComponent)."); exit(1) }
+    continue
+  }
   if term.hasPrefix("--timer-gap="), let gap = Int(term.dropFirst("--timer-gap=".count)) {
     // Read both timers from the same frame. Ignore the system clock at the top.
     let pattern = try NSRegularExpression(pattern: #"([0-9]+):([0-5][0-9])"#)

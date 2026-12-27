@@ -52,20 +52,26 @@ if ! "$verify" "$output/email.png" 'Send code'; then
 fi
 xcrun simctl terminate "$device" "$bundle"
 
-# A cold hosted simulator has taken 168 seconds to launch, lock and accept
+# A cold hosted simulator has taken 225 seconds to launch, lock and accept
 # permission. Give it time before the first bell, outside the recording.
-first_bell=300
+first_bell=330
 phase=45
 start=$(date +%s)
 schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
 import datetime as dt, json, sys
 now, bell, phase = map(int, sys.argv[1:])
 def label(t):
-    return dt.datetime.fromtimestamp(now + t).strftime("%I:%M %p")
+    return dt.datetime.fromtimestamp(now + t).strftime("%-I:%M %p")
 def period(title, room, color, start, end):
     return dict(title=title, room=room, color=color, start=now+start, end=now+end,
                 startsAt=label(start), endsAt=label(end))
-print(json.dumps(dict(sample=False, periods=[
+morning = dt.datetime.fromtimestamp(now + bell + 3 * phase) + dt.timedelta(days=1)
+while morning.weekday() >= 5:
+    morning += dt.timedelta(days=1)
+morning = morning.replace(hour=8, minute=0, second=0, microsecond=0)
+next_day = dict(dateLabel=morning.strftime("%A, %b %-d"), title="Physics", room="Room 303",
+                start=int(morning.timestamp()), startsAt="8:00 AM")
+print(json.dumps(dict(sample=False, nextDay=next_day, periods=[
     period("Algebra", "Room 101", "#1179ac", -90, bell),
     period("English", "Room 204", "#4f46e5", bell + phase, bell + 2 * phase),
     period("Lunch", "Cafeteria", "#137353", bell + 2 * phase, bell + 3 * phase),
@@ -95,8 +101,9 @@ wait_until() {
 }
 
 echo "Lock Screen setup took $(( $(date +%s) - start )) seconds. First bell at ${first_bell}s, then every ${phase}s."
-# A continuous recording also shows the transition between OCR checkpoints.
-wait_until $((first_bell - 55))
+# Leave time for a slow recorder launch. Avoid other simulator I/O until
+# the recording is complete, including all five screenshot requests.
+wait_until $((first_bell - 95))
 xcrun simctl io "$device" recordVideo --codec=h264 "$output/bells.mp4" &
 recording=$!
 finish_recording() {
@@ -111,31 +118,25 @@ finish_recording() {
 }
 trap finish_recording EXIT
 
-# Don't launch, tap or wake the app between captures. Run Vision afterwards
-# so a slow recognition pass can't push a capture past the following bell.
-capture_at() {
-  wait_until "$1"
-  local before=$(( $(date +%s) - start ))
-  capture "bell-$2"
-  local after=$(( $(date +%s) - start ))
-  echo "Captured $2 between ${before}s and ${after}s (target ${1}s)"
-  if [[ -n "${3:-}" ]] && (( after >= $3 )); then
-    echo "::warning::The simulator did not finish capturing $2 before the bell at ${3}s."
-  fi
-}
-capture_at $((first_bell - 35)) current "$first_bell"
-capture_at $((first_bell + 15)) passing $((first_bell + phase))
-capture_at $((first_bell + phase + 15)) next $((first_bell + 2 * phase))
-capture_at $((first_bell + 2 * phase + 15)) adjacent $((first_bell + 3 * phase))
-capture_at $((first_bell + 3 * phase + 15)) finished
+wait_until $((first_bell + 3 * phase + 22))
+elapsed=$(( $(date +%s) - start - first_bell ))
 trap - EXIT
 finish_recording
+"$output/capture-bells" "$output/bells.mp4" "$elapsed" "$phase"
+lunch=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["periods"][-1]["startsAt"])' <<< "$schedule")
+next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["dateLabel"])' <<< "$schedule")
 
 # Check the outgoing class is gone, since the next class was already in
 # the previous card's footer. Report every mismatch in the same run.
 "$verify" "$output/bell-current.png" Algebra English 'ENDS IN' "--timer-gap=$phase" || result=1
 "$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' "--timer-gap=$phase" || result=1
-"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' --timer-gap=0 || result=1
+"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' "$lunch" || result=1
 "$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' || result=1
-"$verify" "$output/bell-finished.png" "School's out" '!Lunch' || result=1
+# The simulator can suspend the app past the final bell. Only accept a
+# verified dismissal on a visible Lock Screen or the actual next-day card.
+if "$verify" "$output/bell-finished.png" --lock-clock '!Quasar' '!Physics' '!Lunch' '!Next school day' '!Open Quasar' "!School's out"; then
+  echo "Live Activity dismissed after the final bell."
+else
+  "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day" 'Room 303' '8:00 AM' '!Lunch' "!School's out" || result=1
+fi
 exit "$result"

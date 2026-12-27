@@ -20,13 +20,15 @@ Choose Line, Block or Split in Account to change how the Now card shows the next
 
 On Today, tap Start Live Activity and allow Quasar on the Lock Screen. Class names and rooms can be visible while locked. Tap End Live Activity on Today to stop sharing them.
 
-Quasar sends the remaining bells to iOS. The card uses system timers to move through classes and passing time without a refresh button. A Live Activity can hold up to 16 periods, fewer with unusually long names or rooms. Reopen Quasar to sync schedule edits or load more classes. The Dynamic Island shows a small sparkle and countdown.
+Quasar sends the remaining bells to iOS. The card moves through classes and passing time without a refresh button. When one class ends as the next begins, the top timer counts down to that bell and the bottom row shows the next start time. Separate bells have separate countdowns. The last class has no bottom row. A Live Activity can hold up to 16 periods, fewer with unusually long names or rooms. Reopen Quasar to sync schedule edits or load more classes. The Dynamic Island shows a small sparkle and countdown.
+
+Quasar ends the activity at the last bell while the app is running. It also requests a background refresh for that time. [iOS decides when the refresh runs](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate), so a locked phone may keep the card until Quasar runs again. In the meantime the card shows the next school date, first class, room and start time when available. If the schedule did not sync or the preview did not fit, the card asks you to open Quasar. Tomorrow's schedule never starts a new activity on its own.
 
 On a paired Apple Watch with watchOS 11 or later and an iPhone with iOS 18 or later, the Smart Stack can show a compact version of the Live Activity. It includes the class, room and countdown. The phone sends the activity to the watch.
 
 ## Schedule widgets
 
-Open Quasar once, then add the Class schedule widget to the Home Screen in either size, or choose the rectangular Lock Screen widget. The medium widget also shows the following period. Quasar gives WidgetKit a timeline of class starts, breaks and ends. A sync after school can load the next school day. Open Quasar to fetch another day or any changes.
+Open Quasar once, then add the Class schedule widget to the Home Screen in either size, or choose the rectangular Lock Screen widget. The medium widget also shows the following period. Quasar gives WidgetKit a timeline of class starts, breaks and ends. After the last bell, the widget and Watch can show a saved preview of the next school day, even offline. The preview expires when that first class starts. Open Quasar after school to load the full next day.
 
 The app shares only display information with the widget, including class names, rooms, colors and times. Signing out removes the account schedule. Ending a Live Activity leaves the widget in place. The widget needs a shared App Group, and a signer that drops this permission can leave the widget unavailable.
 
@@ -43,7 +45,7 @@ To run the companion in Xcode, use a fresh generated project. Run `pnpm prebuild
 Run commands in this directory with Node 24 and pnpm 12. The web app keeps its own npm lockfile.
 
 - `pnpm install --frozen-lockfile` installs the mobile dependencies.
-- `pnpm check` checks the types.
+- `pnpm check` checks the types and tests the next school date across weekends, daylight saving time, school closures and personal adjustments.
 - `pnpm bundle` exports iOS and Android Hermes bundles into the ignored dist directory. They require a native runtime.
 - `pnpm web:sample` produces a separate test export with a simulated day. `pnpm web`, `pnpm bundle` and `pnpm prebuild:ios` clear this fixture before generating release files.
 - Follow the repository preview rules before starting Metro. Set DATABASE_PATH to the private snapshot outside this directory. Set EXPO_PACKAGER_PROXY_URL to the private Tailscale HTTPS origin and run `pnpm start --port 8187` with the matching port. Open that origin with the exps:// scheme in Expo Go.
@@ -66,4 +68,6 @@ The Expo template registers its Swift scene delegate as `@objc(SceneDelegate)`. 
 
 The macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. The simulator stays locked through passing time, a class change, an adjacent period and the last bell.
 
-The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. Quasar-simulator-app contains the simulator build for reproducing failures on a compatible Mac. Once the login screen passes, the job packages both phone downloads even if a later interaction fails. The job only passes when the email form and all five Lock Screen states pass. SideStore signing and installation still need a physical device.
+The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job extracts five Lock Screen frames from that recording so slow screenshot requests can't skip a class. It checks the countdown gaps, the shared bell's start time, the last class and either dismissal or the next school day on the locked phone.
+
+Quasar-simulator-app contains the simulator build for reproducing failures on a compatible Mac. Once the login screen passes, the job packages both phone downloads even if a later interaction fails. The job only passes when the email form and all five Lock Screen states pass. SideStore signing and installation still need a physical device.

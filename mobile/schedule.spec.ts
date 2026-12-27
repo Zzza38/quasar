@@ -169,14 +169,15 @@ async function connectSchoolDay(page: Page, future = false) {
     { periodId: 'a', slotId: 'one', label: 'Period A', start: '08:00', end: '09:00' },
     { periodId: 'b', slotId: 'two', label: 'Period B', start: '09:10', end: '10:10' },
   ];
-  const day = () => ({
-    date: '2026-09-08', dateLabel: 'Tuesday, Sep 8, 2026', cycleDayLabel: 'Day 1', issues: [], closed: false,
+  const day = (date = '2026-09-08') => ({
+    date, dateLabel: date === '2026-09-08' ? 'Tuesday, Sep 8, 2026' : 'Wednesday, Sep 9, 2026', cycleDayLabel: 'Day 1', issues: [], closed: false,
     periods: slots.map(s => ({
-      ...s, kind: 'class', startAt: '2026-09-08T' + s.start + ':00-04:00', endAt: '2026-09-08T' + s.end + ':00-04:00',
+      ...s, kind: 'class', startAt: date + 'T' + s.start + ':00-04:00', endAt: date + 'T' + s.end + ':00-04:00',
       class: classes.find(c => c.id === base.data.assignments[s.periodId]), free: base.data.freePeriods.includes(s.periodId),
     })),
   });
   let failNext = false;
+  let afterBell = false;
   await page.route('https://getquasarapp.com/**', async route => {
     const req = route.request();
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
@@ -187,7 +188,7 @@ async function connectSchoolDay(page: Page, future = false) {
     expect(req.headers().authorization).toBe('Bearer fixture');
     if (body.action === 'workspace') return reply({
       user, today: future ? { ...day(), date: '2026-09-06', dateLabel: 'Sunday, Sep 6, 2026', closed: true, periods: [] } : day(),
-      selected: body.date === '2026-09-08' ? day() : null, upcoming: future ? day() : null,
+      selected: body.date === '2026-09-08' ? day() : null, upcoming: future ? day() : afterBell ? day('2026-09-09') : null,
       periods: slots.map(s => ({ id: s.periodId, label: s.label, kind: 'class' })),
       school: { name: 'Test High' }, localTime: '08:30', personal: base.data, base, tasks: [], betas: [],
       status: { auto: true, manual: null, rules: {} }, unread: 0,
@@ -214,8 +215,20 @@ async function connectSchoolDay(page: Page, future = false) {
   await page.getByLabel('Sign-in code').fill('fixture-only');
   await tap('Connect account');
   await expect(page.getByText('Good morning, Casey')).toBeVisible();
-  return { tap, base, user, conflict: () => { failNext = true; } };
+  return { tap, base, user, conflict: () => { failNext = true; }, endDay: () => { afterBell = true; } };
 }
+
+test('the last bell loads the next school day without waiting for the minute refresh', async ({ page }) => {
+  const { endDay } = await connectSchoolDay(page);
+  await page.clock.setSystemTime(new Date('2026-09-08T14:09:55Z'));
+  await page.clock.fastForward(1000);
+  await expect(page.getByText('Last period of the day')).toBeVisible();
+  endDay();
+  await page.clock.fastForward(5000);
+  await expect(page.getByText('Wednesday, Sep 9, 2026 at 8:00 AM')).toBeVisible();
+  await expect(page.getByText("School's out")).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Toggle countdown precision' })).toHaveCount(0);
+});
 
 test('Now card follows the account style, tap precision and passing time', async ({ page }, info) => {
   const { tap, user } = await connectSchoolDay(page);

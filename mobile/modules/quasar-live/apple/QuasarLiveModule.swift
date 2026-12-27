@@ -34,17 +34,28 @@ public class QuasarLiveModule: Module {
     AsyncFunction("stop") {
       await Self.stop()
     }
+
+    // On cold launch or resume, don't wait for a successful network refresh.
+    OnCreate {
+      Task { await FinalBell.dismissExpired() }
+    }
+
+    OnAppEntersForeground {
+      Task { await FinalBell.dismissExpired() }
+    }
   }
 
   private static func stop() async {
+    await FinalBell.cancel()
     for activity in Countdown.activities { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
   private static func update(_ schedule: BellSchedule?, start: Bool) async throws -> Bool {
-    guard let state = schedule?.liveState(at: Date()) else {
+    guard let state = schedule?.liveState(at: Date()), let end = state.dismissalDate else {
       await stop()
       return false
     }
+    await FinalBell.dismissExpired()
     let content = ActivityContent(state: state, staleDate: state.staleDate)
     if let activity = Countdown.activities.first {
       if activity.content.state != state || activity.content.staleDate != state.staleDate || activity.activityState == .stale {
@@ -56,6 +67,7 @@ public class QuasarLiveModule: Module {
     } else {
       return false
     }
+    await FinalBell.schedule(end)
     return true
   }
 }

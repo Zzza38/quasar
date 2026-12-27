@@ -14,7 +14,7 @@
     "ios": {
       "bundleIdentifier": "com.getquasarapp.preview",
       "supportsTablet": false,
-      "buildNumber": "9",
+      "buildNumber": "10",
       "infoPlist": {
         "UIStatusBarHidden": true,
         "UIApplicationSceneManifest": {

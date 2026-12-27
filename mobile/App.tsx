@@ -18,6 +18,7 @@ import ListChecks from 'lucide-react-native/icons/list-checks';
 import Users from 'lucide-react-native/icons/users';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useLiveActivity, endLiveActivity } from './LiveButton';
+import { useFollowingDay } from './useFollowingDay';
 import { atTime, day as sample } from './demo';
 import { nowSplit, type NowCardStyle } from './generated/now-split';
 import { SplitCard } from './SplitCard';
@@ -40,7 +41,9 @@ function Brand() {
   </Svg>;
 }
 
-function livePayload(day: Day, offset: number, isSample: boolean, upcomingLabel?: string) {
+type FollowingDay = ReturnType<typeof useFollowingDay>;
+
+function livePayload(day: Day, offset: number, isSample: boolean, upcomingLabel?: string, following?: FollowingDay) {
   // Keep school-local labels, but anchor the demo's countdown to the real clock.
   const periods = day.periods.map(p => ({
     title: Array.from(name(p)).slice(0, 80).join(''),
@@ -51,14 +54,30 @@ function livePayload(day: Day, offset: number, isSample: boolean, upcomingLabel?
     startsAt: formatTime(p.start),
     endsAt: formatTime(p.end),
   }));
-  return JSON.stringify({ sample: isSample, periods, upcomingLabel: upcomingLabel?.replace(/, \d{4}$/, '') });
+  const nextDay = following && {
+    dateLabel: following.dateLabel,
+    title: Array.from(name(following.first)).slice(0, 80).join(''),
+    room: Array.from(room(following.first)).slice(0, 48).join(''),
+    start: Date.parse(following.first.startAt) / 1000,
+    startsAt: formatTime(following.first.start),
+  };
+  return JSON.stringify({ sample: isSample, periods, upcomingLabel: upcomingLabel?.replace(/, \d{4}$/, ''), nextDay });
 }
 
-function NowCard({ now, day, style, future, children }: {
-  now: number; day: Day; style: NowCardStyle; future: boolean; children: React.ReactNode;
+function NowCard({ now, day, style, future, following, children }: {
+  now: number; day: Day; style: NowCardStyle; future: boolean; following?: FollowingDay; children: React.ReactNode;
 }) {
   const [seconds, setSeconds] = useState(false);
   const current = atTime(now, day);
+  if (!current && following && Date.parse(following.first.startAt) > now) {
+    // The full next day may still be loading or the phone may be offline.
+    const { first, dateLabel } = following;
+    return <View style={{ backgroundColor: heroBase(color(first)), borderRadius: 24, padding: 20, gap: 8 }}>
+      <Text style={s.label}>NEXT SCHOOL DAY</Text>
+      <Text style={s.lesson}>{name(first)}</Text>
+      <Text style={s.meta}>{[dateLabel + ' at ' + formatTime(first.start), room(first)].filter(Boolean).join(' · ')}</Text>
+    </View>;
+  }
   if (!current) return <Text style={s.heading}>School's out</Text>;
   const { period, active, index, minutes, progress } = current;
   const next = day.periods[index + 1];
@@ -213,12 +232,18 @@ function Today() {
   const now = clock + (workspace ? 0 : offset);
   const day = workspace?.upcoming ?? workspace?.today ?? sample;
   const current = day ? atTime(now, day) : null;
+  const following = useFollowingDay(token, workspace);
+  const finishedToday = !!workspace?.today.periods.length && !workspace.upcoming && !current;
+  useEffect(() => {
+    // Ask for the full next day at the bell instead of waiting for the minute poll.
+    if (finishedToday && token) void run(async () => {}, true, true);
+  }, [finishedToday, token]);
   const payload = useMemo(() => {
     if (Platform.OS !== 'ios' || restoring || (token && !workspace)) return undefined;
-    if (!day || !current) return null;
-    return livePayload(day, workspace ? 0 : offset, !workspace, workspace?.upcoming?.dateLabel);
-  }, [restoring, token, workspace, day, offset, !!current]);
-  const activity = useLiveActivity(payload, current?.active ? current.period.endAt : current?.period.startAt, !!workspace?.upcoming);
+    if (!day || (!current && !following)) return null;
+    return livePayload(day, workspace ? 0 : offset, !workspace, workspace?.upcoming?.dateLabel, following);
+  }, [restoring, token, workspace, day, offset, !!current, following]);
+  const activity = useLiveActivity(payload, current?.active ? current.period.endAt : current?.period.startAt, !current || !!workspace?.upcoming);
   const tasks = workspace?.tasks.filter(e => !e.data.completed) ?? [];
   const overdue = tasks.filter(({ data: t }) => t.dueDate && workspace && (t.dueDate < workspace.today.date || (t.dueDate === workspace.today.date && t.dueTime && t.dueTime < workspace.localTime)));
   const due = tasks.filter(e => e.data.dueDate === workspace?.today.date);
@@ -272,7 +297,7 @@ function Today() {
           <Text style={s.heading}>Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {workspace?.user.displayName || (workspace ? 'there' : 'Alex')}</Text>
           <View style={[s.row, s.chip]}><Layers size={14} color={accent} /><Text style={[s.small, { color: accent }]}>{workspace?.upcoming ? 'Next: ' : ''}{day.closed ? 'No school today' : day.cycleDayLabel}</Text></View>
         </View>
-        <NowCard now={now} day={day} future={!!workspace?.upcoming}
+        <NowCard now={now} day={day} future={!!workspace?.upcoming} following={following}
           style={workspace?.user.nowCard ?? (workspace?.user.nowSplit ? 'split' : 'block')}>{activity}</NowCard>
         {workspace && !workspace.school && <Action onPress={() => open('School')}>Choose your school</Action>}
         <View style={[s.row, { gap: 12 }]}>

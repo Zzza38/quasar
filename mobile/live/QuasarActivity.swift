@@ -47,7 +47,7 @@ private struct BellCards<Content: View>: View {
     }
     // A visual mask alone would let VoiceOver read every hidden panel twice.
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(state.lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")))
+    .accessibilityLabel(Text(state.accessibleSchedule(at: max(reference, .now))))
   }
 }
 
@@ -103,11 +103,17 @@ private struct LockFooter: View {
       Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
         .font(.subheadline.weight(.semibold))
       Spacer(minLength: 2)
-      // Relative dates round differently from SwiftUI's timer.
-      HStack(spacing: 3) {
-        Text("in")
-        Text(widthSample).monospacedDigit().hidden()
-          .overlay { Countdown(state: scene, endingAt: next.startDate) }
+      Group {
+        if next.startDate == scene.deadline {
+          // One bell needs one timer. iOS can repaint duplicate timers on separate frames.
+          Text(next.startsAt).monospacedDigit()
+        } else {
+          HStack(spacing: 3) {
+            Text("in")
+            Text(widthSample).monospacedDigit().hidden()
+              .overlay { Countdown(state: scene, endingAt: next.startDate) }
+          }
+        }
       }
       .font(.caption.weight(.semibold)).layoutPriority(1)
     }
@@ -134,6 +140,8 @@ private struct LockCard: View {
             Spacer()
             if let scene {
               Text(scene.active ? "ENDS IN" : "STARTS IN").font(.caption2.bold()).tracking(1)
+            } else if state.nextDay != nil {
+              Text("NEXT SCHOOL DAY").font(.caption2.bold()).tracking(1)
             }
           }
           if let scene {
@@ -150,8 +158,18 @@ private struct LockCard: View {
                 .progressViewStyle(.linear).labelsHidden().tint(.white)
                 .fixedSize(horizontal: false, vertical: true)
             }
+          } else if let day = state.nextDay {
+            HStack {
+              VStack(alignment: .leading, spacing: 3) {
+                Text(day.title).font(.title3.bold())
+                Text(day.detail).font(.subheadline)
+              }
+              Spacer(minLength: 4)
+              Text(day.startsAt).font(.title3.bold()).monospacedDigit().layoutPriority(1)
+            }
           } else {
-            Text(state.truncated == true ? "Open Quasar for more classes" : "School's out").font(.title3.bold())
+            Text(state.truncated == true ? "Open Quasar for more classes" : "Open Quasar for your next school day")
+              .font(.headline).lineLimit(2)
           }
         }
         .padding(.horizontal, 16)
@@ -190,8 +208,11 @@ private struct ActivityCard: View {
               Text(scene.active ? "Ends in" : "Starts in")
               Countdown(state: scene).bold()
             }.font(.caption)
+          } else if let day = state.nextDay {
+            Text(day.title).font(.headline)
+            Text(day.dateLabel + " · " + day.startsAt).font(.caption)
           } else {
-            Text(state.truncated == true ? "Open Quasar" : "School's out")
+            Text("Open Quasar")
           }
         }
         .lineLimit(1).minimumScaleFactor(0.7)
@@ -228,20 +249,21 @@ struct QuasarActivity: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           BellCards(state: state) { scene, _ in
-            Text(scene?.period.title ?? (state.truncated == true ? "Open Quasar" : "School's out"))
+            Text(scene?.period.title ?? state.nextDay?.title ?? "Open Quasar")
               .bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
           BellCards(state: state) { scene, _ in
             Group {
-              if let scene { Countdown(state: scene) } else { Text(" ") }
+              if let scene { Countdown(state: scene) } else { Text(state.nextDay?.startsAt ?? " ") }
             }.frame(width: 86).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
           BellCards(state: state) { scene, _ in
-            Text(scene?.next?.summary ?? " ").lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
+            Text(scene?.next?.summary ?? (scene == nil ? state.nextDay?.detail : nil) ?? " ")
+              .lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
           }
         }
       } compactLeading: {

@@ -89,9 +89,14 @@ private struct ScheduleView: View {
                 .accessibilityElement(children: .combine)
               }
             }
+          } else if let day = schedule?.preview(at: now) {
+            Text("NEXT SCHOOL DAY").font(.caption2.bold()).tracking(0.8)
+            Text(day.title).font(.title3.bold()).lineLimit(2)
+            if !day.room.isEmpty { Text(day.room).font(.caption).lineLimit(1) }
+            Text(day.dateLabel).font(.caption)
+            Text(day.startsAt).font(.headline)
           } else {
             Label("Quasar", systemImage: "sparkle.magnifyingglass").font(.headline)
-            if schedule != nil { Text("School's out").font(.title3.bold()) }
             Text("Open Quasar on your iPhone to sync your next school day.").font(.caption)
             Button("Try again", action: retry)
           }

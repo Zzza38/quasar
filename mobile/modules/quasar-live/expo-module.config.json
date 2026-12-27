@@ -2,6 +2,7 @@
   "platforms": ["apple"],
   "apple": {
     "modules": ["QuasarLiveModule"],
+    "appDelegateSubscribers": ["FinalBellSubscriber"],
     "podspecPath": "apple/QuasarLive.podspec"
   }
 }

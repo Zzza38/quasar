@@ -5,7 +5,7 @@
   "main": "index.ts",
   "scripts": {
     "start": "node prepare.mjs && expo start --go --localhost",
-    "check": "node prepare.mjs && tsc --noEmit",
+    "check": "node prepare.mjs && tsc --noEmit && tsx live/check-next-day.ts",
     "bundle": "node prepare.mjs && expo export --platform ios --platform android",
     "web": "node prepare.mjs && expo export --platform web --output-dir dist/web",
     "web:sample": "node prepare.mjs --sample && expo export --platform web --output-dir dist/sample",

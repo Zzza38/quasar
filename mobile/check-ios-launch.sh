@@ -22,6 +22,7 @@ fi
 
 # Keep the simulator off while the runner compiles both binaries.
 xcrun swiftc verify-launch.swift -o "$RUNNER_TEMP/verify-launch"
+xcrun swiftc live/capture-bells.swift -o "$RUNNER_TEMP/capture-bells"
 xcodebuild -workspace ios/QuasarPreview.xcworkspace \
   -scheme QuasarPreview -configuration Release \
   -destination "platform=iOS Simulator,id=$device" \

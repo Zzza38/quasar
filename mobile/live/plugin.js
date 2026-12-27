@@ -7,6 +7,11 @@ module.exports = config => {
   });
   withInfoPlist(config, config => {
     config.modResults.NSSupportsLiveActivities = true;
+    const plist = config.modResults;
+    plist.UIBackgroundModes = [...new Set([...(plist.UIBackgroundModes ?? []), 'fetch'])];
+    plist.BGTaskSchedulerPermittedIdentifiers = [...new Set([
+      ...(plist.BGTaskSchedulerPermittedIdentifiers ?? []), 'com.getquasarapp.preview.final-bell',
+    ])];
     return config;
   });
   return withPodfile(config, config => {

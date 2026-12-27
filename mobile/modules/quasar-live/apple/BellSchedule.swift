@@ -16,6 +16,19 @@ struct BellPeriod: Codable, Hashable {
   var summary: String { [title, room, startsAt].filter { !$0.isEmpty }.joined(separator: " · ") }
 }
 
+// A locked phone can keep displaying the card until iOS lets the app run.
+// This is a preview, never another period in today's activity.
+struct NextSchoolDay: Codable, Hashable {
+  let dateLabel: String
+  let title: String
+  let room: String
+  let start: Double
+  let startsAt: String
+
+  var startDate: Date { Date(timeIntervalSince1970: start) }
+  var detail: String { [dateLabel, room].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
 struct BellState: Codable, Hashable {
   let period: BellPeriod
   let next: BellPeriod?
@@ -25,6 +38,8 @@ struct BellState: Codable, Hashable {
   // activities created before the app was upgraded.
   var later: [BellPeriod]?
   var truncated: Bool?
+  var finalBell: Date?
+  var nextDay: NextSchoolDay?
 
   var deadline: Date { active ? period.endDate : period.startDate }
   var interval: ClosedRange<Date> { countdown(to: deadline) }
@@ -38,9 +53,22 @@ struct BellState: Codable, Hashable {
 
   var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }
 
-  // The archived cards already include passing time and the end of the day.
-  // Only a partial day needs fresh data when its last saved class ends.
-  var staleDate: Date? { truncated == true ? lessons.last?.endDate : nil }
+  // A short archive can go stale hours before the real final bell.
+  var staleDate: Date? { lessons.last?.endDate }
+  var dismissalDate: Date? { finalBell ?? (truncated == true ? nil : staleDate) }
+
+  func hasEnded(at date: Date) -> Bool {
+    guard let dismissalDate else { return false }
+    return date >= dismissalDate
+  }
+
+  func accessibleSchedule(at date: Date) -> String {
+    if hasEnded(at: date) {
+      guard let nextDay else { return "Open Quasar for your next school day" }
+      return [nextDay.detail, nextDay.title, nextDay.startsAt].joined(separator: ". ")
+    }
+    return lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")
+  }
 
   // Build each scene at its own bell, including passing time. Once archived
   // the extension doesn't have to execute Swift at the start of each lesson.
@@ -60,6 +88,8 @@ struct BellSchedule: Codable, Equatable {
   let sample: Bool
   let periods: [BellPeriod]
   var upcomingLabel: String?
+  var nextDay: NextSchoolDay?
+  private var finalBell: Date? { periods.map(\.endDate).max() }
 
   // Earlier builds could leave a demo in App Groups or Watch Connectivity.
   static func synced(from data: Data) -> BellSchedule? {
@@ -76,8 +106,15 @@ struct BellSchedule: Codable, Equatable {
     let remaining = periods.drop(while: { $0.endDate <= date })
     snapshot.later = Array(remaining.dropFirst(2).prefix(14))
     snapshot.truncated = remaining.count > snapshot.lessons.count
+    snapshot.finalBell = finalBell
+    if snapshot.truncated != true { snapshot.nextDay = nextDay }
     let encoder = JSONEncoder()
     while (try? encoder.encode(snapshot).count) ?? Int.max > 3600 {
+      // Keep all of today's classes ahead of the optional next-day preview.
+      if snapshot.nextDay != nil {
+        snapshot.nextDay = nil
+        continue
+      }
       guard let last = snapshot.later, !last.isEmpty else { return nil }
       snapshot.later = Array(last.dropLast())
       snapshot.truncated = true
@@ -88,6 +125,13 @@ struct BellSchedule: Codable, Equatable {
   func displayDate(at date: Date) -> String? {
     guard let first = periods.first, first.startDate.timeIntervalSince(date) > 7200 else { return nil }
     return upcomingLabel
+  }
+
+  // The widget and Watch can still show the next morning while offline.
+  // Once class starts, the preview alone can't tell us what's happening.
+  func preview(at date: Date) -> NextSchoolDay? {
+    guard let nextDay, let finalBell, date >= finalBell, date < nextDay.startDate else { return nil }
+    return nextDay
   }
 
   func state(at date: Date) -> BellState? {
@@ -103,6 +147,7 @@ struct BellSchedule: Codable, Equatable {
     if upcomingLabel != nil, let first = periods.first {
       dates.append(first.startDate.addingTimeInterval(-7200))
     }
+    if let nextDay { dates.append(nextDay.startDate) }
     return Set(dates.filter { $0 > now }).sorted()
   }
 }
