@@ -2,6 +2,9 @@ import ActivityKit
 import ExpoModulesCore
 import Foundation
 import WidgetKit
+#if targetEnvironment(simulator)
+import UIKit
+#endif
 
 public class QuasarLiveModule: Module {
   typealias Countdown = Activity<PeriodAttributes>
@@ -14,7 +17,7 @@ public class QuasarLiveModule: Module {
       // The launch check can exercise a full day in a few minutes. No
       // fixture is compiled into a device build or put in shared storage.
       if json == nil, let fixture = ProcessInfo.processInfo.environment["QUASAR_BELL_CHECK"] {
-        return try await Self.update(JSONDecoder().decode(BellSchedule.self, from: Data(fixture.utf8)), start: true)
+        return try await Self.startFixture(fixture)
       }
       #endif
       let data = json.map { Data($0.utf8) }
@@ -44,6 +47,36 @@ public class QuasarLiveModule: Module {
       Task { await FinalBell.dismissExpired() }
     }
   }
+
+  #if targetEnvironment(simulator)
+  // The sign-in screen can render before the native request finishes.
+  // Tell the launch check when it can lock the simulator without racing
+  // ActivityKit. The test still verifies the actual Lock Screen pixels.
+  @MainActor
+  private static func startFixture(_ fixture: String) async throws -> Bool {
+    func report(_ status: String) {
+      FileHandle.standardError.write(Data("QUASAR_BELL_CHECK \(status)\n".utf8))
+    }
+    do {
+      let day = try JSONDecoder().decode(BellSchedule.self, from: Data(fixture.utf8))
+      for _ in 0..<60 {
+        if UIApplication.shared.applicationState == .active { break }
+        try await Task.sleep(for: .milliseconds(500))
+      }
+      guard UIApplication.shared.applicationState == .active else {
+        report("inactive")
+        return false
+      }
+      let accepted = try await update(day, start: true)
+      report(accepted ? "ready" : "unavailable")
+      return accepted
+    } catch {
+      let failure = error as NSError
+      report("failed \(failure.domain) \(failure.code)")
+      throw error
+    }
+  }
+  #endif
 
   private static func stop() async {
     await FinalBell.cancel()

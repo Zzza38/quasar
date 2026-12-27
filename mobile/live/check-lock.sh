@@ -68,6 +68,7 @@ wait_for_login() {
 }
 
 launch_day() {
+  local console="$output/quasar-fixture-$1.log" poll status
   start=$(date +%s)
   schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
 import datetime as dt, json, sys
@@ -90,8 +91,19 @@ print(json.dumps(dict(sample=False, nextDay=next_day, periods=[
 ])))
 PY
   )
-  SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch "$device" "$bundle"
+  # Each launch gets its own console so an earlier run can't signal ready.
+  # The app writes only the request outcome to this test marker.
+  SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch --console "$device" "$bundle" >"$console" 2>&1 &
+  local launcher=$!
   wait_for_login bell-launch
+  for poll in {1..60}; do
+    if grep -q '^QUASAR_BELL_CHECK ' "$console" || ! kill -0 "$launcher" 2>/dev/null; then break; fi
+    sleep 2
+  done
+  # The last write can arrive between the first read and the process exit.
+  status=$(grep -m1 '^QUASAR_BELL_CHECK ' "$console" || true)
+  echo "${status:-Quasar did not confirm the Live Activity request.}"
+  if [[ $status == 'QUASAR_BELL_CHECK ready' ]]; then request_ready=1; fi
 }
 
 show_lock_screen() {
@@ -150,33 +162,14 @@ prepare_lock() {
         continue
       fi
       if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
-        if tap_visible bell-initial Allow; then return 0; fi
-      elif (( attempt > 1 )); then
-        return 0
+        if ! tap_visible bell-initial Allow; then continue; fi
+      elif (( attempt == 1 )); then
+        continue
       fi
+      card_ready=1
+      return 0
     fi
   done
-}
-
-# A cold host once took 567 seconds just to approve the activity. If that
-# eats into the recording, return from the visible card and give the now
-# authorized app a fresh schedule. Never restart during a measured run.
-reopen_for_recording() {
-  local attempt title
-  for attempt in 1 2 3; do
-    sleep 5
-    if ! capture bell-restart || ! "$verify" "$output/bell-restart.png" --lock-clock Quasar '!Allow Live Activities'; then
-      continue
-    fi
-    for title in Algebra English Lunch Physics; do
-      if tap_visible bell-restart "$title"; then
-        wait_for_login bell-reopened
-        return 0
-      fi
-    done
-  done
-  echo "::error::Could not reopen Quasar to reset the expired test schedule."
-  return 1
 }
 
 wait_until() {
@@ -184,19 +177,28 @@ wait_until() {
   if (( delay > 0 )); then sleep "$delay"; fi
 }
 
-launch_day
-prepare_lock
-setup=$(( $(date +%s) - start ))
-if (( setup > first_bell - lead )); then
-  echo "Permission setup took ${setup}s. Starting a fresh test day before recording."
-  reopen_for_recording
-  xcrun simctl terminate "$device" "$bundle"
-  first_bell=$((setup + lead + 60))
-  launch_day
-  prepare_lock
+# A cold host can miss the card altogether or finish permission setup
+# after the last bell. Reboot once before recording, without relying on a
+# missing card to reopen the app. Keep the installation and permissions.
+for run in 1 2; do
+  request_ready=0
+  card_ready=0
+  launch_day "$run"
+  if (( request_ready )); then prepare_lock; fi
   setup=$(( $(date +%s) - start ))
-fi
+  if (( card_ready && setup <= first_bell - lead )); then break; fi
+  if (( run == 2 )); then break; fi
+  echo "Setup took ${setup}s. ActivityKit ready: $request_ready. Card visible: $card_ready. Restarting the simulator."
+  if [[ -s $output/bell-initial.png ]]; then cp "$output/bell-initial.png" "$output/bell-restart.png"; fi
+  xcrun simctl shutdown "$device"
+  xcrun simctl bootstatus "$device" -b
+  if (( setup + lead + 60 > first_bell )); then first_bell=$((setup + lead + 60)); fi
+done
 echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
+if (( ! card_ready )); then
+  echo "::error::Could not verify Quasar's Live Activity before recording. ActivityKit ready: $request_ready."
+  exit 1
+fi
 if (( setup > first_bell - phase )); then
   echo "::error::Not enough time left to record the first class after resetting the test day."
   exit 1

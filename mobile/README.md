@@ -66,7 +66,9 @@ Keep private files and account credentials out of this public build. Keep the Qu
 
 The Expo template registers its Swift scene delegate as `@objc(SceneDelegate)`. The scene manifest in app.json must use that runtime name so UIKit can start React Native. Recheck the generated SceneDelegate.swift after changing Expo versions.
 
-The macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. The simulator stays locked through passing time, a class change, an adjacent period and the last bell.
+The macOS job launches a Release build on an iPhone simulator and checks the screen for Google, Apple and email. It opens the email form, then relaunches with a simulator-only schedule supplied by the test. Before locking the phone, the job waits for Quasar to confirm the Live Activity request in the simulator console. It then checks for the card on the Lock Screen and handles the permission prompt.
+
+If the request fails, the card never appears or setup runs too close to the first bell, the job reboots the simulator once and starts a fresh test schedule. Once recording begins, the phone stays locked through passing time, a class change, an adjacent period and the last bell.
 
 The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job extracts Lock Screen frames from that recording so slow screenshot requests can't skip a class. It checks that the countdown has already advanced a quarter of the way into each later class, including a class with no break before it. It also verifies a single countdown, the scheduled start times, no footer on the last class and either dismissal or the next school day on the locked phone. If the next day appears, the test opens Quasar from the card and locks the phone again to verify dismissal.
 
