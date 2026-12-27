@@ -52,9 +52,9 @@ if ! "$verify" "$output/email.png" 'Send code'; then
 fi
 xcrun simctl terminate "$device" "$bundle"
 
-# A cold hosted simulator has taken 225 seconds to launch, lock and accept
-# permission. Give it time before the first bell, outside the recording.
-first_bell=330
+# A cold simulator has taken 253 seconds before the extra wake and fresh
+# screenshot. Leave room for both before the 95-second recording lead-in.
+first_bell=390
 phase=45
 start=$(date +%s)
 schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
@@ -87,22 +87,16 @@ for attempt in 1 2 3; do
   if "$verify" "$output/bell-launch.png" Google Apple email; then break; fi
 done
 show_lock_screen() {
-  local stage=$1 frame=$2 cycle poll home
+  local stage=$1 frame=$2 action=${3:-lock} cycle poll home
   for cycle in 1 2; do
-    send_input "$stage-$cycle-lock" button lock
-    sleep 5
-    # Home wakes a sleeping simulator but can unlock one that's already
-    # showing the clock. A sleeping display can also refuse a screenshot.
-    if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then
-      # Always On can show the clock while hiding the seconds. Wake it
-      # once before recording, then locate Allow again on the bright screen.
-      if [[ $stage != start || $cycle != 1 ]] ||
-          ! "$verify" "$output/$frame.png" Quasar Algebra 'ENDS IN' --dimmed-countdown >/dev/null; then
-        return 0
-      fi
-      echo "The Lock Screen is hiding countdown seconds. Waking the display."
-      cp "$output/$frame.png" "$output/bell-dimmed.png"
+    if [[ $action == lock || $cycle == 2 ]]; then
+      send_input "$stage-$cycle-lock" button lock
+      sleep 5
+      # Home can unlock an already awake phone. A sleeping simulator can
+      # also refuse a screenshot, so wake it only when needed.
+      if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
     fi
+    wake_sent=1
     send_input "$stage-$cycle-wake" button home
     home=0
     for poll in 1 2 3 4; do
@@ -127,15 +121,29 @@ show_lock_screen() {
 }
 
 sleep 2
+wake_sent=0
 show_lock_screen start bell-initial
 # The clock can appear before the card. Only tap the exact Allow button
 # when the Quasar prompt is visible.
-for attempt in 1 2 3 4; do
-  if (( attempt > 1 )); then
+attempt=0
+while (( attempt < 4 )); do
+  if (( attempt > 0 )); then
     sleep 5
     capture bell-initial
   fi
+  attempt=$((attempt + 1))
   if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
+    # SpringBoard can show the clock before Quasar. Check the first frame
+    # containing the card, even when the permission prompt arrives late.
+    if (( ! wake_sent )) && "$verify" "$output/bell-initial.png" 'ENDS IN' --dimmed-countdown >/dev/null; then
+      echo "The Lock Screen is hiding countdown seconds. Waking the display."
+      cp "$output/bell-initial.png" "$output/bell-dimmed.png"
+      show_lock_screen start bell-initial wake
+      # Recheck the new frame before tapping. The card and prompt can
+      # arrive separately again after this one wake.
+      attempt=0
+      continue
+    fi
     if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
       if tap_visible bell-initial Allow; then break; fi
     elif (( attempt > 1 )); then
