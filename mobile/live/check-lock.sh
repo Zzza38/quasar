@@ -93,7 +93,16 @@ show_lock_screen() {
     sleep 5
     # Home wakes a sleeping simulator but can unlock one that's already
     # showing the clock. A sleeping display can also refuse a screenshot.
-    if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
+    if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then
+      # Always On can show the clock while hiding the seconds. Wake it
+      # once before recording, then locate Allow again on the bright screen.
+      if [[ $stage != start || $cycle != 1 ]] ||
+          ! "$verify" "$output/$frame.png" Quasar Algebra 'ENDS IN' --dimmed-countdown >/dev/null; then
+        return 0
+      fi
+      echo "The Lock Screen is hiding countdown seconds. Waking the display."
+      cp "$output/$frame.png" "$output/bell-dimmed.png"
+    fi
     send_input "$stage-$cycle-wake" button home
     home=0
     for poll in 1 2 3 4; do

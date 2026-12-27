@@ -48,12 +48,17 @@ for term in CommandLine.arguments.dropFirst(2) {
     guard clock else { print("No Lock Screen clock found in \(image.lastPathComponent)."); exit(1) }
     continue
   }
-  if term == "--one-countdown" {
+  if term == "--one-countdown" || term == "--dimmed-countdown" {
     // Ignore the Lock Screen clock and school-local start times with AM/PM.
     let right = observations.filter { $0.boundingBox.midY < 0.65 && $0.boundingBox.maxX > 0.65 }
       .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
       .compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
     let value = right.lowercased().filter { !$0.isWhitespace && $0 != "." }
+    if term == "--dimmed-countdown" {
+      // In Always On the simulator can show "4:--" instead of seconds.
+      guard value.range(of: #"[0-9]+:[\p{Pd}\u2212]+"#, options: .regularExpression) != nil else { exit(1) }
+      continue
+    }
     let times = try NSRegularExpression(pattern: #"[0-9]+:[0-5][0-9](?![ap]m)"#)
     guard times.numberOfMatches(in: value, range: NSRange(value.startIndex..., in: value)) == 1 else {
       print("Expected one countdown in \(image.lastPathComponent). Read: \(text)")
