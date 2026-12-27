@@ -30,7 +30,7 @@ private struct BellReveal: View {
 private struct BellCards<Content: View>: View {
   @Environment(\.bellReferenceDate) private var reference
   let state: BellState
-  @ViewBuilder let card: (BellState?, Date) -> Content
+  @ViewBuilder let card: (BellState?) -> Content
 
   var body: some View {
     let phases = state.phases(at: max(reference, .now))
@@ -38,9 +38,9 @@ private struct BellCards<Content: View>: View {
       ForEach(phases.indices, id: \.self) { index in
         let phase = phases[index]
         if index == 0 {
-          card(phase.state, phase.start)
+          card(phase.state)
         } else {
-          card(phase.state, phase.start)
+          card(phase.state)
             .mask { BellReveal(date: phase.start) }
         }
       }
@@ -92,30 +92,15 @@ struct QuasarBrand: View {
 private struct LockFooter: View {
   let scene: BellState
   let next: BellPeriod
-  let phaseStart: Date
 
   var body: some View {
-    // Each card is laid out in advance. Reserve only the digits it can show.
-    let seconds = next.startDate.timeIntervalSince(phaseStart)
-    let widthSample = seconds >= 3600 ? "0:00:00" : (seconds >= 600 ? "00:00" : "0:00")
     HStack {
       Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
       Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
         .font(.subheadline.weight(.semibold))
       Spacer(minLength: 2)
-      Group {
-        if next.startDate == scene.deadline {
-          // One bell needs one timer. iOS can repaint duplicate timers on separate frames.
-          Text(next.startsAt).monospacedDigit()
-        } else {
-          HStack(spacing: 3) {
-            Text("in")
-            Text(widthSample).monospacedDigit().hidden()
-              .overlay { Countdown(state: scene, endingAt: next.startDate) }
-          }
-        }
-      }
-      .font(.caption.weight(.semibold)).layoutPriority(1)
+      // Two system timers can update on different frames, even across a gap.
+      Text(next.startsAt).monospacedDigit().font(.caption.weight(.semibold)).layoutPriority(1)
     }
     .padding(.horizontal, 16)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,7 +113,7 @@ private struct LockCard: View {
   let state: BellState
 
   var body: some View {
-    BellCards(state: state) { scene, phaseStart in
+    BellCards(state: state) { scene in
       VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 7) {
           HStack {
@@ -175,7 +160,7 @@ private struct LockCard: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         if let scene, let next = scene.next {
-          LockFooter(scene: scene, next: next, phaseStart: phaseStart)
+          LockFooter(scene: scene, next: next)
             .background(scene.footerTint)
         }
       }
@@ -195,7 +180,7 @@ private struct ActivityCard: View {
 
   var body: some View {
     if family == .small {
-      BellCards(state: state) { scene, _ in
+      BellCards(state: state) { scene in
         VStack(alignment: .leading, spacing: 3) {
           if let scene {
             HStack {
@@ -248,20 +233,20 @@ struct QuasarActivity: Widget {
       let state = context.state
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          BellCards(state: state) { scene, _ in
+          BellCards(state: state) { scene in
             Text(scene?.period.title ?? state.nextDay?.title ?? "Open Quasar")
               .bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          BellCards(state: state) { scene, _ in
+          BellCards(state: state) { scene in
             Group {
               if let scene { Countdown(state: scene) } else { Text(state.nextDay?.startsAt ?? " ") }
             }.frame(width: 86).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          BellCards(state: state) { scene, _ in
+          BellCards(state: state) { scene in
             Text(scene?.next?.summary ?? (scene == nil ? state.nextDay?.detail : nil) ?? " ")
               .lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
           }
@@ -269,7 +254,7 @@ struct QuasarActivity: Widget {
       } compactLeading: {
         Image(systemName: "sparkle")
       } compactTrailing: {
-        BellCards(state: state) { scene, _ in
+        BellCards(state: state) { scene in
           Group {
             if let scene { Countdown(state: scene) } else { Text(" ") }
           }.frame(width: 54).minimumScaleFactor(0.65).background(Color.black)

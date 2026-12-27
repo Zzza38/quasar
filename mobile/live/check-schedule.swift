@@ -17,16 +17,16 @@ struct CheckSchedule {
     precondition(day.changes(after: time(200)) == [230, 350, 400, 86400].map(time))
     let early = day.state(at: time(99))!
     precondition(!early.active && early.period == math && early.deadline == time(100))
-    precondition(early.countdown(to: writing.startDate).upperBound == time(230))
+    precondition(early.interval.upperBound == math.startDate && early.next == writing)
     let during = day.state(at: time(100))!
     precondition(during.active && during.next == writing && during.interval == time(100)...time(200))
-    precondition(during.countdown(to: writing.startDate) == time(100)...time(230))
+    precondition(during.interval.upperBound < writing.startDate)
     let gap = day.state(at: time(200))!
     precondition(!gap.active && gap.period == writing && gap.deadline == time(230))
-    precondition(gap.countdown(to: lunch.startDate).upperBound == time(350))
+    precondition(gap.interval.upperBound == writing.startDate && gap.next == lunch)
     let adjacent = day.state(at: time(230))!
     precondition(adjacent.active && adjacent.next == lunch)
-    precondition(adjacent.countdown(to: lunch.startDate) == adjacent.interval)
+    precondition(adjacent.interval.upperBound == lunch.startDate)
     let last = day.state(at: time(350))!
     precondition(last.active && last.period == lunch && last.next == nil)
     // A one-class day has no following row before or during that class.

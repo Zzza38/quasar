@@ -42,13 +42,9 @@ struct BellState: Codable, Hashable {
   var nextDay: NextSchoolDay?
 
   var deadline: Date { active ? period.endDate : period.startDate }
-  var interval: ClosedRange<Date> { countdown(to: deadline) }
-
-  // Use the same starting point for both timers. Adjacent classes then
-  // share an identical interval, and a passing period adds only its real gap.
-  func countdown(to bell: Date) -> ClosedRange<Date> {
+  var interval: ClosedRange<Date> {
     let from = active ? period.startDate : deadline.addingTimeInterval(-86400)
-    return min(from, bell)...bell
+    return min(from, deadline)...deadline
   }
 
   var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }

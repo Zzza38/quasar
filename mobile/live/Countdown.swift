@@ -24,14 +24,10 @@ extension BellState {
 }
 
 struct Countdown: View {
-  let interval: ClosedRange<Date>
-
-  init(state: BellState, endingAt bell: Date? = nil) {
-    interval = state.countdown(to: bell ?? state.deadline)
-  }
+  let state: BellState
 
   var body: some View {
-    Text(timerInterval: interval, countsDown: true)
+    Text(timerInterval: state.interval, countsDown: true)
       .monospacedDigit().multilineTextAlignment(.trailing).lineLimit(1)
   }
 }

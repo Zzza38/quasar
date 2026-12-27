@@ -86,14 +86,28 @@ for attempt in 1 2 3; do
   capture bell-launch
   if "$verify" "$output/bell-launch.png" Google Apple email; then break; fi
 done
+lock_and_wake() {
+  send_input "$1-lock" button lock
+  sleep 2
+  send_input "$1-wake" button home
+}
+
 sleep 2
-send_input lock button lock
-sleep 2
-send_input home button home
-sleep 3
-# On a fresh simulator the first card can ask for permission.
-capture bell-initial
-if tap_visible bell-initial Allow; then sleep 2; fi
+lock_and_wake start
+# The first capture can still be the previous login screen. Wait for the
+# actual card, and tap only the exact Allow button on the Quasar prompt.
+for attempt in 1 2 3 4; do
+  sleep 5
+  capture bell-initial
+  if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
+    if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
+      if tap_visible bell-initial Allow; then break; fi
+    elif (( attempt > 1 )); then
+      break
+    fi
+  fi
+  if (( $(date +%s) >= start + first_bell - 110 )); then break; fi
+done
 
 wait_until() {
   local delay=$((start + $1 - $(date +%s)))
@@ -123,20 +137,46 @@ elapsed=$(( $(date +%s) - start - first_bell ))
 trap - EXIT
 finish_recording
 "$output/capture-bells" "$output/bells.mp4" "$elapsed" "$phase"
+english=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["periods"][1]["startsAt"])' <<< "$schedule")
 lunch=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["periods"][-1]["startsAt"])' <<< "$schedule")
 next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["dateLabel"])' <<< "$schedule")
 
 # Check the outgoing class is gone, since the next class was already in
 # the previous card's footer. Report every mismatch in the same run.
-"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' "--timer-gap=$phase" || result=1
-"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' "--timer-gap=$phase" || result=1
-"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' "$lunch" || result=1
-"$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' || result=1
+"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' --one-countdown "$english" '!Allow Live Activities' || result=1
+"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' --one-countdown "$lunch" || result=1
+"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' --one-countdown "$lunch" || result=1
+"$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' --no-footer --one-countdown || result=1
 # The simulator can suspend the app past the final bell. Only accept a
 # verified dismissal on a visible Lock Screen or the actual next-day card.
-if "$verify" "$output/bell-finished.png" --lock-clock '!Quasar' '!Physics' '!Lunch' '!Next school day' '!Open Quasar' "!School's out"; then
+dismissed() {
+  "$verify" "$output/$1.png" --lock-clock '!Quasar' '!Physics' '!Lunch' '!Next school day' "!School's out"
+}
+if dismissed bell-finished; then
   echo "Live Activity dismissed after the final bell."
+elif "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day" 'Room 303' '8:00 AM' '!Lunch' "!School's out"; then
+  # Reopen from the fallback and look at the Lock Screen again. Neither a
+  # stale screenshot of the card nor a blank screen can pass this check.
+  tap_visible bell-finished Physics
+  for attempt in 1 2 3; do
+    sleep 5
+    capture bell-returned
+    if "$verify" "$output/bell-returned.png" Google Apple email; then break; fi
+  done
+  "$verify" "$output/bell-returned.png" Google Apple email
+  lock_and_wake return
+  result_after_resume=1
+  for attempt in 1 2 3; do
+    sleep 5
+    capture bell-dismissed
+    if dismissed bell-dismissed; then
+      echo "Verified the old Live Activity was removed on return to Quasar."
+      result_after_resume=0
+      break
+    fi
+  done
+  if (( result_after_resume )); then result=1; fi
 else
-  "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day" 'Room 303' '8:00 AM' '!Lunch' "!School's out" || result=1
+  result=1
 fi
 exit "$result"
