@@ -21,7 +21,7 @@ capture() {
   xcrun simctl io "$device" screenshot "$output/$1.png"
 }
 
-# Never repeat a hardware press that may have landed.
+# Log each hardware press separately so we can match it to the screen.
 send_input() {
   local log="$output/input-$1.log"
   shift
@@ -86,19 +86,46 @@ for attempt in 1 2 3; do
   capture bell-launch
   if "$verify" "$output/bell-launch.png" Google Apple email; then break; fi
 done
-lock_and_wake() {
-  send_input "$1-lock" button lock
-  sleep 2
-  send_input "$1-wake" button home
+show_lock_screen() {
+  local stage=$1 frame=$2 cycle poll home
+  for cycle in 1 2; do
+    send_input "$stage-$cycle-lock" button lock
+    sleep 5
+    # Home wakes a sleeping simulator but can unlock one that's already
+    # showing the clock. A sleeping display can also refuse a screenshot.
+    if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
+    send_input "$stage-$cycle-wake" button home
+    home=0
+    for poll in 1 2 3 4; do
+      sleep 5
+      if ! capture "$frame"; then home=0; continue; fi
+      if "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
+      # A stale app frame or a blank screen is never a reason to toggle
+      # the lock again. Require the app grid in two fresh captures.
+      if "$verify" "$output/$frame.png" Search Utilities 'Quasar Preview' >/dev/null; then
+        home=$((home + 1))
+        if (( home == 2 )); then break; fi
+      else
+        home=0
+      fi
+    done
+    if (( home < 2 || cycle == 2 )); then break; fi
+    echo "Confirmed Home Screen twice. Trying the lock again."
+    cp "$output/$frame.png" "$output/bell-$stage-home.png"
+  done
+  echo "::error::Could not verify the Lock Screen during $stage."
+  return 1
 }
 
 sleep 2
-lock_and_wake start
-# The first capture can still be the previous login screen. Wait for the
-# actual card, and tap only the exact Allow button on the Quasar prompt.
+show_lock_screen start bell-initial
+# The clock can appear before the card. Only tap the exact Allow button
+# when the Quasar prompt is visible.
 for attempt in 1 2 3 4; do
-  sleep 5
-  capture bell-initial
+  if (( attempt > 1 )); then
+    sleep 5
+    capture bell-initial
+  fi
   if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
     if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
       if tap_visible bell-initial Allow; then break; fi
@@ -164,11 +191,13 @@ elif "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day"
     if "$verify" "$output/bell-returned.png" Google Apple email; then break; fi
   done
   "$verify" "$output/bell-returned.png" Google Apple email
-  lock_and_wake return
+  show_lock_screen return bell-dismissed
   result_after_resume=1
   for attempt in 1 2 3; do
-    sleep 5
-    capture bell-dismissed
+    if (( attempt > 1 )); then
+      sleep 5
+      capture bell-dismissed
+    fi
     if dismissed bell-dismissed; then
       echo "Verified the old Live Activity was removed on return to Quasar."
       result_after_resume=0
