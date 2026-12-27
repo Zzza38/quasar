@@ -152,7 +152,7 @@ wait_until() {
 
 echo "Lock Screen setup took $(( $(date +%s) - start )) seconds. First bell at ${first_bell}s, then every ${phase}s."
 # Leave time for a slow recorder launch. Avoid other simulator I/O until
-# the recording is complete, including all five screenshot requests.
+# the recording is complete, including all screenshot requests.
 wait_until $((first_bell - 95))
 xcrun simctl io "$device" recordVideo --codec=h264 "$output/bells.mp4" &
 recording=$!
@@ -181,7 +181,9 @@ next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["
 # the previous card's footer. Report every mismatch in the same run.
 "$verify" "$output/bell-current.png" Algebra English 'ENDS IN' --one-countdown "$english" '!Allow Live Activities' || result=1
 "$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' --one-countdown "$lunch" || result=1
+"$verify" "$output/bell-next-early.png" English 'ENDS IN' "--first-half=$phase" || result=1
 "$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' --one-countdown "$lunch" || result=1
+"$verify" "$output/bell-adjacent-early.png" Lunch 'ENDS IN' --no-footer "--first-half=$phase" || result=1
 "$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' --no-footer --one-countdown || result=1
 # The simulator can suspend the app past the final bell. Only accept a
 # verified dismissal on a visible Lock Screen or the actual next-day card.

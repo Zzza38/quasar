@@ -27,7 +27,7 @@ struct Countdown: View {
   let state: BellState
 
   var body: some View {
-    Text(timerInterval: state.interval, countsDown: true)
+    Text(timerInterval: state.countdownInterval, countsDown: true)
       .monospacedDigit().multilineTextAlignment(.trailing).lineLimit(1)
   }
 }

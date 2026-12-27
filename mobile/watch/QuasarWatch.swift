@@ -125,7 +125,7 @@ private struct WatchCard: View {
           Countdown(state: state).font(.headline)
         }
         if state.active {
-          ProgressView(timerInterval: state.interval, countsDown: false).labelsHidden().tint(.white)
+          ProgressView(timerInterval: state.period.progressInterval, countsDown: false).labelsHidden().tint(.white)
         }
       }
     }

@@ -17,16 +17,16 @@ struct CheckSchedule {
     precondition(day.changes(after: time(200)) == [230, 350, 400, 86400].map(time))
     let early = day.state(at: time(99))!
     precondition(!early.active && early.period == math && early.deadline == time(100))
-    precondition(early.interval.upperBound == math.startDate && early.next == writing)
+    precondition(early.countdownInterval.upperBound == math.startDate && early.next == writing)
     let during = day.state(at: time(100))!
-    precondition(during.active && during.next == writing && during.interval == time(100)...time(200))
-    precondition(during.interval.upperBound < writing.startDate)
+    precondition(during.active && during.next == writing && during.period.progressInterval == time(100)...time(200))
+    precondition(during.countdownInterval.upperBound < writing.startDate)
     let gap = day.state(at: time(200))!
     precondition(!gap.active && gap.period == writing && gap.deadline == time(230))
-    precondition(gap.interval.upperBound == writing.startDate && gap.next == lunch)
+    precondition(gap.countdownInterval.upperBound == writing.startDate && gap.next == lunch)
     let adjacent = day.state(at: time(230))!
     precondition(adjacent.active && adjacent.next == lunch)
-    precondition(adjacent.interval.upperBound == lunch.startDate)
+    precondition(adjacent.countdownInterval.upperBound == lunch.startDate)
     let last = day.state(at: time(350))!
     precondition(last.active && last.period == lunch && last.next == nil)
     // A one-class day has no following row before or during that class.
@@ -66,7 +66,15 @@ struct CheckSchedule {
     for index in steps.indices {
       let step = steps[index]
       precondition(step.state == day.state(at: step.start))
-      if let state = step.state { precondition(state.deadline == steps[index + 1].start) }
+      if let state = step.state {
+        // Every timer must already cover the time the first card was
+        // archived, including classes after a gap or an adjacent bell.
+        precondition(state.countdownInterval.contains(steps[0].start))
+        precondition(state.countdownInterval.upperBound == steps[index + 1].start)
+        if state.active {
+          precondition(state.period.progressInterval == step.start...state.deadline)
+        }
+      }
     }
     precondition(archived.phases(at: time(250)).first?.state?.period == writing)
     precondition(archived.phases(at: time(350)).first?.state?.period == lunch)

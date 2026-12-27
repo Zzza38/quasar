@@ -12,6 +12,7 @@ struct BellPeriod: Codable, Hashable {
 
   var startDate: Date { Date(timeIntervalSince1970: start) }
   var endDate: Date { Date(timeIntervalSince1970: end) }
+  var progressInterval: ClosedRange<Date> { min(startDate, endDate)...endDate }
   var range: String { "\(startsAt) – \(endsAt)" }
   var summary: String { [title, room, startsAt].filter { !$0.isEmpty }.joined(separator: " · ") }
 }
@@ -42,9 +43,12 @@ struct BellState: Codable, Hashable {
   var nextDay: NextSchoolDay?
 
   var deadline: Date { active ? period.endDate : period.startDate }
-  var interval: ClosedRange<Date> {
-    let from = active ? period.startDate : deadline.addingTimeInterval(-86400)
-    return min(from, deadline)...deadline
+  // iOS can archive a later class before it starts. A Text timer with a
+  // future lower bound can stay at the full duration until halfway through
+  // that class. Keep the clock running behind the mask, as for passing time.
+  // Only the progress bar needs the actual class start.
+  var countdownInterval: ClosedRange<Date> {
+    deadline.addingTimeInterval(-86_400)...deadline
   }
 
   var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }

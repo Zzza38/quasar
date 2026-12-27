@@ -48,7 +48,8 @@ for term in CommandLine.arguments.dropFirst(2) {
     guard clock else { print("No Lock Screen clock found in \(image.lastPathComponent)."); exit(1) }
     continue
   }
-  if term == "--one-countdown" || term == "--dimmed-countdown" {
+  let firstHalf = "--first-half="
+  if term == "--one-countdown" || term == "--dimmed-countdown" || term.hasPrefix(firstHalf) {
     // Ignore the Lock Screen clock and school-local start times with AM/PM.
     let right = observations.filter { $0.boundingBox.midY < 0.65 && $0.boundingBox.maxX > 0.65 }
       .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
@@ -60,9 +61,20 @@ for term in CommandLine.arguments.dropFirst(2) {
       continue
     }
     let times = try NSRegularExpression(pattern: #"[0-9]+:[0-5][0-9](?![ap]m)"#)
-    guard times.numberOfMatches(in: value, range: NSRange(value.startIndex..., in: value)) == 1 else {
+    let matches = times.matches(in: value, range: NSRange(value.startIndex..., in: value))
+    guard matches.count == 1, let range = Range(matches[0].range, in: value) else {
       print("Expected one countdown in \(image.lastPathComponent). Read: \(text)")
       exit(1)
+    }
+    if term.hasPrefix(firstHalf) {
+      let parts = value[range].split(separator: ":")
+      guard let duration = Int(term.dropFirst(firstHalf.count)),
+            let minutes = Int(parts[0]), minutes < 60, let seconds = Int(parts[1]) else { exit(2) }
+      let remaining = minutes * 60 + seconds
+      guard remaining > duration / 2, remaining < duration else {
+        print("Expected the countdown to have started in the first half of \(image.lastPathComponent). Read: \(text)")
+        exit(1)
+      }
     }
     continue
   }

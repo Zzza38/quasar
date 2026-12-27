@@ -139,7 +139,7 @@ private struct LockCard: View {
               Countdown(state: scene).font(.title.bold()).frame(width: 115)
             }
             if scene.active {
-              ProgressView(timerInterval: scene.interval, countsDown: false)
+              ProgressView(timerInterval: scene.period.progressInterval, countsDown: false)
                 .progressViewStyle(.linear).labelsHidden().tint(.white)
                 .fixedSize(horizontal: false, vertical: true)
             }

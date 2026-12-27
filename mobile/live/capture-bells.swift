@@ -26,7 +26,11 @@ generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
 let frames = [
   ("current", max(0, first - phase / 2)),
   ("passing", first + phase / 2),
+  // A timer can be stuck at the full class length until the midpoint.
+  // Check the first quarter as well as the usual midpoint images.
+  ("next-early", first + 1.25 * phase),
   ("next", first + 1.5 * phase),
+  ("adjacent-early", first + 2.25 * phase),
   ("adjacent", first + 2.5 * phase),
   ("finished", (last + duration.seconds) / 2),
 ]
