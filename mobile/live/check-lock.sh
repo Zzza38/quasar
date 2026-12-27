@@ -6,13 +6,13 @@ bundle=com.getquasarapp.preview
 output=${RUNNER_TEMP:?}
 verify="$output/verify-launch"
 mkdir -p "$output/axe"
-# AXe 2.3 rejects hardware buttons when a hosted simulator takes over a
-# second to refresh its display. 1.8 sends the button event directly to
-# the selected simulator. Confirm what actually happened from screenshots.
-version=v1.8.0
+# The simulator is in portrait. AXe 1.6 sends Vision's coordinates directly.
+# 1.8 first queries the accessibility tree, which can time out on this host,
+# and 2.3 refuses lock presses if the simulator display is slow to refresh.
+version=v1.6.0
 archive=AXe-macOS-$version-universal.tar.gz
 curl --retry 3 --max-time 60 -fsSL "https://github.com/cameroncooke/AXe/releases/download/$version/$archive" -o "$output/$archive"
-echo "7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834  $output/$archive" | shasum -a 256 -c -
+echo "ba9af0e88ebc4de0ef1b3f11046e66cd57ba7b155f9c968e226eddbe5c73c70e  $output/$archive" | shasum -a 256 -c -
 tar -xzf "$output/$archive" -C "$output/axe"
 axe=$(find "$output/axe" -type f -name axe -print | sed -n '1p')
 test -x "$axe"
@@ -52,19 +52,23 @@ if ! "$verify" "$output/email.png" 'Send code'; then
 fi
 xcrun simctl terminate "$device" "$bundle"
 
+# A cold hosted simulator has taken 168 seconds to launch, lock and accept
+# permission. Give it time before the first bell, outside the recording.
+first_bell=300
+phase=45
 start=$(date +%s)
-schedule=$(python3 - "$start" <<'PY'
+schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
 import datetime as dt, json, sys
-now = int(sys.argv[1])
+now, bell, phase = map(int, sys.argv[1:])
 def label(t):
     return dt.datetime.fromtimestamp(now + t).strftime("%I:%M %p")
 def period(title, room, color, start, end):
     return dict(title=title, room=room, color=color, start=now+start, end=now+end,
                 startsAt=label(start), endsAt=label(end))
 print(json.dumps(dict(sample=False, periods=[
-    period("Algebra", "Room 101", "#1179ac", -90, 90),
-    period("English", "Room 204", "#4f46e5", 120, 150),
-    period("Lunch", "Cafeteria", "#137353", 150, 180),
+    period("Algebra", "Room 101", "#1179ac", -90, bell),
+    period("English", "Room 204", "#4f46e5", bell + phase, bell + 2 * phase),
+    period("Lunch", "Cafeteria", "#137353", bell + 2 * phase, bell + 3 * phase),
 ])))
 PY
 )
@@ -85,7 +89,14 @@ sleep 3
 capture bell-initial
 if tap_visible bell-initial Allow; then sleep 2; fi
 
+wait_until() {
+  local delay=$((start + $1 - $(date +%s)))
+  if (( delay > 0 )); then sleep "$delay"; fi
+}
+
+echo "Lock Screen setup took $(( $(date +%s) - start )) seconds. First bell at ${first_bell}s, then every ${phase}s."
 # A continuous recording also shows the transition between OCR checkpoints.
+wait_until $((first_bell - 55))
 xcrun simctl io "$device" recordVideo --codec=h264 "$output/bells.mp4" &
 recording=$!
 finish_recording() {
@@ -103,16 +114,20 @@ trap finish_recording EXIT
 # Don't launch, tap or wake the app between captures. Run Vision afterwards
 # so a slow recognition pass can't push a capture past the following bell.
 capture_at() {
-  local delay=$((start + $1 - $(date +%s)))
-  if (( delay > 0 )); then sleep "$delay"; fi
-  echo "Capturing $2 at $(( $(date +%s) - start )) seconds"
+  wait_until "$1"
+  local before=$(( $(date +%s) - start ))
   capture "bell-$2"
+  local after=$(( $(date +%s) - start ))
+  echo "Captured $2 between ${before}s and ${after}s (target ${1}s)"
+  if [[ -n "${3:-}" ]] && (( after >= $3 )); then
+    echo "::warning::The simulator did not finish capturing $2 before the bell at ${3}s."
+  fi
 }
-capture_at 55 current
-capture_at 100 passing
-capture_at 130 next
-capture_at 160 adjacent
-capture_at 190 finished
+capture_at $((first_bell - 35)) current "$first_bell"
+capture_at $((first_bell + 15)) passing $((first_bell + phase))
+capture_at $((first_bell + phase + 15)) next $((first_bell + 2 * phase))
+capture_at $((first_bell + 2 * phase + 15)) adjacent $((first_bell + 3 * phase))
+capture_at $((first_bell + 3 * phase + 15)) finished
 trap - EXIT
 finish_recording
 
