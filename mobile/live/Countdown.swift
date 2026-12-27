@@ -17,17 +17,21 @@ extension BellState {
     if let next, channels.contains(where: { abs((top >> $0 & 255) - (next.rgb >> $0 & 255)) >= 32 }) {
       return next.tint
     }
-    // Repeated colors and the last period still need a distinct band.
+    // Keep consecutive classes with similar colors visually distinct.
     let dark = channels.allSatisfy { (top >> $0 & 255) < 80 }
     return dark ? Color.white.opacity(0.16) : Color.black.opacity(0.26)
   }
 }
 
 struct Countdown: View {
-  let state: BellState
+  let interval: ClosedRange<Date>
+
+  init(state: BellState, endingAt bell: Date? = nil) {
+    interval = state.countdown(to: bell ?? state.deadline)
+  }
 
   var body: some View {
-    Text(timerInterval: state.interval, countsDown: true)
+    Text(timerInterval: interval, countsDown: true)
       .monospacedDigit().multilineTextAlignment(.trailing).lineLimit(1)
   }
 }

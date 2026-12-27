@@ -30,7 +30,7 @@ private struct BellReveal: View {
 private struct BellCards<Content: View>: View {
   @Environment(\.bellReferenceDate) private var reference
   let state: BellState
-  @ViewBuilder let card: (BellState?) -> Content
+  @ViewBuilder let card: (BellState?, Date) -> Content
 
   var body: some View {
     let phases = state.phases(at: max(reference, .now))
@@ -38,9 +38,9 @@ private struct BellCards<Content: View>: View {
       ForEach(phases.indices, id: \.self) { index in
         let phase = phases[index]
         if index == 0 {
-          card(phase.state)
+          card(phase.state, phase.start)
         } else {
-          card(phase.state)
+          card(phase.state, phase.start)
             .mask { BellReveal(date: phase.start) }
         }
       }
@@ -62,39 +62,58 @@ private extension EnvironmentValues {
   }
 }
 
-private struct NextBell: View {
-  let period: BellPeriod
+// The desktop Q, with a white sparkle so it stays visible on indigo classes.
+struct QuasarMark: Shape {
+  func path(in rect: CGRect) -> Path {
+    var outline = Path()
+    outline.addEllipse(in: CGRect(x: 9, y: 9, width: 42, height: 42))
+    outline.move(to: CGPoint(x: 42, y: 42))
+    outline.addLine(to: CGPoint(x: 54.5, y: 54.5))
+    var mark = outline.strokedPath(StrokeStyle(lineWidth: 9.5, lineCap: .round))
+    mark.move(to: CGPoint(x: 30, y: 16.5))
+    mark.addCurve(to: CGPoint(x: 43.5, y: 30), control1: CGPoint(x: 31.4, y: 25.8), control2: CGPoint(x: 34.2, y: 28.6))
+    mark.addCurve(to: CGPoint(x: 30, y: 43.5), control1: CGPoint(x: 34.2, y: 31.4), control2: CGPoint(x: 31.4, y: 34.2))
+    mark.addCurve(to: CGPoint(x: 16.5, y: 30), control1: CGPoint(x: 28.6, y: 34.2), control2: CGPoint(x: 25.8, y: 31.4))
+    mark.addCurve(to: CGPoint(x: 30, y: 16.5), control1: CGPoint(x: 25.8, y: 28.6), control2: CGPoint(x: 28.6, y: 25.8))
+    mark.closeSubpath()
+    return mark.applying(CGAffineTransform(scaleX: rect.width / 64, y: rect.height / 64))
+  }
+}
 
+struct QuasarBrand: View {
   var body: some View {
-    if #available(iOS 18.0, *) {
-      Text(.currentDate, format: .reference(to: period.startDate, allowedFields: [.hour, .minute, .second], maxFieldCount: 1))
-        .font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
-        .multilineTextAlignment(.trailing).frame(width: 102, alignment: .trailing)
-    } else {
-      Text(period.startsAt).font(.caption.bold())
+    HStack(spacing: 4) {
+      QuasarMark().frame(width: 17, height: 17).accessibilityHidden(true)
+      Text("Quasar").font(.custom("Manrope-ExtraBold", fixedSize: 14)).tracking(-0.35)
     }
   }
 }
 
 private struct LockFooter: View {
   let scene: BellState
+  let next: BellPeriod
+  let phaseStart: Date
 
   var body: some View {
+    // Each card is laid out in advance. Reserve only the digits it can show.
+    let seconds = next.startDate.timeIntervalSince(phaseStart)
+    let widthSample = seconds >= 3600 ? "0:00:00" : (seconds >= 600 ? "00:00" : "0:00")
     HStack {
-      if let next = scene.next {
-        Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
-        Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
-          .font(.subheadline.weight(.semibold))
-        Spacer(minLength: 2)
-        NextBell(period: next)
-      } else {
-        Text("Last period of the day").font(.caption)
+      Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
+      Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
+        .font(.subheadline.weight(.semibold))
+      Spacer(minLength: 2)
+      // Relative dates round differently from SwiftUI's timer.
+      HStack(spacing: 3) {
+        Text("in")
+        Text(widthSample).monospacedDigit().hidden()
+          .overlay { Countdown(state: scene, endingAt: next.startDate) }
       }
+      .font(.caption.weight(.semibold)).layoutPriority(1)
     }
     .padding(.horizontal, 16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .frame(height: 40)
-    .background(scene.footerTint)
     .overlay(alignment: .top) { Divider().overlay(.white.opacity(0.2)) }
   }
 }
@@ -103,14 +122,20 @@ private struct LockCard: View {
   let state: BellState
 
   var body: some View {
-    BellCards(state: state) { scene in
+    BellCards(state: state) { scene, phaseStart in
       VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 7) {
           HStack {
-            Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
+            if state.sample {
+              Text("SAMPLE DAY").font(.caption2.bold()).tracking(1)
+            } else {
+              QuasarBrand()
+            }
             Spacer()
-            if let scene { Text(scene.active ? "ENDS IN" : "STARTS IN") }
-          }.font(.caption2.bold()).tracking(1)
+            if let scene {
+              Text(scene.active ? "ENDS IN" : "STARTS IN").font(.caption2.bold()).tracking(1)
+            }
+          }
           if let scene {
             HStack(spacing: 8) {
               VStack(alignment: .leading, spacing: 1) {
@@ -122,7 +147,8 @@ private struct LockCard: View {
             }
             if scene.active {
               ProgressView(timerInterval: scene.interval, countsDown: false)
-                .labelsHidden().tint(.white)
+                .progressViewStyle(.linear).labelsHidden().tint(.white)
+                .fixedSize(horizontal: false, vertical: true)
             }
           } else {
             Text(state.truncated == true ? "Open Quasar for more classes" : "School's out").font(.title3.bold())
@@ -130,8 +156,9 @@ private struct LockCard: View {
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        if let scene, scene.next != nil || state.truncated != true {
-          LockFooter(scene: scene)
+        if let scene, let next = scene.next {
+          LockFooter(scene: scene, next: next, phaseStart: phaseStart)
+            .background(scene.footerTint)
         }
       }
       .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white)
@@ -150,7 +177,7 @@ private struct ActivityCard: View {
 
   var body: some View {
     if family == .small {
-      BellCards(state: state) { scene in
+      BellCards(state: state) { scene, _ in
         VStack(alignment: .leading, spacing: 3) {
           if let scene {
             HStack {
@@ -200,27 +227,27 @@ struct QuasarActivity: Widget {
       let state = context.state
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          BellCards(state: state) { scene in
+          BellCards(state: state) { scene, _ in
             Text(scene?.period.title ?? (state.truncated == true ? "Open Quasar" : "School's out"))
               .bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          BellCards(state: state) { scene in
+          BellCards(state: state) { scene, _ in
             Group {
               if let scene { Countdown(state: scene) } else { Text(" ") }
             }.frame(width: 86).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          BellCards(state: state) { scene in
+          BellCards(state: state) { scene, _ in
             Text(scene?.next?.summary ?? " ").lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
           }
         }
       } compactLeading: {
         Image(systemName: "sparkle")
       } compactTrailing: {
-        BellCards(state: state) { scene in
+        BellCards(state: state) { scene, _ in
           Group {
             if let scene { Countdown(state: scene) } else { Text(" ") }
           }.frame(width: 54).minimumScaleFactor(0.65).background(Color.black)

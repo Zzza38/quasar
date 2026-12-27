@@ -24,6 +24,10 @@ files.each do |path|
   ref = group.files.find { |f| f.path == path } || group.new_file(path)
   widget.source_build_phase.add_file_reference(ref, true)
 end
+# The extension renders independently of the fonts registered by Expo.
+font = '../node_modules/@expo-google-fonts/manrope/800ExtraBold/Manrope_800ExtraBold.ttf'
+ref = group.files.find { |file| file.path == font } || group.new_file(font)
+widget.resources_build_phase.add_file_reference(ref, true)
 widget.build_configurations.each do |config|
   config.build_settings.merge!(
     'PRODUCT_NAME' => 'QuasarActivity',

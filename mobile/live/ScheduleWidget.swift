@@ -89,7 +89,7 @@ private struct ScheduleView: View {
           HStack {
             Text(state.active ? "RIGHT NOW" : "UP NEXT").tracking(1)
             Spacer(minLength: 2)
-            Image(systemName: "sparkle.magnifyingglass")
+            QuasarMark().frame(width: 16, height: 16).accessibilityHidden(true)
           }.font(.caption2.bold())
           Text(state.period.title).font(.title2.bold())
           if !state.period.room.isEmpty { Text(state.period.room).font(.subheadline) }
@@ -111,7 +111,7 @@ private struct ScheduleView: View {
           }
         }
       } else {
-        Label("Quasar", systemImage: "sparkle.magnifyingglass").font(.headline)
+        QuasarBrand()
         Text(entry.hasGroup ? "Open Quasar for today's schedule" : "Widget sharing unavailable")
           .font(.caption).lineLimit(2)
       }

@@ -133,9 +133,9 @@ finish_recording
 
 # Check the outgoing class is gone, since the next class was already in
 # the previous card's footer. Report every mismatch in the same run.
-"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' || result=1
-"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' || result=1
-"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' || result=1
-"$verify" "$output/bell-adjacent.png" Lunch Cafeteria '!English' || result=1
+"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' "--timer-gap=$phase" || result=1
+"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' "--timer-gap=$phase" || result=1
+"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' --timer-gap=0 || result=1
+"$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' || result=1
 "$verify" "$output/bell-finished.png" "School's out" '!Lunch' || result=1
 exit "$result"

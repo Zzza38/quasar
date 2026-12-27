@@ -30,6 +30,7 @@ xcodebuild -workspace ios/QuasarPreview.xcworkspace \
 app="$RUNNER_TEMP/simulator/Build/Products/Release-iphonesimulator/QuasarPreview.app"
 test -s "$app/main.jsbundle"
 test -x "$app/PlugIns/QuasarActivity.appex/QuasarActivity"
+test -s "$app/PlugIns/QuasarActivity.appex/Manrope_800ExtraBold.ttf"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = \
   "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/PlugIns/QuasarActivity.appex/Info.plist")"
 test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist")" = true

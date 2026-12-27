@@ -16,13 +16,23 @@ struct CheckSchedule {
     precondition(day.changes(after: time(200)) == [230, 350, 400].map(time))
     let early = day.state(at: time(99))!
     precondition(!early.active && early.period == math && early.deadline == time(100))
+    precondition(early.countdown(to: writing.startDate).upperBound == time(230))
     let during = day.state(at: time(100))!
     precondition(during.active && during.next == writing && during.interval == time(100)...time(200))
+    precondition(during.countdown(to: writing.startDate) == time(100)...time(230))
     let gap = day.state(at: time(200))!
     precondition(!gap.active && gap.period == writing && gap.deadline == time(230))
-    precondition(day.state(at: time(230))?.active == true)
+    precondition(gap.countdown(to: lunch.startDate).upperBound == time(350))
+    let adjacent = day.state(at: time(230))!
+    precondition(adjacent.active && adjacent.next == lunch)
+    precondition(adjacent.countdown(to: lunch.startDate) == adjacent.interval)
     let last = day.state(at: time(350))!
     precondition(last.active && last.period == lunch && last.next == nil)
+    // A one-class day has no following row before or during that class.
+    let single = BellSchedule(sample: false, periods: [math]).liveState(at: time(90))!
+    let singlePhases = single.phases(at: time(90)).compactMap(\.state)
+    precondition(singlePhases.map(\.active) == [false, true])
+    precondition(singlePhases.allSatisfy { $0.next == nil })
     precondition(day.state(at: time(400)) == nil && day.changes(after: time(400)).isEmpty)
     precondition(BellSchedule(sample: true, periods: []).state(at: .now) == nil)
     let future = BellSchedule(sample: false, periods: [math], upcomingLabel: "Monday, Sep 7")
@@ -65,6 +75,6 @@ struct CheckSchedule {
     precondition(BellSchedule.synced(from: demo) == nil)
     precondition(BellSchedule.synced(from: Data()) == nil)
     precondition(BellSchedule.synced(from: data) == day)
-    print("Verified class starts, gaps, handoffs, adjacent periods, last bell and empty days.")
+    print("Verified class starts, timer intervals across gaps and shared bells, last bell and empty days.")
   }
 }
