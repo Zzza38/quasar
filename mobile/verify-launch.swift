@@ -1,5 +1,6 @@
 // Check the actual simulator pixels. A process ID alone also passes for a blank window.
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import Vision
@@ -8,20 +9,42 @@ guard CommandLine.arguments.count >= 3 else { exit(2) }
 let image = URL(fileURLWithPath: CommandLine.arguments[1])
 let locating = CommandLine.arguments[2] == "--point"
 guard !locating || CommandLine.arguments.count == 4 else { exit(2) }
-let request = VNRecognizeTextRequest()
-request.recognitionLevel = .accurate
-request.recognitionLanguages = ["en-US"]
-try VNImageRequestHandler(url: image, options: [:]).perform([request])
+struct Line: Codable {
+  let string: String
+  let boundingBox: CGRect
+}
+
+// One Vision pass on a loaded Mac can take over a minute. The clock,
+// countdown and tap coordinates must all describe the same screenshot.
+// simctl reuses filenames, so key the runner's cache by the actual pixels.
+func recognize(_ data: Data) throws -> [Line] {
+  let cache = ProcessInfo.processInfo.environment["RUNNER_TEMP"].map { directory in
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    return URL(fileURLWithPath: directory).appendingPathComponent("vision-\(digest).json")
+  }
+  if let cache, let saved = try? Data(contentsOf: cache),
+     let lines = try? JSONDecoder().decode([Line].self, from: saved) { return lines }
+
+  let request = VNRecognizeTextRequest()
+  request.recognitionLevel = .accurate
+  request.recognitionLanguages = ["en-US"]
+  try VNImageRequestHandler(data: data, options: [:]).perform([request])
+  let lines = (request.results ?? []).compactMap { observation in
+    observation.topCandidates(1).first.map { Line(string: $0.string, boundingBox: observation.boundingBox) }
+  }
+  if let cache { try? JSONEncoder().encode(lines).write(to: cache, options: .atomic) }
+  return lines
+}
+
 func normalized(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
-let observations = request.results ?? []
+let observations = try recognize(Data(contentsOf: image))
 if locating {
   // Vision reports normalized rectangles with a bottom-left origin. AXe
   // takes points measured from the top left. All supported portrait iPhone
   // simulators with fewer than 1000 pixels across have a 2x display.
   let target = normalized(CommandLine.arguments[3])
   let matches = observations.filter { observation in
-    guard let candidate = observation.topCandidates(1).first else { return false }
-    let label = normalized(candidate.string)
+    let label = normalized(observation.string)
     // Never mistake "Don't Allow" for "Allow".
     return label == target || (target == "continuewithemail" && label.hasSuffix(target))
   }
@@ -34,16 +57,15 @@ if locating {
   print(Int(bounds.midX * CGFloat(pixels.width) / scale), Int((1 - bounds.midY) * CGFloat(pixels.height) / scale))
   exit(0)
 }
-let text = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+let text = observations.map(\.string).joined(separator: " ")
 let screen = normalized(text)
 for term in CommandLine.arguments.dropFirst(2) {
   if term == "--lock-clock" {
     let clock = observations.contains { line in
       // A status-bar time on an unlocked phone isn't proof of dismissal.
       let box = line.boundingBox
-      guard (0.65...0.94).contains(box.midY), box.height > 0.045,
-            let value = line.topCandidates(1).first?.string else { return false }
-      return value.range(of: #"[0-9]{1,2}:[0-5][0-9]"#, options: .regularExpression) != nil
+      guard (0.65...0.94).contains(box.midY), box.height > 0.045 else { return false }
+      return line.string.range(of: #"[0-9]{1,2}:[0-5][0-9]"#, options: .regularExpression) != nil
     }
     guard clock else { print("No Lock Screen clock found in \(image.lastPathComponent)."); exit(1) }
     continue
@@ -53,7 +75,7 @@ for term in CommandLine.arguments.dropFirst(2) {
     // Ignore the Lock Screen clock and school-local start times with AM/PM.
     let right = observations.filter { $0.boundingBox.midY < 0.65 && $0.boundingBox.maxX > 0.65 }
       .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-      .compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+      .map(\.string).joined(separator: " ")
     let value = right.lowercased().filter { !$0.isWhitespace && $0 != "." }
     if term == "--dimmed-countdown" {
       // In Always On the simulator can show "4:--" instead of seconds.
@@ -81,8 +103,8 @@ for term in CommandLine.arguments.dropFirst(2) {
   if term == "--no-footer" {
     // Don't match text like "the new" in an unrelated notification.
     guard !observations.contains(where: { line in
-      guard line.boundingBox.minX < 0.28, let label = line.topCandidates(1).first?.string else { return false }
-      return label.uppercased().range(of: #"^\s*(NEXT|THEN)\b"#, options: .regularExpression) != nil
+      guard line.boundingBox.minX < 0.28 else { return false }
+      return line.string.uppercased().range(of: #"^\s*(NEXT|THEN)\b"#, options: .regularExpression) != nil
     }) else { print("Found a footer after the last class in \(image.lastPathComponent)."); exit(1) }
     continue
   }

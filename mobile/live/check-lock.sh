@@ -52,12 +52,24 @@ if ! "$verify" "$output/email.png" 'Send code'; then
 fi
 xcrun simctl terminate "$device" "$bundle"
 
-# A cold simulator has taken 253 seconds before the extra wake and fresh
-# screenshot. Leave room for both before the 95-second recording lead-in.
 first_bell=390
+lead=95
 phase=45
-start=$(date +%s)
-schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
+
+# A returned PID can still mean the app is on its launch screen.
+wait_for_login() {
+  local frame=$1 attempt
+  for attempt in 1 2 3; do
+    sleep 5
+    if capture "$frame" && "$verify" "$output/$frame.png" Google Apple email; then return 0; fi
+  done
+  echo "::error::Could not verify Quasar after $frame."
+  return 1
+}
+
+launch_day() {
+  start=$(date +%s)
+  schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
 import datetime as dt, json, sys
 now, bell, phase = map(int, sys.argv[1:])
 def label(t):
@@ -77,15 +89,11 @@ print(json.dumps(dict(sample=False, nextDay=next_day, periods=[
     period("Lunch", "Cafeteria", "#137353", bell + 2 * phase, bell + 3 * phase),
 ])))
 PY
-)
-SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch "$device" "$bundle"
-# Wait for the signed-out React tree to mount and request the activity.
-# A returned PID can still mean the app is on its launch screen.
-for attempt in 1 2 3; do
-  sleep 4
-  capture bell-launch
-  if "$verify" "$output/bell-launch.png" Google Apple email; then break; fi
-done
+  )
+  SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch "$device" "$bundle"
+  wait_for_login bell-launch
+}
+
 show_lock_screen() {
   local stage=$1 frame=$2 action=${3:-lock} cycle poll home
   for cycle in 1 2; do
@@ -120,54 +128,88 @@ show_lock_screen() {
   return 1
 }
 
-sleep 2
-wake_sent=0
-show_lock_screen start bell-initial
-# The clock can appear before the card. Only tap the exact Allow button
-# when the Quasar prompt is visible.
-attempt=0
-while (( attempt < 4 )); do
-  if (( attempt > 0 )); then
+prepare_lock() {
+  local attempt=0
+  sleep 2
+  wake_sent=0
+  show_lock_screen start bell-initial
+  while (( attempt < 4 )); do
+    if (( attempt > 0 )); then
+      sleep 5
+      capture bell-initial
+    fi
+    attempt=$((attempt + 1))
+    # SpringBoard can show the clock before Quasar. Recheck the card and
+    # prompt on the fresh frame after waking, since the buttons move.
+    if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
+      if (( ! wake_sent )) && "$verify" "$output/bell-initial.png" 'ENDS IN' --dimmed-countdown >/dev/null; then
+        echo "The Lock Screen is hiding countdown seconds. Waking the display."
+        cp "$output/bell-initial.png" "$output/bell-dimmed.png"
+        show_lock_screen start bell-initial wake
+        attempt=0
+        continue
+      fi
+      if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
+        if tap_visible bell-initial Allow; then return 0; fi
+      elif (( attempt > 1 )); then
+        return 0
+      fi
+    fi
+  done
+}
+
+# A cold host once took 567 seconds just to approve the activity. If that
+# eats into the recording, return from the visible card and give the now
+# authorized app a fresh schedule. Never restart during a measured run.
+reopen_for_recording() {
+  local attempt title
+  for attempt in 1 2 3; do
     sleep 5
-    capture bell-initial
-  fi
-  attempt=$((attempt + 1))
-  if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
-    # SpringBoard can show the clock before Quasar. Check the first frame
-    # containing the card, even when the permission prompt arrives late.
-    if (( ! wake_sent )) && "$verify" "$output/bell-initial.png" 'ENDS IN' --dimmed-countdown >/dev/null; then
-      echo "The Lock Screen is hiding countdown seconds. Waking the display."
-      cp "$output/bell-initial.png" "$output/bell-dimmed.png"
-      show_lock_screen start bell-initial wake
-      # Recheck the new frame before tapping. The card and prompt can
-      # arrive separately again after this one wake.
-      attempt=0
+    if ! capture bell-restart || ! "$verify" "$output/bell-restart.png" --lock-clock Quasar '!Allow Live Activities'; then
       continue
     fi
-    if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
-      if tap_visible bell-initial Allow; then break; fi
-    elif (( attempt > 1 )); then
-      break
-    fi
-  fi
-  if (( $(date +%s) >= start + first_bell - 110 )); then break; fi
-done
+    for title in Algebra English Lunch Physics; do
+      if tap_visible bell-restart "$title"; then
+        wait_for_login bell-reopened
+        return 0
+      fi
+    done
+  done
+  echo "::error::Could not reopen Quasar to reset the expired test schedule."
+  return 1
+}
 
 wait_until() {
   local delay=$((start + $1 - $(date +%s)))
   if (( delay > 0 )); then sleep "$delay"; fi
 }
 
-echo "Lock Screen setup took $(( $(date +%s) - start )) seconds. First bell at ${first_bell}s, then every ${phase}s."
+launch_day
+prepare_lock
+setup=$(( $(date +%s) - start ))
+if (( setup > first_bell - lead )); then
+  echo "Permission setup took ${setup}s. Starting a fresh test day before recording."
+  reopen_for_recording
+  xcrun simctl terminate "$device" "$bundle"
+  first_bell=$((setup + lead + 60))
+  launch_day
+  prepare_lock
+  setup=$(( $(date +%s) - start ))
+fi
+echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
+if (( setup > first_bell - phase )); then
+  echo "::error::Not enough time left to record the first class after resetting the test day."
+  exit 1
+fi
 # Leave time for a slow recorder launch. Avoid other simulator I/O until
 # the recording is complete, including all screenshot requests.
-wait_until $((first_bell - 95))
+wait_until $((first_bell - lead))
 xcrun simctl io "$device" recordVideo --codec=h264 "$output/bells.mp4" &
 recording=$!
 finish_recording() {
   kill -INT "$recording" 2>/dev/null || true
-  # Bound finalization if CoreSimulator stops responding while encoding.
-  for _ in {1..15}; do
+  # CoreSimulator can take over a minute to finalize the MP4 on Intel.
+  for _ in {1..90}; do
     if ! kill -0 "$recording" 2>/dev/null; then break; fi
     sleep 1
   done
@@ -204,12 +246,7 @@ elif "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day"
   # Reopen from the fallback and look at the Lock Screen again. Neither a
   # stale screenshot of the card nor a blank screen can pass this check.
   tap_visible bell-finished Physics
-  for attempt in 1 2 3; do
-    sleep 5
-    capture bell-returned
-    if "$verify" "$output/bell-returned.png" Google Apple email; then break; fi
-  done
-  "$verify" "$output/bell-returned.png" Google Apple email
+  wait_for_login bell-returned
   show_lock_screen return bell-dismissed
   result_after_resume=1
   for attempt in 1 2 3; do
