@@ -104,8 +104,10 @@ private struct ScheduleView: View {
             }
           }
           if family == .systemMedium, let next = state.next {
-            Divider().overlay(.white.opacity(0.3))
             Text((state.active ? "Next  " : "Then  ") + next.summary).font(.caption.bold())
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.vertical, 4)
+              .background { RoundedRectangle(cornerRadius: 8).fill(state.footerTint).padding(.horizontal, -8) }
           }
         }
       } else {

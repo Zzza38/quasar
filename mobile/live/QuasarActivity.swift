@@ -76,50 +76,66 @@ private struct NextBell: View {
   }
 }
 
+private struct LockFooter: View {
+  let scene: BellState
+
+  var body: some View {
+    HStack {
+      if let next = scene.next {
+        Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
+        Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
+          .font(.subheadline.weight(.semibold))
+        Spacer(minLength: 2)
+        NextBell(period: next)
+      } else {
+        Text("Last period of the day").font(.caption)
+      }
+    }
+    .padding(.horizontal, 16)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(height: 40)
+    .background(scene.footerTint)
+    .overlay(alignment: .top) { Divider().overlay(.white.opacity(0.2)) }
+  }
+}
+
 private struct LockCard: View {
   let state: BellState
 
   var body: some View {
     BellCards(state: state) { scene in
-      VStack(alignment: .leading, spacing: 7) {
-        HStack {
-          Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
-          Spacer()
-          if let scene { Text(scene.active ? "ENDS IN" : "STARTS IN") }
-        }.font(.caption2.bold()).tracking(1)
-        if let scene {
-          HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-              Text(scene.period.title).font(.title3.bold())
-              if !scene.period.room.isEmpty { Text(scene.period.room).font(.subheadline) }
+      VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 7) {
+          HStack {
+            Label(state.sample ? "SAMPLE DAY" : "QUASAR", systemImage: "sparkle.magnifyingglass")
+            Spacer()
+            if let scene { Text(scene.active ? "ENDS IN" : "STARTS IN") }
+          }.font(.caption2.bold()).tracking(1)
+          if let scene {
+            HStack(spacing: 8) {
+              VStack(alignment: .leading, spacing: 1) {
+                Text(scene.period.title).font(.title3.bold())
+                if !scene.period.room.isEmpty { Text(scene.period.room).font(.subheadline) }
+              }
+              Spacer(minLength: 4)
+              Countdown(state: scene).font(.title.bold()).frame(width: 115)
             }
-            Spacer(minLength: 4)
-            Countdown(state: scene).font(.title.bold()).frame(width: 115)
-          }
-          if scene.active {
-            ProgressView(timerInterval: scene.interval, countsDown: false)
-              .labelsHidden().tint(.white)
-          }
-          if let next = scene.next {
-            Divider().overlay(.white.opacity(0.25))
-            HStack {
-              Text(scene.active ? "NEXT" : "THEN").font(.caption2.bold()).tracking(1)
-              Text([next.title, next.room].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.subheadline.weight(.semibold))
-              Spacer(minLength: 2)
-              NextBell(period: next)
+            if scene.active {
+              ProgressView(timerInterval: scene.interval, countsDown: false)
+                .labelsHidden().tint(.white)
             }
-          } else if state.truncated != true {
-            Text("Last period of the day").font(.caption)
+          } else {
+            Text(state.truncated == true ? "Open Quasar for more classes" : "School's out").font(.title3.bold())
           }
-        } else {
-          Text(state.truncated == true ? "Open Quasar for more classes" : "School's out").font(.title3.bold())
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        if let scene, scene.next != nil || state.truncated != true {
+          LockFooter(scene: scene)
         }
       }
       .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.white)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .frame(height: 120)
-      .padding(.horizontal, 16).padding(.vertical, 12)
+      .frame(height: 144)
       .background(scene?.period.tint ?? Color(red: 0.08, green: 0.09, blue: 0.12))
     }
     .activityBackgroundTint(.clear)
