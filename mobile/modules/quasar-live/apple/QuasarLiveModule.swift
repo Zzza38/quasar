@@ -45,9 +45,9 @@ public class QuasarLiveModule: Module {
       await stop()
       return false
     }
-    let content = ActivityContent(state: state, staleDate: state.deadline)
+    let content = ActivityContent(state: state, staleDate: state.staleDate)
     if let activity = Countdown.activities.first {
-      if activity.content.state != state || activity.activityState == .stale {
+      if activity.content.state != state || activity.content.staleDate != state.staleDate || activity.activityState == .stale {
         await activity.update(content)
       }
     } else if start {

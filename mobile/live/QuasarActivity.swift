@@ -3,17 +3,19 @@ import SwiftUI
 import WidgetKit
 
 // ActivityKit archives the view and doesn't run a WidgetKit timeline. System
-// timer views keep advancing even if the app is suspended. Reveal the next
-// opaque card with a short, full-height timer fill at its scheduled bell.
+// timer views keep advancing even if the app is suspended.
 private struct BellReveal: View {
   let date: Date
 
   var body: some View {
-    ProgressView(timerInterval: date...date.addingTimeInterval(0.25), countsDown: false)
+    ProgressView(timerInterval: date...date.addingTimeInterval(0.125), countsDown: false)
       .progressViewStyle(.linear)
       .labelsHidden()
       .tint(.white)
-      .scaleEffect(x: 1.1, y: 120)
+      // Sample only the middle of the fill. A full-width wipe can pause
+      // across a digit when the Lock Screen throttles its frame rate.
+      .frame(maxWidth: 48)
+      .scaleEffect(x: 64, y: 120)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .clipped()
       .background(Color.black)
@@ -176,9 +178,8 @@ struct QuasarActivity: Widget {
           LockCard(state: context.state)
         }
       }
-      // iOS can prepare its stale presentation early. It must already start
-      // at the next bell even if the clock still says the prior class.
-      .environment(\.bellReferenceDate, context.isStale ? context.state.deadline : .distantPast)
+      // iOS may prepare the expired presentation before the last saved bell.
+      .environment(\.bellReferenceDate, context.isStale ? context.state.staleDate ?? .distantPast : .distantPast)
     } dynamicIsland: { context in
       let state = context.state
       return DynamicIsland {

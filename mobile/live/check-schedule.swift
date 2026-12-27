@@ -35,6 +35,7 @@ struct CheckSchedule {
     // serialized snapshot without asking the running app for another one.
     let live = day.liveState(at: time(80))!
     let archived = try JSONDecoder().decode(BellState.self, from: JSONEncoder().encode(live))
+    precondition(archived.staleDate == nil && archived.deadline == math.startDate)
     let steps = archived.phases(at: time(90))
     precondition(steps.map(\.start) == [90, 100, 200, 230, 350, 400].map(time))
     for index in steps.indices {
@@ -47,6 +48,7 @@ struct CheckSchedule {
     precondition(archived.phases(at: time(401)).first?.state == nil)
     let synced = day.liveState(at: time(201))!
     precondition(synced.lessons == [writing, lunch] && synced.truncated == false)
+    precondition(synced.staleDate == nil && synced.deadline == writing.startDate)
     let many = (0..<30).map { i in
       lesson(String(repeating: "🌟", count: 80), Double(i) * 60, Double(i + 1) * 60)
     }
@@ -54,6 +56,8 @@ struct CheckSchedule {
     let limitedData = try JSONEncoder().encode(limited)
     precondition(limited.truncated == true && limitedData.count <= 3600 && limited.next == many[1])
     precondition(limited.lessons == Array(many.prefix(limited.lessons.count)))
+    precondition(limited.staleDate == limited.lessons.last!.endDate && limited.staleDate != limited.deadline)
+    precondition(limited.phases(at: limited.staleDate!).first?.state == nil)
     let data = try JSONEncoder().encode(day)
     let decoded = try JSONDecoder().decode(BellSchedule.self, from: data)
     precondition(decoded == day)

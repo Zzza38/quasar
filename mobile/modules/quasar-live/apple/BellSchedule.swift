@@ -35,6 +35,10 @@ struct BellState: Codable, Hashable {
 
   var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }
 
+  // The archived cards already include passing time and the end of the day.
+  // Only a partial day needs fresh data when its last saved class ends.
+  var staleDate: Date? { truncated == true ? lessons.last?.endDate : nil }
+
   // Build each scene at its own bell, including passing time. Once archived
   // the extension doesn't have to execute Swift at the start of each lesson.
   func phases(at date: Date) -> [BellPhase] {
