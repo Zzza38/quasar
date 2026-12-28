@@ -50,11 +50,17 @@ if ! "$verify" "$output/email.png" 'Send code'; then
   echo "::warning::Could not open the email form. Continuing to the independent bell checks."
   result=1
 fi
-xcrun simctl terminate "$device" "$bundle"
 
-first_bell=390
 lead=95
 phase=45
+setup_margin=60
+cold_setup=600
+first_bell=390
+# First-time permission setup on Intel has taken over nine minutes.
+# Leave room on the first launch so a working card survives until recording.
+if [[ $(uname -m) == x86_64 ]]; then
+  first_bell=$((cold_setup + setup_margin + lead))
+fi
 
 # A returned PID can still mean the app is on its launch screen.
 wait_for_login() {
@@ -91,9 +97,10 @@ print(json.dumps(dict(sample=False, nextDay=next_day, periods=[
 ])))
 PY
   )
-  # Each launch gets its own console so an earlier run can't signal ready.
-  # The app writes only the request outcome to this test marker.
-  SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch --console "$device" "$bundle" >"$console" 2>&1 &
+  # The schedule is a launch environment variable. Start a fresh process
+  # even if iOS already restored Quasar after the simulator rebooted.
+  SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch --console --terminate-running-process \
+    "$device" "$bundle" >"$console" 2>&1 &
   local launcher=$!
   wait_for_login bell-launch
   for poll in {1..60}; do
@@ -102,7 +109,13 @@ PY
   done
   # The last write can arrive between the first read and the process exit.
   status=$(grep -m1 '^QUASAR_BELL_CHECK ' "$console" || true)
-  echo "${status:-Quasar did not confirm the Live Activity request.}"
+  if [[ -n $status ]]; then
+    echo "$status"
+  elif kill -0 "$launcher" 2>/dev/null; then
+    echo "Timed out waiting for Quasar to confirm the Live Activity request."
+  else
+    echo "Simulator launch exited before Quasar confirmed the Live Activity request."
+  fi
   if [[ $status == 'QUASAR_BELL_CHECK ready' ]]; then request_ready=1; fi
 }
 
@@ -192,14 +205,14 @@ for run in 1 2; do
   if [[ -s $output/bell-initial.png ]]; then cp "$output/bell-initial.png" "$output/bell-restart.png"; fi
   xcrun simctl shutdown "$device"
   xcrun simctl bootstatus "$device" -b
-  # A missing card leaves the first permission prompt unmeasured. On Intel
-  # the tap alone has taken over five minutes and full setup over nine.
+  # A missing card leaves the first permission prompt unmeasured. The tap
+  # alone has taken over five minutes on a slow host.
   retry_setup=$setup
   if (( ! card_ready )); then
     retry_setup=$((setup + 360))
-    if (( retry_setup < 600 )); then retry_setup=600; fi
+    if (( retry_setup < cold_setup )); then retry_setup=$cold_setup; fi
   fi
-  first_bell=$((retry_setup + 60 + lead))
+  first_bell=$((retry_setup + setup_margin + lead))
   echo "Retrying with the first bell at ${first_bell}s, including ${lead}s for recorder startup."
 done
 echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
