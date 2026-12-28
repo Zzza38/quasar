@@ -71,9 +71,16 @@ struct BellState: Codable, Hashable {
     return lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")
   }
 
-  // The submitted state is the base card. Keep its overlays identical when
-  // iOS renders the stale presentation, even if it does so after the bell.
-  // Removing the old cards together makes WidgetKit fade them through each other.
+  // iOS can prepare a stale snapshot before the last bell. It must not
+  // depend on a timer mask to hide an expired class. A partial archive
+  // also expires here even though the school day hasn't ended yet.
+  func showsClasses(at date: Date, isStale: Bool) -> Bool {
+    guard !isStale, let staleDate else { return false }
+    return date < staleDate
+  }
+
+  // The running snapshot includes the last change to the next-day card
+  // so it can switch on time even when the stale snapshot arrives late.
   var upcomingPhases: [BellPhase] {
     let schedule = BellSchedule(sample: sample, periods: lessons)
     var dates = schedule.changes(after: period.startDate)

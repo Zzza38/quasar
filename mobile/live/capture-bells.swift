@@ -80,9 +80,14 @@ guard let tail = ending.last, tail.time > last else {
   exit(1)
 }
 let flashes = BellEdges.interruptions(in: ending)
+let expired = BellEdges.expiredClasses(in: ending, after: last, until: duration.seconds)
 print("Checked \(ending.count) frames around and after the final bell for flicker.")
 if let frame = flashes.first {
   print("::error::Next-day card flashed in \(flashes.count) frames starting at \(frame.time)s.")
+  verified = false
+}
+if let frame = expired.first {
+  print("::error::Expired class visible in \(expired.count) frames starting at \(frame.time)s.")
   verified = false
 }
 let generator = AVAssetImageGenerator(asset: asset)
@@ -168,23 +173,44 @@ struct BellEdges {
     }
   }
 
-  // Count the dark next-day background on both sides, independent of the
-  // card's vertical position. Old classes fading through it tint both sides
-  // at once, so the split-color check alone can't catch that flash.
-  var showsNextDay: Bool {
-    let background = Pixel(b: 31, g: 23, r: 20)
-    let matches = rows.filter { left, right in
-      left.distance(background) < 18 && right.distance(background) < 18
+  // Count the background on both sides regardless of vertical position.
+  // Fading through old classes tints both sides at once, so the split
+  // check alone can't catch that flash.
+  func shows(_ background: Pixel, tolerance: Int) -> Bool {
+    var matches = 0
+    for (left, right) in rows where left.distance(background) < tolerance && right.distance(background) < tolerance {
+      matches += 1
+      if matches >= 20 { return true }
     }
-    return matches.count >= 20
+    return false
   }
 
+  var showsNextDay: Bool { shows(Pixel(b: 31, g: 23, r: 20), tolerance: 18) }
+
   static func interruptions(in frames: [Self]) -> [Self] {
-    // An immediate or delayed dismissal is valid. Only flag a card that
-    // loses its background and then returns in the same recording.
+    // A temporary loss of the background can be a fade through old cards.
     guard let first = frames.firstIndex(where: \.showsNextDay),
           let last = frames.lastIndex(where: \.showsNextDay) else { return [] }
     return frames[first...last].filter { !$0.showsNextDay }
+  }
+
+  static func expiredClasses(in frames: [Self], after bell: Double, until end: Double) -> [Self] {
+    // A stale snapshot can also bring back the first class permanently.
+    // Allow for clock drift only until tomorrow is visible. A dismissed
+    // card has none of the three class colors from check-lock.sh.
+    let cutoff = min(bell + 5, frames.first(where: \.showsNextDay)?.time ?? .infinity)
+    guard end > cutoff else { return [] }
+    // Static screens can go seconds between samples. Include the frame
+    // still on screen at the cutoff, even if it started before then.
+    let start = frames.lastIndex { $0.time <= cutoff } ?? frames.startIndex
+    let colors = [
+      Pixel(b: 172, g: 121, r: 17), // Algebra
+      Pixel(b: 229, g: 70, r: 79), // English
+      Pixel(b: 83, g: 115, r: 19), // Lunch
+    ]
+    return frames[start...].filter { frame in
+      colors.contains { frame.shows($0, tolerance: 24) }
+    }
   }
 
   func isSplit(from before: Self, to after: Self, at indices: [Int]) -> Bool {

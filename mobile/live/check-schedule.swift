@@ -87,8 +87,8 @@ struct CheckSchedule {
         }
       }
     }
-    // Starting or refreshing in class or during a gap must leave the same
-    // upcoming overlays. Re-rendering an unchanged archive never drops one.
+    // A running snapshot switches at the bell. If iOS prepares its stale
+    // replacement early, that snapshot must already be the static fallback.
     for start in [80, 100, 150, 200, 201, 230, 250, 350, 399].map(time) {
       let snapshot = day.liveState(at: start)!
       let overlays = snapshot.upcomingPhases
@@ -98,10 +98,17 @@ struct CheckSchedule {
       for phase in overlays {
         precondition(phase.state == day.state(at: phase.start))
       }
-      let stale = try JSONDecoder().decode(BellState.self, from: JSONEncoder().encode(snapshot))
-      precondition(stale.accessibleSchedule(at: time(401)).contains("Physics"))
-      precondition(stale.upcomingPhases.map(\.start) == overlays.map(\.start))
-      precondition(stale.upcomingPhases.map(\.state) == overlays.map(\.state))
+      let restored = try JSONDecoder().decode(BellState.self, from: JSONEncoder().encode(snapshot))
+      precondition(restored.upcomingPhases.map(\.start) == overlays.map(\.start))
+      precondition(restored.upcomingPhases.map(\.state) == overlays.map(\.state))
+      precondition(restored.showsClasses(at: start, isStale: false))
+      precondition(restored.showsClasses(at: time(399.99), isStale: false))
+      precondition(!restored.showsClasses(at: start, isStale: true))
+      for end in [400, 401, 420].map(time) {
+        precondition(!restored.showsClasses(at: end, isStale: false))
+        precondition(!restored.showsClasses(at: end, isStale: true))
+        precondition(restored.accessibleSchedule(at: end).contains("Physics"))
+      }
     }
     let synced = day.liveState(at: time(201))!
     precondition(synced.lessons == [writing, lunch] && synced.truncated == false)
@@ -116,6 +123,8 @@ struct CheckSchedule {
     precondition(limited.staleDate == limited.lessons.last!.endDate && limited.staleDate != limited.deadline)
     precondition(limited.nextDay == nil && limited.dismissalDate == many.last!.endDate)
     precondition(!limited.hasEnded(at: limited.staleDate!) && limited.hasEnded(at: many.last!.endDate))
+    precondition(!limited.showsClasses(at: limited.staleDate!, isStale: false))
+    precondition(!limited.showsClasses(at: time(0), isStale: true))
     precondition(limited.upcomingPhases.last?.start == limited.staleDate && limited.upcomingPhases.last?.state == nil)
     precondition(limited.accessibleSchedule(at: limited.staleDate!) == "Open Quasar for more classes")
     var legacy = limited
@@ -124,6 +133,8 @@ struct CheckSchedule {
     let large = NextSchoolDay(dateLabel: "Monday", title: String(repeating: "A", count: 3600), room: "", start: 86400, startsAt: "8 AM")
     let full = BellSchedule(sample: false, periods: day.periods, nextDay: large).liveState(at: time(1))!
     precondition(full.nextDay == nil && full.lessons == day.periods && full.truncated == false)
+    precondition(!full.showsClasses(at: time(401), isStale: false))
+    precondition(full.accessibleSchedule(at: time(401)) == "Open Quasar for your next school day")
     let data = try JSONEncoder().encode(day)
     let decoded = try JSONDecoder().decode(BellSchedule.self, from: data)
     precondition(decoded == day)

@@ -27,36 +27,36 @@ private struct BellReveal: View {
 }
 
 private struct BellCards<Content: View>: View {
-  @Environment(\.bellReferenceDate) private var reference
-  let state: BellState
+  let context: ActivityViewContext<PeriodAttributes>
   @ViewBuilder let card: (BellState?) -> Content
 
   var body: some View {
-    ZStack {
-      card(state)
-      ForEach(state.upcomingPhases, id: \.start) { phase in
-        card(phase.state)
-          .mask { BellReveal(phase: phase) }
-          .transition(.identity)
+    let state = context.state
+    let now = Date.now
+    let running = state.showsClasses(at: now, isStale: context.isStale)
+    Group {
+      if running {
+        ZStack {
+          card(state)
+          ForEach(state.upcomingPhases, id: \.start) { phase in
+            card(phase.state)
+              .mask { BellReveal(phase: phase) }
+              .transition(.identity)
+          }
+        }
+        // Remove the stack as one unit. Fading the individual layers
+        // exposes old labels and timers through the next-day card.
+        .compositingGroup()
+        .transition(.identity)
+      } else {
+        card(nil).transition(.identity)
       }
     }
-    // Apply any system fade to the visible result, never to individual cards.
-    .compositingGroup()
+    .animation(nil, value: running)
     .contentTransition(.identity)
     // A visual mask alone would let VoiceOver read every hidden panel twice.
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(state.accessibleSchedule(at: max(reference, .now))))
-  }
-}
-
-private enum BellReferenceDate: EnvironmentKey {
-  static let defaultValue = Date.distantPast
-}
-
-private extension EnvironmentValues {
-  var bellReferenceDate: Date {
-    get { self[BellReferenceDate.self] }
-    set { self[BellReferenceDate.self] = newValue }
+    .accessibilityLabel(Text(state.accessibleSchedule(at: running ? now : state.staleDate ?? now)))
   }
 }
 
@@ -108,10 +108,11 @@ private struct LockFooter: View {
 }
 
 private struct LockCard: View {
-  let state: BellState
+  let context: ActivityViewContext<PeriodAttributes>
 
   var body: some View {
-    BellCards(state: state) { scene in
+    let state = context.state
+    BellCards(context: context) { scene in
       VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 7) {
           HStack {
@@ -174,11 +175,11 @@ private struct LockCard: View {
 @available(iOS 18.0, *)
 private struct ActivityCard: View {
   @Environment(\.activityFamily) private var family
-  let state: BellState
+  let context: ActivityViewContext<PeriodAttributes>
 
   var body: some View {
     if family == .small {
-      BellCards(state: state) { scene in
+      BellCards(context: context) { scene in
         VStack(alignment: .leading, spacing: 3) {
           if let scene {
             HStack {
@@ -191,7 +192,7 @@ private struct ActivityCard: View {
               Text(scene.active ? "Ends in" : "Starts in")
               Countdown(state: scene).bold()
             }.font(.caption)
-          } else if let day = state.nextDay {
+          } else if let day = context.state.nextDay {
             Text(day.title).font(.headline)
             Text(day.dateLabel + " · " + day.startsAt).font(.caption)
           } else {
@@ -203,7 +204,7 @@ private struct ActivityCard: View {
         .foregroundStyle(.white).background(Color.black)
       }
     } else {
-      LockCard(state: state)
+      LockCard(context: context)
     }
   }
 }
@@ -218,33 +219,29 @@ struct WatchEnabledActivity: Widget {
 struct QuasarActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: PeriodAttributes.self) { context in
-      Group {
-        if #available(iOS 18.0, *) {
-          ActivityCard(state: context.state)
-        } else {
-          LockCard(state: context.state)
-        }
+      if #available(iOS 18.0, *) {
+        ActivityCard(context: context)
+      } else {
+        LockCard(context: context)
       }
-      // Only VoiceOver needs the reference date for a pre-rendered stale snapshot.
-      .environment(\.bellReferenceDate, context.isStale ? context.state.staleDate ?? .distantPast : .distantPast)
     } dynamicIsland: { context in
       let state = context.state
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          BellCards(state: state) { scene in
+          BellCards(context: context) { scene in
             Text(scene?.period.title ?? state.nextDay?.title ?? "Open Quasar")
               .bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          BellCards(state: state) { scene in
+          BellCards(context: context) { scene in
             Group {
               if let scene { Countdown(state: scene) } else { Text(state.nextDay?.startsAt ?? " ") }
             }.frame(width: 86).background(Color.black)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          BellCards(state: state) { scene in
+          BellCards(context: context) { scene in
             Text(scene?.next?.summary ?? (scene == nil ? state.nextDay?.detail : nil) ?? " ")
               .lineLimit(1).frame(maxWidth: .infinity).background(Color.black)
           }
@@ -252,7 +249,7 @@ struct QuasarActivity: Widget {
       } compactLeading: {
         Image(systemName: "sparkle")
       } compactTrailing: {
-        BellCards(state: state) { scene in
+        BellCards(context: context) { scene in
           Group {
             if let scene { Countdown(state: scene) } else { Text(" ") }
           }.frame(width: 54).minimumScaleFactor(0.65).background(Color.black)

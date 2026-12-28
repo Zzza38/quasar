@@ -148,7 +148,8 @@ show_lock_screen() {
     for poll in 1 2 3 4; do
       sleep 5
       if ! capture "$frame"; then home=0; continue; fi
-      if "$verify" "$output/$frame.png" "$clock"; then return 0; fi
+      # The first frame after Home can still be the Always On display.
+      if "$verify" "$output/$frame.png" --awake-lock; then return 0; fi
       # A stale app frame or a blank screen is never a reason to toggle
       # the lock again. Require the app grid in two fresh captures.
       if "$verify" "$output/$frame.png" Search Utilities 'Quasar Preview' >/dev/null; then
@@ -162,41 +163,46 @@ show_lock_screen() {
     echo "Confirmed Home Screen twice. Trying the lock again."
     cp "$output/$frame.png" "$output/bell-$stage-home.png"
   done
-  echo "::error::Could not verify the Lock Screen during $stage."
+  echo "Could not verify the Lock Screen during $stage."
   return 1
 }
 
 prepare_lock() {
-  local attempt=0 frame="$output/bell-initial.png"
+  local attempt=0 taps=0 confirm=0 frame="$output/bell-initial.png" prompt
   sleep 2
   wake_sent=0
-  show_lock_screen start bell-initial
-  while (( attempt < 4 )); do
-    if (( attempt > 0 )); then
-      sleep 5
-      capture bell-initial
-    fi
+  show_lock_screen start bell-initial || return 0
+  while (( attempt < 4 || confirm )); do
     attempt=$((attempt + 1))
-    # SpringBoard can show the clock before Quasar. Recheck the card and
-    # prompt on the fresh frame after waking, since the buttons move.
-    if ! "$verify" "$frame" --lock-clock Algebra Quasar; then
-      if (( wake_sent )) || ! "$verify" "$frame" --dimmed-lock '!Swipe up to open' >/dev/null; then continue; fi
-      echo "The display dimmed before the card appeared. Waking the display."
-    elif (( ! wake_sent )) && "$verify" "$frame" 'ENDS IN' --dimmed-countdown >/dev/null; then
-      echo "The Lock Screen is hiding countdown seconds. Waking the display."
-    else
-      if "$verify" "$frame" 'Allow Live Activities' >/dev/null; then
-        # iOS asks for "Always Allow" when confirming an earlier grant.
-        if ! tap_visible bell-initial Allow 'Always Allow'; then continue; fi
-      elif (( attempt == 1 )); then
-        continue
-      fi
+    confirm=0
+    if (( attempt > 1 )); then
+      sleep 5
+      if ! capture bell-initial; then continue; fi
+    fi
+    if "$verify" "$frame" --lock-clock Algebra Quasar 'ENDS IN' --dimmed-countdown >/dev/null ||
+       "$verify" "$frame" --dimmed-lock '!Swipe up to open' >/dev/null; then
+      if (( wake_sent )); then continue; fi
+      echo "The Lock Screen is dimmed. Waking the display."
+      cp "$frame" "$output/bell-dimmed.png"
+      show_lock_screen start bell-initial wake || return 0
+      attempt=0
+      continue
+    fi
+    if ! "$verify" "$frame" --awake-lock Algebra Quasar 'ENDS IN' --one-countdown; then continue; fi
+    if "$verify" "$frame" 'Allow Live Activities' >/dev/null; then
+      # AXe can report success without closing the prompt. Locate the
+      # button again on each fresh frame and always observe the last tap.
+      if (( taps >= 3 || attempt > 4 )); then continue; fi
+      taps=$((taps + 1))
+      prompt="bell-permission-$run-$taps"
+      cp "$frame" "$output/$prompt.png"
+      tap_visible "$prompt" Allow 'Always Allow' || true
+      confirm=1
+    elif (( attempt > 1 )) && "$verify" "$frame" '!Allow' >/dev/null; then
+      # A previously approved card can appear before a follow-up prompt.
       card_ready=1
       return 0
     fi
-    cp "$frame" "$output/bell-dimmed.png"
-    show_lock_screen start bell-initial wake
-    attempt=0
   done
 }
 
@@ -281,12 +287,13 @@ next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["
 "$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' --no-footer --one-countdown || result=1
 # The simulator can suspend the app past the final bell. Only accept a
 # verified dismissal on a visible Lock Screen or the actual next-day card.
+finished=('!Algebra' '!English' '!Lunch' '!ENDS IN' '!STARTS IN' "!School's out")
 dismissed() {
-  "$verify" "$output/$1.png" --awake-lock '!Quasar' '!Physics' '!Lunch' '!Next school day' "!School's out"
+  "$verify" "$output/$1.png" --awake-lock '!Quasar' '!Physics' '!Next school day' "${finished[@]}"
 }
 if dismissed bell-finished; then
   echo "Live Activity dismissed after the final bell."
-elif "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day" 'Room 303' '8:00 AM' '!Lunch' "!School's out"; then
+elif "$verify" "$output/bell-finished.png" 'Next school day' Physics "$next_day" 'Room 303' '8:00 AM' "${finished[@]}"; then
   # Reopen from the fallback and look at the Lock Screen again. Neither a
   # stale screenshot of the card nor a blank screen can pass this check.
   tap_visible bell-finished Physics
