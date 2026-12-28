@@ -37,6 +37,35 @@ func recognize(_ data: Data) throws -> [Line] {
 }
 
 func normalized(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+func screenshot() -> CGImage? {
+  guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+        let pixels = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        pixels.height > pixels.width else { return nil }
+  return pixels
+}
+
+// On the simulator's default wallpaper, Always On hides the white Wi-Fi
+// and battery icons even when SpringBoard hasn't drawn the activity yet.
+// Only use this hint after recognizing the large Lock Screen clock.
+func statusIconsVisible() -> Bool? {
+  guard let pixels = screenshot() else { return nil }
+  let area = CGRect(x: pixels.width * 7 / 10, y: 0, width: pixels.width / 4, height: pixels.height / 16)
+  guard let strip = pixels.cropping(to: area) else { return nil }
+  var samples = [UInt8](repeating: 0, count: strip.width * strip.height)
+  return samples.withUnsafeMutableBytes { buffer in
+    guard let gray = CGContext(data: buffer.baseAddress, width: strip.width, height: strip.height,
+                               bitsPerComponent: 8, bytesPerRow: strip.width, space: CGColorSpaceCreateDeviceGray(),
+                               bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+    gray.draw(strip, in: CGRect(x: 0, y: 0, width: strip.width, height: strip.height))
+    // The icons cover about 4% of this strip. A few bright pixels alone
+    // can't establish that a missing card was actually dismissed.
+    let bright = buffer.filter { $0 >= 180 }.count
+    if bright == 0 { return false }
+    return bright * 100 >= buffer.count ? true : nil
+  }
+}
+
 let observations = try recognize(Data(contentsOf: image))
 if locating {
   // Vision reports normalized rectangles with a bottom-left origin. AXe
@@ -51,10 +80,7 @@ if locating {
       label == target || (target == "continuewithemail" && label.hasSuffix(target))
     }
   }
-  guard matches.count == 1,
-        let source = CGImageSourceCreateWithURL(image as CFURL, nil),
-        let pixels = CGImageSourceCreateImageAtIndex(source, 0, nil),
-        pixels.height > pixels.width else { exit(1) }
+  guard matches.count == 1, let pixels = screenshot() else { exit(1) }
   let bounds = matches[0].boundingBox
   let scale: CGFloat = pixels.width < 1000 ? 2 : 3
   print(Int(bounds.midX * CGFloat(pixels.width) / scale), Int((1 - bounds.midY) * CGFloat(pixels.height) / scale))
@@ -63,7 +89,7 @@ if locating {
 let text = observations.map(\.string).joined(separator: " ")
 let screen = normalized(text)
 for term in CommandLine.arguments.dropFirst(2) {
-  if term == "--lock-clock" {
+  if term == "--lock-clock" || term == "--dimmed-lock" || term == "--awake-lock" {
     let clock = observations.contains { line in
       // A status-bar time on an unlocked phone isn't proof of dismissal.
       let box = line.boundingBox
@@ -71,6 +97,10 @@ for term in CommandLine.arguments.dropFirst(2) {
       return line.string.range(of: #"[0-9]{1,2}:[0-5][0-9]"#, options: .regularExpression) != nil
     }
     guard clock else { print("No Lock Screen clock found in \(image.lastPathComponent)."); exit(1) }
+    if term != "--lock-clock" && statusIconsVisible() != (term == "--awake-lock") {
+      print("Could not verify \(term) in \(image.lastPathComponent).")
+      exit(1)
+    }
     continue
   }
   let firstHalf = "--first-half="

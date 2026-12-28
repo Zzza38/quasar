@@ -36,18 +36,28 @@ tap_visible() {
   send_input "$frame" tap -x "$x" -y "$y"
 }
 
+open_email() {
+  local attempt retries=0
+  tap_visible login 'Continue with email' || true
+  for attempt in 1 2 3 4; do
+    sleep 3
+    if ! capture email; then continue; fi
+    if "$verify" "$output/email.png" 'Send code'; then return 0; fi
+    # AXe can report a successful tap while the screen stays unchanged.
+    # Recheck the login options before retrying, then only observe.
+    if (( attempt < 4 )) && "$verify" "$output/email.png" Google Apple 'Continue with email' '!Send code' >/dev/null; then
+      retries=$((retries + 1))
+      case $retries in
+        1) send_input email-label tap --label 'Continue with email' --wait-timeout 5 || true ;;
+        2) tap_visible email 'Continue with email' || true ;;
+      esac
+    fi
+  done
+  return 1
+}
+
 result=0
-tap_visible login 'Continue with email' || true
-sleep 3
-capture email
-# Only try the accessibility label if the login screen is still visible.
-# This also handles an OCR line split across multiple observations.
-if "$verify" "$output/email.png" Google Apple 'Continue with email' '!Send code' >/dev/null; then
-  send_input email-label tap --label 'Continue with email' --wait-timeout 5 || true
-  sleep 3
-  capture email
-fi
-if ! "$verify" "$output/email.png" 'Send code'; then
+if ! open_email; then
   echo "::warning::Could not open the email form. Continuing to the independent bell checks."
   result=1
 fi
@@ -117,14 +127,17 @@ PY
 }
 
 show_lock_screen() {
-  local stage=$1 frame=$2 action=${3:-lock} cycle poll home
+  local stage=$1 frame=$2 action=${3:-lock} cycle poll home clock=--lock-clock
+  # A card can be absent on Always On even when ActivityKit accepted it.
+  # Verify dismissal with the display awake after returning to Quasar.
+  if [[ $stage == return ]]; then clock=--awake-lock; fi
   for cycle in 1 2; do
     if [[ $action == lock || $cycle == 2 ]]; then
       send_input "$stage-$cycle-lock" button lock
       sleep 5
       # Home can unlock an already awake phone. A sleeping simulator can
       # also refuse a screenshot, so wake it only when needed.
-      if capture "$frame" && "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
+      if capture "$frame" && "$verify" "$output/$frame.png" "$clock"; then return 0; fi
     fi
     wake_sent=1
     send_input "$stage-$cycle-wake" button home
@@ -132,7 +145,7 @@ show_lock_screen() {
     for poll in 1 2 3 4; do
       sleep 5
       if ! capture "$frame"; then home=0; continue; fi
-      if "$verify" "$output/$frame.png" --lock-clock; then return 0; fi
+      if "$verify" "$output/$frame.png" "$clock"; then return 0; fi
       # A stale app frame or a blank screen is never a reason to toggle
       # the lock again. Require the app grid in two fresh captures.
       if "$verify" "$output/$frame.png" Search Utilities 'Quasar Preview' >/dev/null; then
@@ -151,7 +164,7 @@ show_lock_screen() {
 }
 
 prepare_lock() {
-  local attempt=0
+  local attempt=0 frame="$output/bell-initial.png"
   sleep 2
   wake_sent=0
   show_lock_screen start bell-initial
@@ -163,15 +176,13 @@ prepare_lock() {
     attempt=$((attempt + 1))
     # SpringBoard can show the clock before Quasar. Recheck the card and
     # prompt on the fresh frame after waking, since the buttons move.
-    if "$verify" "$output/bell-initial.png" --lock-clock Algebra Quasar; then
-      if (( ! wake_sent )) && "$verify" "$output/bell-initial.png" 'ENDS IN' --dimmed-countdown >/dev/null; then
-        echo "The Lock Screen is hiding countdown seconds. Waking the display."
-        cp "$output/bell-initial.png" "$output/bell-dimmed.png"
-        show_lock_screen start bell-initial wake
-        attempt=0
-        continue
-      fi
-      if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
+    if ! "$verify" "$frame" --lock-clock Algebra Quasar; then
+      if (( wake_sent )) || ! "$verify" "$frame" --dimmed-lock '!Swipe up to open' >/dev/null; then continue; fi
+      echo "The display dimmed before the card appeared. Waking the display."
+    elif (( ! wake_sent )) && "$verify" "$frame" 'ENDS IN' --dimmed-countdown >/dev/null; then
+      echo "The Lock Screen is hiding countdown seconds. Waking the display."
+    else
+      if "$verify" "$frame" 'Allow Live Activities' >/dev/null; then
         # iOS asks for "Always Allow" when confirming an earlier grant.
         if ! tap_visible bell-initial Allow 'Always Allow'; then continue; fi
       elif (( attempt == 1 )); then
@@ -180,6 +191,9 @@ prepare_lock() {
       card_ready=1
       return 0
     fi
+    cp "$frame" "$output/bell-dimmed.png"
+    show_lock_screen start bell-initial wake
+    attempt=0
   done
 }
 
@@ -216,6 +230,11 @@ done
 echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
 if (( ! card_ready )); then
   echo "::error::Could not verify Quasar's Live Activity before recording. ActivityKit ready: $request_ready."
+  # A successful ActivityKit request doesn't guarantee the extension rendered.
+  # Limit diagnostics in the public test log to this preview and its widget.
+  xcrun simctl spawn "$device" log show --last 15m --style compact --info \
+    --predicate 'process == "QuasarActivity" OR ((process == "liveactivitiesd" OR process == "chronod" OR process == "SpringBoard") AND eventMessage CONTAINS "com.getquasarapp.preview")' \
+    | tail -80 || true
   exit 1
 fi
 if (( setup > first_bell - phase )); then
@@ -259,7 +278,7 @@ next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["
 # The simulator can suspend the app past the final bell. Only accept a
 # verified dismissal on a visible Lock Screen or the actual next-day card.
 dismissed() {
-  "$verify" "$output/$1.png" --lock-clock '!Quasar' '!Physics' '!Lunch' '!Next school day' "!School's out"
+  "$verify" "$output/$1.png" --awake-lock '!Quasar' '!Physics' '!Lunch' '!Next school day' "!School's out"
 }
 if dismissed bell-finished; then
   echo "Live Activity dismissed after the final bell."
