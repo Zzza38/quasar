@@ -192,7 +192,15 @@ for run in 1 2; do
   if [[ -s $output/bell-initial.png ]]; then cp "$output/bell-initial.png" "$output/bell-restart.png"; fi
   xcrun simctl shutdown "$device"
   xcrun simctl bootstatus "$device" -b
-  if (( setup + lead + 60 > first_bell )); then first_bell=$((setup + lead + 60)); fi
+  # A missing card leaves the first permission prompt unmeasured. On Intel
+  # the tap alone has taken over five minutes and full setup over nine.
+  retry_setup=$setup
+  if (( ! card_ready )); then
+    retry_setup=$((setup + 360))
+    if (( retry_setup < 600 )); then retry_setup=600; fi
+  fi
+  first_bell=$((retry_setup + 60 + lead))
+  echo "Retrying with the first bell at ${first_bell}s, including ${lead}s for recorder startup."
 done
 echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
 if (( ! card_ready )); then
