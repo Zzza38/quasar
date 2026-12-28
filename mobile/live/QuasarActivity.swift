@@ -5,15 +5,14 @@ import WidgetKit
 // ActivityKit archives the view and doesn't run a WidgetKit timeline. System
 // timer views keep advancing even if the app is suspended.
 private struct BellReveal: View {
-  let date: Date
+  let phase: BellPhase
 
   var body: some View {
-    ProgressView(timerInterval: date...date.addingTimeInterval(0.125), countsDown: false)
+    ProgressView(timerInterval: phase.revealInterval, countsDown: false)
       .progressViewStyle(.linear)
       .labelsHidden()
       .tint(.white)
-      // Sample only the middle of the fill. A full-width wipe can pause
-      // across a digit when the Lock Screen throttles its frame rate.
+      // Keep the rounded ends outside the card, even on the Watch.
       .frame(maxWidth: 48)
       .scaleEffect(x: 64, y: 120)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,7 +40,7 @@ private struct BellCards<Content: View>: View {
           card(phase.state)
         } else {
           card(phase.state)
-            .mask { BellReveal(date: phase.start) }
+            .mask { BellReveal(phase: phase) }
         }
       }
     }

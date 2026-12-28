@@ -63,6 +63,16 @@ struct CheckSchedule {
     precondition(!extensionState.hasEnded(at: time(400)) && extensionState.hasEnded(at: time(490)))
     let steps = archived.phases(at: time(90))
     precondition(steps.map(\.start) == [90, 100, 200, 230, 350, 400].map(time))
+    // Check both the historical fixture and current positive reference
+    // dates. A partial fill mixes the old timer with the new class.
+    for step in steps.dropFirst() + [BellPhase(start: time(1_798_500_000), state: nil)] {
+      let interval = step.revealInterval
+      precondition(interval.lowerBound == step.start && interval.upperBound > step.start)
+      precondition(interval.upperBound.timeIntervalSinceReferenceDate.nextDown == step.start.timeIntervalSinceReferenceDate)
+      let data = try JSONEncoder().encode(interval)
+      let restored = try JSONDecoder().decode(ClosedRange<Date>.self, from: data)
+      precondition(restored == interval)
+    }
     for index in steps.indices {
       let step = steps[index]
       precondition(step.state == day.state(at: step.start))

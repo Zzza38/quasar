@@ -18,6 +18,9 @@ group.files.select { |file| file.path == 'RefreshPeriod.swift' }.each do |file|
   app.source_build_phase.remove_file_reference(file)
   file.remove_from_project
 end
+# Shortcuts runs this action in the phone app, including while locked.
+intent = group.files.find { |file| file.path == 'DismissFinishedDay.swift' } || group.new_file('DismissFinishedDay.swift')
+app.source_build_phase.add_file_reference(intent, true)
 files = %w[QuasarActivity.swift Countdown.swift ScheduleWidget.swift] +
         %w[PeriodAttributes BellSchedule ScheduleStore].map { |name| "../modules/quasar-live/apple/#{name}.swift" }
 files.each do |path|

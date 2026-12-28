@@ -19,7 +19,7 @@ public final class FinalBellSubscriber: ExpoAppDelegateSubscriber {
 }
 
 @MainActor
-enum FinalBell {
+public enum FinalBell {
   static let identifier = "com.getquasarapp.preview.final-bell"
   private static var scheduled: Date?
   private static var timer: Task<Void, Never>?
@@ -52,7 +52,7 @@ enum FinalBell {
     }
   }
 
-  static func dismissExpired() async {
+  public static func dismissExpired() async {
     // Check the latest content. A delayed wake must never end an extended
     // schedule or a different day's activity.
     for activity in Activity<PeriodAttributes>.activities {

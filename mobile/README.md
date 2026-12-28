@@ -24,6 +24,8 @@ Quasar sends the remaining bells to iOS. The card moves through classes and pass
 
 Quasar ends the activity at the last bell while the app is running. It also requests a background refresh for that time. [iOS decides when the refresh runs](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate), so a locked phone may keep the card until Quasar runs again. In the meantime the card shows the next school date, first class, room and start time when available. If the schedule did not sync or the preview did not fit, the card asks you to open Quasar. Tomorrow's schedule never starts a new activity on its own.
 
+On iOS 17 or later, the **Dismiss Finished School Day** action in Shortcuts can clear the card without opening Quasar. To run it at your usual last bell, [add a Time of Day automation](https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/ios) for school days, choose Run Immediately and select the action under Quasar Preview. Allow it to run when locked. If you have different dismissal times, you can add each one. The action checks the last bell synced to the activity and does nothing if any classes remain. It never starts an activity or clears your widget.
+
 On a paired Apple Watch with watchOS 11 or later and an iPhone with iOS 18 or later, the Smart Stack can show a compact version of the Live Activity. It includes the class, room and countdown. The phone sends the activity to the watch.
 
 ## Schedule widgets
@@ -70,6 +72,8 @@ The macOS job launches a Release build on an iPhone simulator and checks the scr
 
 If the request fails, the card never appears or setup runs too close to the first bell, the job reboots the simulator once and starts a fresh test schedule. Once recording begins, the phone stays locked through passing time, a class change, an adjacent period and the last bell.
 
-The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job extracts Lock Screen frames from that recording so slow screenshot requests can't skip a class. It checks that the countdown has already advanced a quarter of the way into each later class, including a class with no break before it. It also verifies a single countdown, the scheduled start times, no footer on the last class and either dismissal or the next school day on the locked phone. If the next day appears, the test opens Quasar from the card and locks the phone again to verify dismissal.
+The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job extracts Lock Screen frames from that recording so slow screenshot requests can't skip a class. At both class color changes it checks the recorded frames for a split between the label and timer. It also checks that the countdown has advanced a quarter of the way into each later class, including a class with no break before it.
+
+The check verifies a single countdown, the scheduled start times, no footer on the last class and either dismissal or the next school day on the locked phone. If the next day appears, the test opens Quasar from the card and locks the phone again to verify dismissal.
 
 Quasar-simulator-app contains the simulator build for reproducing failures on a compatible Mac. Once the login screen passes, the job packages both phone downloads even if a later interaction fails. The job only passes when the email form and all five Lock Screen states pass. SideStore signing and installation still need a physical device.

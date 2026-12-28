@@ -82,6 +82,12 @@ struct BellState: Codable, Hashable {
 struct BellPhase {
   let start: Date
   let state: BellState?
+
+  // A nonempty interval with no Date between its bounds. A throttled
+  // Lock Screen must never sample a partially filled transition mask.
+  var revealInterval: ClosedRange<Date> {
+    start...Date(timeIntervalSinceReferenceDate: start.timeIntervalSinceReferenceDate.nextUp)
+  }
 }
 
 struct BellSchedule: Codable, Equatable {
