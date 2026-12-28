@@ -72,7 +72,7 @@ The macOS job launches a Release build on an iPhone simulator and checks the scr
 
 The first test class leaves time for slow permission prompts on both Apple silicon and Intel Macs. The test taps only a single matching "Allow" or "Always Allow" button on the current screenshot. If the request fails, the card never appears or setup runs too close to the first bell, the job reboots the simulator once. It launches a new Quasar process with a fresh test schedule and reserves time for any remaining permission prompt. Once recording begins, the phone stays locked through passing time, a class change, an adjacent period and the last bell.
 
-The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job extracts Lock Screen frames from that recording so slow screenshot requests can't skip a class. At both class color changes it checks the recorded frames for a split between the label and timer. It also checks that the countdown has advanced a quarter of the way into each later class, including a class with no break before it.
+The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job finds the first class color change in the video and uses its timestamp to locate the remaining bells. It checks both color changes for a split between the label and timer. It also checks that the countdown has advanced a quarter of the way into each later class, including a class with no break before it.
 
 The check verifies a single countdown, the scheduled start times, no footer on the last class and either dismissal or the next school day on the locked phone. If the next day appears, the test opens Quasar from the card and locks the phone again to verify dismissal.
 

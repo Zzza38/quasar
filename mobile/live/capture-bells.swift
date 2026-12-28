@@ -12,52 +12,30 @@ guard CommandLine.arguments.count == 4,
 let movie = URL(fileURLWithPath: CommandLine.arguments[1])
 let asset = AVURLAsset(url: movie)
 let duration = try await asset.load(.duration)
-// simctl can take several seconds to start encoding. Count back from the
-// interrupt sent by the test instead of assuming when frame zero landed.
-let first = duration.seconds - elapsed
-let last = first + 3 * phase
-guard first > 0, last < duration.seconds else {
-  print("Recording missed a bell. Duration \(duration.seconds)s, first \(first)s, last \(last)s.")
+guard let track = try await asset.loadTracks(withMediaType: .video).first else { exit(1) }
+
+// The simulator's video timestamps and the host clock have differed by
+// over 13 seconds. Use the time of the interrupt only as an estimate.
+var first = duration.seconds - elapsed
+guard first > 0, first + 3 * phase < duration.seconds else {
+  print("Recording missed a bell. Duration \(duration.seconds)s, estimated first bell \(first)s.")
   exit(1)
 }
-let generator = AVAssetImageGenerator(asset: asset)
-generator.appliesPreferredTrackTransform = true
-generator.requestedTimeToleranceBefore = CMTime(seconds: 1, preferredTimescale: 600)
-generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
-let frames = [
-  ("current", max(0, first - phase / 2)),
-  ("passing", first + phase / 2),
-  // A timer can be stuck at the full class length until the midpoint.
-  // Check the first quarter as well as the usual midpoint images.
-  ("next-early", first + 1.25 * phase),
-  ("next", first + 1.5 * phase),
-  ("adjacent-early", first + 2.25 * phase),
-  ("adjacent", first + 2.5 * phase),
-  ("finished", (last + duration.seconds) / 2),
-]
-for (name, seconds) in frames {
-  let frame = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
-  let url = movie.deletingLastPathComponent().appendingPathComponent("bell-\(name).png")
-  guard let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-    else { exit(1) }
-  CGImageDestinationAddImage(file, frame.image, nil)
-  guard CGImageDestinationFinalize(file) else { exit(1) }
-  print("Captured \(name) at \(frame.actualTime.seconds)s of \(duration.seconds)s. First bell at \(first)s.")
-}
-
-// At these two bells the card changes color. A static screenshot misses a
-// half-revealed card, so check the original frames on both sides of the bell.
-guard let track = try await asset.loadTracks(withMediaType: .video).first else { exit(1) }
-for bell in [first, first + 2 * phase] {
+var verified = true
+for offset in [0.0, 2 * phase] {
+  // Locate the first change within half a period. Keep the narrow check
+  // for Lunch two periods later, relative to the observed first bell.
+  let bell = first + offset
+  let radius = offset == 0 ? phase / 2 : min(5, phase / 3)
+  let start = max(0, bell - radius)
   let reader = try AVAssetReader(asset: asset)
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
   ])
   output.alwaysCopiesSampleData = false
   reader.add(output)
-  let window = min(5, phase / 3, first / 2)
-  reader.timeRange = CMTimeRange(start: CMTime(seconds: bell - window, preferredTimescale: 600),
-                                 duration: CMTime(seconds: 2 * window, preferredTimescale: 600))
+  reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
+                                 duration: CMTime(seconds: bell + radius - start, preferredTimescale: 600))
   guard reader.startReading() else { exit(1) }
   var edges = [BellEdges]()
   while let sample = output.copyNextSampleBuffer() {
@@ -70,23 +48,52 @@ for bell in [first, first + 2 * phase] {
                            width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image),
                            rowBytes: CVPixelBufferGetBytesPerRow(image)))
   }
-  guard reader.status == .completed, let before = edges.first, let after = edges.last,
-        before.time < bell, after.time > bell else {
-    print("Could not read both sides of bell at \(bell)s.")
-    exit(1)
+  guard reader.status == .completed, let change = BellEdges.transition(in: edges, around: bell) else {
+    print("::error::Could not identify a change in class color around \(bell)s.")
+    verified = false
+    continue
   }
-  let rows = before.changedRows(to: after)
-  guard rows.count >= 6 else {
-    print("Could not identify a change in class color around \(bell)s.")
-    exit(1)
+  if offset == 0 { first = change.time }
+  print("Checked \(edges.count) frames. Expected bell at \(bell)s, observed at \(change.time)s.")
+  if let frame = change.mixed.first {
+    print("::error::Two class colors across the same row in \(change.mixed.count) frames starting at \(frame.time)s.")
+    verified = false
   }
-  let mixed = edges.filter { $0.isSplit(from: before, to: after, at: rows) }
-  if let frame = mixed.first {
-    print("::error::Two class colors across the same row in \(mixed.count) frames starting at \(frame.time)s.")
-    exit(1)
-  }
-  print("Checked \(edges.count) frames for a split card around \(bell)s.")
 }
+
+let last = first + 3 * phase
+guard last < duration.seconds else {
+  print("Recording ended before the final bell at \(last)s.")
+  exit(1)
+}
+let generator = AVAssetImageGenerator(asset: asset)
+generator.appliesPreferredTrackTransform = true
+let frames = [
+  ("current", max(0, first - phase / 2)),
+  ("passing", first + phase / 2),
+  // A timer can be stuck at the full class length until the midpoint.
+  // Check the first quarter as well as the usual midpoint images.
+  ("next-early", first + 1.25 * phase),
+  ("next", first + 1.5 * phase),
+  ("adjacent-early", first + 2.25 * phase),
+  ("adjacent", first + 2.5 * phase),
+  ("finished", (last + duration.seconds) / 2),
+]
+for (name, seconds) in frames {
+  // After the last countdown stops, static frames can be seconds apart.
+  let tolerance = name == "finished" ? min(4, (duration.seconds - last) / 3) : 1
+  generator.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
+  generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
+  let frame = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
+  let url = movie.deletingLastPathComponent().appendingPathComponent("bell-\(name).png")
+  guard let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { exit(1) }
+  CGImageDestinationAddImage(file, frame.image, nil)
+  guard CGImageDestinationFinalize(file) else { exit(1) }
+  print("Captured \(name) at \(frame.actualTime.seconds)s of \(duration.seconds)s. First bell at \(first)s.")
+}
+// Preserve the screenshots for diagnosis even if a transition failed.
+if !verified { exit(1) }
 
 struct BellEdges {
   struct Pixel {
@@ -110,6 +117,26 @@ struct BellEdges {
       }
       return (pixel(width / 8), pixel(width * 7 / 8))
     }
+  }
+
+  static func transition(in frames: [Self], around bell: Double) -> (time: Double, mixed: [Self])? {
+    guard let before = frames.first, let after = frames.last,
+          before.time < bell, after.time > bell,
+          frames.allSatisfy({ $0.rows.count == before.rows.count }) else { return nil }
+    let indices = before.changedRows(to: after)
+    guard indices.count >= 6 else { return nil }
+    // A moving digit can change a few pixels. Wait for both columns of
+    // most of the background to match the incoming class.
+    guard let incoming = frames.first(where: { frame in
+      let matches = indices.filter { i in
+        let (left, right) = frame.rows[i]
+        let (newLeft, newRight) = after.rows[i]
+        return left.distance(newLeft) < 24 && right.distance(newRight) < 24
+      }
+      return matches.count * 2 > indices.count
+    }) else { return nil }
+    let mixed = frames.filter { $0.isSplit(from: before, to: after, at: indices) }
+    return (incoming.time, mixed)
   }
 
   func changedRows(to after: Self) -> [Int] {
