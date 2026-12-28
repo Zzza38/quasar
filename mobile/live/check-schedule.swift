@@ -31,7 +31,7 @@ struct CheckSchedule {
     precondition(last.active && last.period == lunch && last.next == nil)
     // A one-class day has no following row before or during that class.
     let single = BellSchedule(sample: false, periods: [math]).liveState(at: time(90))!
-    let singlePhases = single.phases(at: time(90)).compactMap(\.state)
+    let singlePhases = [single] + single.upcomingPhases.compactMap(\.state)
     precondition(singlePhases.map(\.active) == [false, true])
     precondition(singlePhases.allSatisfy { $0.next == nil })
     precondition(!single.hasEnded(at: time(199.99)) && single.hasEnded(at: time(200)))
@@ -61,11 +61,12 @@ struct CheckSchedule {
     let edited = BellSchedule(sample: false, periods: [math, writing, lunch, lesson("Art", 410, 490)])
     let extensionState = edited.liveState(at: time(350))!
     precondition(!extensionState.hasEnded(at: time(400)) && extensionState.hasEnded(at: time(490)))
-    let steps = archived.phases(at: time(90))
-    precondition(steps.map(\.start) == [90, 100, 200, 230, 350, 400].map(time))
+    let steps = archived.upcomingPhases
+    precondition(steps.map(\.start) == [100, 200, 230, 350, 400].map(time))
+    precondition(steps.first?.start == archived.deadline && steps.last?.state == nil)
     // Check both the historical fixture and current positive reference
     // dates. A partial fill mixes the old timer with the new class.
-    for step in steps.dropFirst() + [BellPhase(start: time(1_798_500_000), state: nil)] {
+    for step in steps + [BellPhase(start: time(1_798_500_000), state: nil)] {
       let interval = step.revealInterval
       precondition(interval.lowerBound == step.start && interval.upperBound > step.start)
       precondition(interval.upperBound.timeIntervalSinceReferenceDate.nextDown == step.start.timeIntervalSinceReferenceDate)
@@ -79,16 +80,29 @@ struct CheckSchedule {
       if let state = step.state {
         // Every timer must already cover the time the first card was
         // archived, including classes after a gap or an adjacent bell.
-        precondition(state.countdownInterval.contains(steps[0].start))
+        precondition(state.countdownInterval.contains(time(80)))
         precondition(state.countdownInterval.upperBound == steps[index + 1].start)
         if state.active {
           precondition(state.period.progressInterval == step.start...state.deadline)
         }
       }
     }
-    precondition(archived.phases(at: time(250)).first?.state?.period == writing)
-    precondition(archived.phases(at: time(350)).first?.state?.period == lunch)
-    precondition(archived.phases(at: time(401)).first?.state == nil)
+    // Starting or refreshing in class or during a gap must leave the same
+    // upcoming overlays. Re-rendering an unchanged archive never drops one.
+    for start in [80, 100, 150, 200, 201, 230, 250, 350, 399].map(time) {
+      let snapshot = day.liveState(at: start)!
+      let overlays = snapshot.upcomingPhases
+      precondition(overlays.map(\.start) == steps.filter { $0.start > start }.map(\.start))
+      precondition(overlays.first?.start == snapshot.deadline)
+      precondition(overlays.last?.start == snapshot.staleDate && overlays.last?.state == nil)
+      for phase in overlays {
+        precondition(phase.state == day.state(at: phase.start))
+      }
+      let stale = try JSONDecoder().decode(BellState.self, from: JSONEncoder().encode(snapshot))
+      precondition(stale.accessibleSchedule(at: time(401)).contains("Physics"))
+      precondition(stale.upcomingPhases.map(\.start) == overlays.map(\.start))
+      precondition(stale.upcomingPhases.map(\.state) == overlays.map(\.state))
+    }
     let synced = day.liveState(at: time(201))!
     precondition(synced.lessons == [writing, lunch] && synced.truncated == false)
     precondition(synced.staleDate == lunch.endDate && synced.deadline == writing.startDate)
@@ -102,7 +116,8 @@ struct CheckSchedule {
     precondition(limited.staleDate == limited.lessons.last!.endDate && limited.staleDate != limited.deadline)
     precondition(limited.nextDay == nil && limited.dismissalDate == many.last!.endDate)
     precondition(!limited.hasEnded(at: limited.staleDate!) && limited.hasEnded(at: many.last!.endDate))
-    precondition(limited.phases(at: limited.staleDate!).first?.state == nil)
+    precondition(limited.upcomingPhases.last?.start == limited.staleDate && limited.upcomingPhases.last?.state == nil)
+    precondition(limited.accessibleSchedule(at: limited.staleDate!) == "Open Quasar for more classes")
     var legacy = limited
     legacy.finalBell = nil
     precondition(!legacy.hasEnded(at: limited.staleDate!))

@@ -32,18 +32,17 @@ private struct BellCards<Content: View>: View {
   @ViewBuilder let card: (BellState?) -> Content
 
   var body: some View {
-    let phases = state.phases(at: max(reference, .now))
     ZStack {
-      ForEach(phases.indices, id: \.self) { index in
-        let phase = phases[index]
-        if index == 0 {
-          card(phase.state)
-        } else {
-          card(phase.state)
-            .mask { BellReveal(phase: phase) }
-        }
+      card(state)
+      ForEach(state.upcomingPhases, id: \.start) { phase in
+        card(phase.state)
+          .mask { BellReveal(phase: phase) }
+          .transition(.identity)
       }
     }
+    // Apply any system fade to the visible result, never to individual cards.
+    .compositingGroup()
+    .contentTransition(.identity)
     // A visual mask alone would let VoiceOver read every hidden panel twice.
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(state.accessibleSchedule(at: max(reference, .now))))
@@ -226,7 +225,7 @@ struct QuasarActivity: Widget {
           LockCard(state: context.state)
         }
       }
-      // iOS may prepare the expired presentation before the last saved bell.
+      // Only VoiceOver needs the reference date for a pre-rendered stale snapshot.
       .environment(\.bellReferenceDate, context.isStale ? context.state.staleDate ?? .distantPast : .distantPast)
     } dynamicIsland: { context in
       let state = context.state

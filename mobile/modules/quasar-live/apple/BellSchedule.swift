@@ -67,14 +67,17 @@ struct BellState: Codable, Hashable {
       guard let nextDay else { return "Open Quasar for your next school day" }
       return [nextDay.detail, nextDay.title, nextDay.startsAt].joined(separator: ". ")
     }
+    if truncated == true, let staleDate, date >= staleDate { return "Open Quasar for more classes" }
     return lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")
   }
 
-  // Build each scene at its own bell, including passing time. Once archived
-  // the extension doesn't have to execute Swift at the start of each lesson.
-  func phases(at date: Date) -> [BellPhase] {
+  // The submitted state is the base card. Keep its overlays identical when
+  // iOS renders the stale presentation, even if it does so after the bell.
+  // Removing the old cards together makes WidgetKit fade them through each other.
+  var upcomingPhases: [BellPhase] {
     let schedule = BellSchedule(sample: sample, periods: lessons)
-    let dates = [date] + schedule.changes(after: date)
+    var dates = schedule.changes(after: period.startDate)
+    if !active { dates.insert(period.startDate, at: 0) }
     return dates.map { BellPhase(start: $0, state: schedule.state(at: $0)) }
   }
 }

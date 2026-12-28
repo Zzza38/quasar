@@ -21,13 +21,9 @@ guard first > 0, first + 3 * phase < duration.seconds else {
   print("Recording missed a bell. Duration \(duration.seconds)s, estimated first bell \(first)s.")
   exit(1)
 }
-var verified = true
-for offset in [0.0, 2 * phase] {
-  // Locate the first change within half a period. Keep the narrow check
-  // for Lunch two periods later, relative to the observed first bell.
-  let bell = first + offset
-  let radius = offset == 0 ? phase / 2 : min(5, phase / 3)
-  let start = max(0, bell - radius)
+
+@MainActor
+func samples(from start: Double, to end: Double) throws -> [BellEdges] {
   let reader = try AVAssetReader(asset: asset)
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -35,7 +31,7 @@ for offset in [0.0, 2 * phase] {
   output.alwaysCopiesSampleData = false
   reader.add(output)
   reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                                 duration: CMTime(seconds: bell + radius - start, preferredTimescale: 600))
+                                 duration: CMTime(seconds: end - start, preferredTimescale: 600))
   guard reader.startReading() else { exit(1) }
   var edges = [BellEdges]()
   while let sample = output.copyNextSampleBuffer() {
@@ -48,7 +44,17 @@ for offset in [0.0, 2 * phase] {
                            width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image),
                            rowBytes: CVPixelBufferGetBytesPerRow(image)))
   }
-  guard reader.status == .completed, let change = BellEdges.transition(in: edges, around: bell) else {
+  return reader.status == .completed ? edges : []
+}
+
+var verified = true
+for offset in [0.0, 2 * phase] {
+  // Locate the first change within half a period. Keep the narrow check
+  // for Lunch two periods later, relative to the observed first bell.
+  let bell = first + offset
+  let radius = offset == 0 ? phase / 2 : min(5, phase / 3)
+  let edges = try samples(from: max(0, bell - radius), to: bell + radius)
+  guard let change = BellEdges.transition(in: edges, around: bell) else {
     print("::error::Could not identify a change in class color around \(bell)s.")
     verified = false
     continue
@@ -65,6 +71,19 @@ let last = first + 3 * phase
 guard last < duration.seconds else {
   print("Recording ended before the final bell at \(last)s.")
   exit(1)
+}
+// The stale presentation can arrive several seconds after the bell, well
+// before or after the still used to verify tomorrow's schedule.
+let ending = try samples(from: max(0, last - 5), to: duration.seconds)
+guard let tail = ending.last, tail.time > last else {
+  print("::error::No frames after the final bell at \(last)s.")
+  exit(1)
+}
+let flashes = BellEdges.interruptions(in: ending)
+print("Checked \(ending.count) frames around and after the final bell for flicker.")
+if let frame = flashes.first {
+  print("::error::Next-day card flashed in \(flashes.count) frames starting at \(frame.time)s.")
+  verified = false
 }
 let generator = AVAssetImageGenerator(asset: asset)
 generator.appliesPreferredTrackTransform = true
@@ -147,6 +166,25 @@ struct BellEdges {
       let (a, b) = rows[i], (c, d) = after.rows[i]
       return a.distance(b) < 24 && c.distance(d) < 24 && a.distance(c) > 80
     }
+  }
+
+  // Count the dark next-day background on both sides, independent of the
+  // card's vertical position. Old classes fading through it tint both sides
+  // at once, so the split-color check alone can't catch that flash.
+  var showsNextDay: Bool {
+    let background = Pixel(b: 31, g: 23, r: 20)
+    let matches = rows.filter { left, right in
+      left.distance(background) < 18 && right.distance(background) < 18
+    }
+    return matches.count >= 20
+  }
+
+  static func interruptions(in frames: [Self]) -> [Self] {
+    // An immediate or delayed dismissal is valid. Only flag a card that
+    // loses its background and then returns in the same recording.
+    guard let first = frames.firstIndex(where: \.showsNextDay),
+          let last = frames.lastIndex(where: \.showsNextDay) else { return [] }
+    return frames[first...last].filter { !$0.showsNextDay }
   }
 
   func isSplit(from before: Self, to after: Self, at indices: [Int]) -> Bool {

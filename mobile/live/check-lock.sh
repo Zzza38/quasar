@@ -62,7 +62,10 @@ if ! open_email; then
   result=1
 fi
 
+# On Intel, simctl has taken 110 seconds to deliver its first video frame.
+# Budget this separately from the permission prompt on both launches.
 lead=95
+if [[ $(uname -m) == x86_64 ]]; then lead=210; fi
 phase=45
 setup_margin=60
 cold_setup=600
@@ -244,6 +247,7 @@ fi
 # Leave time for a slow recorder launch. Avoid other simulator I/O until
 # the recording is complete, including all screenshot requests.
 wait_until $((first_bell - lead))
+echo "Starting simulator recorder $((start + first_bell - $(date +%s)))s before the first bell."
 xcrun simctl io "$device" recordVideo --codec=h264 "$output/bells.mp4" &
 recording=$!
 finish_recording() {
