@@ -29,10 +29,11 @@ send_input() {
   "$axe" "$@" --udid "$device" 2>&1 | tee -a "$log"
 }
 tap_visible() {
-  local point x y
-  point=$("$verify" "$output/$1.png" --point "$2") || return 1
+  local frame=$1 point x y
+  shift
+  point=$("$verify" "$output/$frame.png" --point "$@") || return 1
   read -r x y <<< "$point"
-  send_input "$1" tap -x "$x" -y "$y"
+  send_input "$frame" tap -x "$x" -y "$y"
 }
 
 result=0
@@ -55,17 +56,13 @@ lead=95
 phase=45
 setup_margin=60
 cold_setup=600
-first_bell=390
-# First-time permission setup on Intel has taken over nine minutes.
-# Leave room on the first launch so a working card survives until recording.
-if [[ $(uname -m) == x86_64 ]]; then
-  first_bell=$((cold_setup + setup_margin + lead))
-fi
+# Both Mac architectures have taken over nine minutes to grant permission.
+first_bell=$((cold_setup + setup_margin + lead))
 
 # A returned PID can still mean the app is on its launch screen.
 wait_for_login() {
   local frame=$1 attempt
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5; do
     sleep 5
     if capture "$frame" && "$verify" "$output/$frame.png" Google Apple email; then return 0; fi
   done
@@ -175,7 +172,8 @@ prepare_lock() {
         continue
       fi
       if "$verify" "$output/bell-initial.png" 'Allow Live Activities' >/dev/null; then
-        if ! tap_visible bell-initial Allow; then continue; fi
+        # iOS asks for "Always Allow" when confirming an earlier grant.
+        if ! tap_visible bell-initial Allow 'Always Allow'; then continue; fi
       elif (( attempt == 1 )); then
         continue
       fi

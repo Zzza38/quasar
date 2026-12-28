@@ -8,7 +8,7 @@ import Vision
 guard CommandLine.arguments.count >= 3 else { exit(2) }
 let image = URL(fileURLWithPath: CommandLine.arguments[1])
 let locating = CommandLine.arguments[2] == "--point"
-guard !locating || CommandLine.arguments.count == 4 else { exit(2) }
+guard !locating || CommandLine.arguments.count >= 4 else { exit(2) }
 struct Line: Codable {
   let string: String
   let boundingBox: CGRect
@@ -42,11 +42,14 @@ if locating {
   // Vision reports normalized rectangles with a bottom-left origin. AXe
   // takes points measured from the top left. All supported portrait iPhone
   // simulators with fewer than 1000 pixels across have a 2x display.
-  let target = normalized(CommandLine.arguments[3])
+  let targets = CommandLine.arguments.dropFirst(3).map(normalized)
   let matches = observations.filter { observation in
     let label = normalized(observation.string)
-    // Never mistake "Don't Allow" for "Allow".
-    return label == target || (target == "continuewithemail" && label.hasSuffix(target))
+    // Require one match across all alternatives. "Don't Allow" must never
+    // match either "Allow" or "Always Allow".
+    return targets.contains { target in
+      label == target || (target == "continuewithemail" && label.hasSuffix(target))
+    }
   }
   guard matches.count == 1,
         let source = CGImageSourceCreateWithURL(image as CFURL, nil),
