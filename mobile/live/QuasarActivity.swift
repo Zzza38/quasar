@@ -7,21 +7,29 @@ import WidgetKit
 private struct BellReveal: View {
   let phase: BellPhase
 
-  var body: some View {
+  private var track: some View {
     ProgressView(timerInterval: phase.revealInterval, countsDown: false)
       .progressViewStyle(.linear)
       .labelsHidden()
       .tint(.white)
+      .background(Color.black)
+      .compositingGroup()
+      .contrast(4)
+      .luminanceToAlpha()
+  }
+
+  var body: some View {
+    // On the Lock Screen an empty track still showed about 6% of the
+    // next card. Multiply its alpha at the bar's native size. Three
+    // passes round a 6% track to zero in 8 bits and keep white opaque.
+    track
+      .mask { track }
+      .mask { track }
       // Keep the rounded ends outside the card, even on the Watch.
       .frame(maxWidth: 48)
       .scaleEffect(x: 64, y: 120)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .clipped()
-      .background(Color.black)
-      .compositingGroup()
-      // The unfilled track is translucent. Exclude it from the alpha mask.
-      .contrast(4)
-      .luminanceToAlpha()
       .accessibilityHidden(true)
   }
 }

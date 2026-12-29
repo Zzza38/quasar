@@ -7,7 +7,7 @@
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
-  <key>CFBundleVersion</key><string>15</string>
+  <key>CFBundleVersion</key><string>16</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>UIAppFonts</key>
   <array>

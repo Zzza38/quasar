@@ -22,29 +22,62 @@ guard first > 0, first + 3 * phase < duration.seconds else {
   exit(1)
 }
 
+enum RecordingError: Error {
+  case unreadableFrame(Double)
+  case incomplete(AVAssetReader.Status, Error?)
+  case missingBell(Double)
+}
+
 @MainActor
-func samples(from start: Double, to end: Double) throws -> [BellEdges] {
+func decode(from start: Double, to end: Double?, across bell: Double, sequential: Bool) throws -> [BellEdges] {
   let reader = try AVAssetReader(asset: asset)
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
   ])
   output.alwaysCopiesSampleData = false
   reader.add(output)
-  reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
-                                 duration: CMTime(seconds: end - start, preferredTimescale: 600))
-  guard reader.startReading() else { exit(1) }
+  if !sequential {
+    // Let AVFoundation read through EOF. Rounding the movie's duration
+    // and the seek time separately can put the end outside the track.
+    let length = end.map { CMTime(seconds: $0 - start, preferredTimescale: 600) } ?? .positiveInfinity
+    reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), duration: length)
+  }
+  guard reader.startReading() else { throw RecordingError.incomplete(reader.status, reader.error) }
   var edges = [BellEdges]()
   while let sample = output.copyNextSampleBuffer() {
+    let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+    guard time >= start && time < (end ?? .infinity) else { continue }
     guard let image = CMSampleBufferGetImageBuffer(sample),
-          CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { exit(1) }
+          CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else {
+      throw RecordingError.unreadableFrame(time)
+    }
     defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-    guard let base = CVPixelBufferGetBaseAddress(image) else { exit(1) }
-    edges.append(BellEdges(time: CMSampleBufferGetPresentationTimeStamp(sample).seconds,
-                           bytes: base.assumingMemoryBound(to: UInt8.self),
+    guard let base = CVPixelBufferGetBaseAddress(image) else { throw RecordingError.unreadableFrame(time) }
+    edges.append(BellEdges(time: time, bytes: base.assumingMemoryBound(to: UInt8.self),
                            width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image),
                            rowBytes: CVPixelBufferGetBytesPerRow(image)))
   }
-  return reader.status == .completed ? edges : []
+  print("Read \(edges.count) frames from \(edges.first?.time ?? -1)s to \(edges.last?.time ?? -1)s.")
+  guard reader.status == .completed else { throw RecordingError.incomplete(reader.status, reader.error) }
+  guard let before = edges.first, let after = edges.last, before.time < bell, after.time > bell else {
+    throw RecordingError.missingBell(bell)
+  }
+  return edges
+}
+
+@MainActor
+func samples(from start: Double, to end: Double? = nil, across bell: Double) -> [BellEdges] {
+  do {
+    return try decode(from: start, to: end, across: bell, sequential: false)
+  } catch {
+    print("Seek at \(start)s failed: \(error). Retrying from frame zero.")
+  }
+  do {
+    return try decode(from: start, to: end, across: bell, sequential: true)
+  } catch {
+    print("::error::Sequential read for the bell at \(bell)s failed: \(error)")
+    return []
+  }
 }
 
 var verified = true
@@ -53,7 +86,7 @@ for offset in [0.0, 2 * phase] {
   // for Lunch two periods later, relative to the observed first bell.
   let bell = first + offset
   let radius = offset == 0 ? phase / 2 : min(5, phase / 3)
-  let edges = try samples(from: max(0, bell - radius), to: bell + radius)
+  let edges = samples(from: max(0, bell - radius), to: bell + radius, across: bell)
   guard let change = BellEdges.transition(in: edges, around: bell) else {
     print("::error::Could not identify a change in class color around \(bell)s.")
     verified = false
@@ -61,6 +94,14 @@ for offset in [0.0, 2 * phase] {
   }
   if offset == 0 { first = change.time }
   print("Checked \(edges.count) frames. Expected bell at \(bell)s, observed at \(change.time)s.")
+  // A translucent stack can still switch on time, but its background
+  // mixes several class colors even when Vision misses the faint text.
+  let outgoing = offset == 0 ? BellEdges.algebra : BellEdges.english
+  let incoming = offset == 0 ? BellEdges.english : BellEdges.lunch
+  if edges.first?.shows(outgoing, tolerance: 24) != true || edges.last?.shows(incoming, tolerance: 24) != true {
+    print("::error::Unexpected class background around \(change.time)s. Check for overlapping cards.")
+    verified = false
+  }
   if let frame = change.mixed.first {
     print("::error::Two class colors across the same row in \(change.mixed.count) frames starting at \(frame.time)s.")
     verified = false
@@ -74,10 +115,10 @@ guard last < duration.seconds else {
 }
 // The stale presentation can arrive several seconds after the bell, well
 // before or after the still used to verify tomorrow's schedule.
-let ending = try samples(from: max(0, last - 5), to: duration.seconds)
-guard let tail = ending.last, tail.time > last else {
+let ending = samples(from: max(0, last - 5), across: last)
+if ending.isEmpty {
   print("::error::No frames after the final bell at \(last)s.")
-  exit(1)
+  verified = false
 }
 let flashes = BellEdges.interruptions(in: ending)
 let expired = BellEdges.expiredClasses(in: ending, after: last, until: duration.seconds)
@@ -108,13 +149,18 @@ for (name, seconds) in frames {
   let tolerance = name == "finished" ? min(4, (duration.seconds - last) / 3) : 1
   generator.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
   generator.requestedTimeToleranceAfter = generator.requestedTimeToleranceBefore
-  let frame = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
-  let url = movie.deletingLastPathComponent().appendingPathComponent("bell-\(name).png")
-  guard let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-    else { exit(1) }
-  CGImageDestinationAddImage(file, frame.image, nil)
-  guard CGImageDestinationFinalize(file) else { exit(1) }
-  print("Captured \(name) at \(frame.actualTime.seconds)s of \(duration.seconds)s. First bell at \(first)s.")
+  do {
+    let frame = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
+    let url = movie.deletingLastPathComponent().appendingPathComponent("bell-\(name).png")
+    guard let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+      else { throw CocoaError(.fileWriteUnknown) }
+    CGImageDestinationAddImage(file, frame.image, nil)
+    guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
+    print("Captured \(name) at \(frame.actualTime.seconds)s of \(duration.seconds)s. First bell at \(first)s.")
+  } catch {
+    print("::error::Could not capture \(name) at \(seconds)s: \(error)")
+    verified = false
+  }
 }
 // Preserve the screenshots for diagnosis even if a transition failed.
 if !verified { exit(1) }
@@ -187,6 +233,10 @@ struct BellEdges {
 
   var showsNextDay: Bool { shows(Pixel(b: 31, g: 23, r: 20), tolerance: 18) }
 
+  static let algebra = Pixel(b: 172, g: 121, r: 17)
+  static let english = Pixel(b: 229, g: 70, r: 79)
+  static let lunch = Pixel(b: 83, g: 115, r: 19)
+
   static func interruptions(in frames: [Self]) -> [Self] {
     // A temporary loss of the background can be a fade through old cards.
     guard let first = frames.firstIndex(where: \.showsNextDay),
@@ -203,11 +253,7 @@ struct BellEdges {
     // Static screens can go seconds between samples. Include the frame
     // still on screen at the cutoff, even if it started before then.
     let start = frames.lastIndex { $0.time <= cutoff } ?? frames.startIndex
-    let colors = [
-      Pixel(b: 172, g: 121, r: 17), // Algebra
-      Pixel(b: 229, g: 70, r: 79), // English
-      Pixel(b: 83, g: 115, r: 19), // Lunch
-    ]
+    let colors = [algebra, english, lunch]
     return frames[start...].filter { frame in
       colors.contains { frame.shows($0, tolerance: 24) }
     }

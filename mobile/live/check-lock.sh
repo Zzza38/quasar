@@ -272,19 +272,25 @@ wait_until $((first_bell + 3 * phase + 22))
 elapsed=$(( $(date +%s) - start - first_bell ))
 trap - EXIT
 finish_recording
-"$output/capture-bells" "$output/bells.mp4" "$elapsed" "$phase"
+if ! "$output/capture-bells" "$output/bells.mp4" "$elapsed" "$phase"; then
+  # Keep the failure, but still check the screenshots and the tap back
+  # into Quasar if the recorder recovered the final frame.
+  result=1
+  [[ -s "$output/bell-finished.png" ]] || exit 1
+fi
 english=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["periods"][1]["startsAt"])' <<< "$schedule")
 lunch=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["periods"][-1]["startsAt"])' <<< "$schedule")
 next_day=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["nextDay"]["dateLabel"])' <<< "$schedule")
 
 # Check the outgoing class is gone, since the next class was already in
 # the previous card's footer. Report every mismatch in the same run.
-"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' --one-countdown "$english" '!Allow Live Activities' || result=1
-"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' --one-countdown "$lunch" || result=1
-"$verify" "$output/bell-next-early.png" English 'ENDS IN' "--first-half=$phase" || result=1
-"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' --one-countdown "$lunch" || result=1
-"$verify" "$output/bell-adjacent-early.png" Lunch 'ENDS IN' --no-footer "--first-half=$phase" || result=1
-"$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' --no-footer --one-countdown || result=1
+today=('!Next school day' '!Physics' '!Room 303')
+"$verify" "$output/bell-current.png" Algebra English 'ENDS IN' '!Lunch' '!STARTS IN' --one-countdown "$english" '!Allow Live Activities' "${today[@]}" || result=1
+"$verify" "$output/bell-passing.png" English Lunch 'STARTS IN' '!Algebra' '!ENDS IN' --one-countdown "$lunch" "${today[@]}" || result=1
+"$verify" "$output/bell-next-early.png" English 'ENDS IN' '!Algebra' '!STARTS IN' "--first-half=$phase" "${today[@]}" || result=1
+"$verify" "$output/bell-next.png" English Lunch 'ENDS IN' '!Algebra' '!STARTS IN' --one-countdown "$lunch" "${today[@]}" || result=1
+"$verify" "$output/bell-adjacent-early.png" Lunch 'ENDS IN' '!English' --no-footer "--first-half=$phase" "${today[@]}" || result=1
+"$verify" "$output/bell-adjacent.png" Lunch Cafeteria 'ENDS IN' '!English' '!Last period' --no-footer --one-countdown "${today[@]}" || result=1
 # The simulator can suspend the app past the final bell. Only accept a
 # verified dismissal on a visible Lock Screen or the actual next-day card.
 finished=('!Algebra' '!English' '!Lunch' '!ENDS IN' '!STARTS IN' "!School's out")
