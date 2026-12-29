@@ -93,8 +93,20 @@ test('the first visit is rendered by the server: the landing page signed out, th
 });
 
 test('the saved theme is applied before the first paint', async ({ page }) => {
-  await page.addInitScript(() => { localStorage.setItem('quasar.appearance', 'dark'); });
-  await page.goto('/', { waitUntil: 'commit' });
-  await page.waitForLoadState('domcontentloaded');
-  expect(await page.evaluate(() => document.documentElement.dataset.appearance)).toBe('dark');
+  type ThemeProbe = Window & { appearanceAtBody?: string };
+  await page.addInitScript(() => {
+    localStorage.setItem('quasar.appearance', 'dark');
+    // Record the inline head script's result as soon as the body exists.
+    // By DOMContentLoaded the signed-out page can already have switched to light.
+    const observer = new MutationObserver(() => {
+      if (!document.body) return;
+      observer.disconnect();
+      (window as ThemeProbe).appearanceAtBody = document.documentElement.dataset.appearance;
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/');
+  expect(await page.evaluate(() => (window as ThemeProbe).appearanceAtBody)).toBe('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light');
+  expect(await page.evaluate(() => localStorage.getItem('quasar.appearance'))).toBe('dark');
 });
