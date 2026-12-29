@@ -67,7 +67,7 @@ private struct BellCards<Content: View>: View {
     .contentTransition(.identity)
     // A visual mask alone would let VoiceOver read every hidden panel twice.
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(state.accessibleSchedule(at: running ? now : state.staleDate ?? now)))
+    .accessibilityLabel(Text(state.accessibleSchedule(at: running ? now : state.lastArchivedBell)))
   }
 }
 

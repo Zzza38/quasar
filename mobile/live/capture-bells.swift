@@ -148,11 +148,19 @@ if ending.isEmpty {
 let flashes = BellEdges.interruptions(in: ending)
 let expired = BellEdges.expiredClasses(in: ending, after: last, until: duration.seconds)
 print("Checked \(ending.count) frames around and after the final bell for flicker.")
+if let preview = ending.first(where: \.showsNextDay) {
+  print(String(format: "Expected final bell at %.3fs. First next-day frame at %.3fs (%+.3fs).",
+               last, preview.time, preview.time - last))
+}
 if let frame = flashes.first {
   print("::error::Next-day card flashed in \(flashes.count) frames starting at \(frame.time)s.")
   verified = false
 }
 if let frame = expired.first {
+  // A single sample may have stayed on screen across the cutoff.
+  let replaced = ending.first { $0.time > frame.time }?.time ?? duration.seconds
+  print(String(format: "First expired frame was on screen from %.3fs to %.3fs (%.3fs).",
+               frame.time, replaced, replaced - frame.time))
   print("::error::Expired class visible in \(expired.count) frames starting at \(frame.time)s.")
   verified = false
 }

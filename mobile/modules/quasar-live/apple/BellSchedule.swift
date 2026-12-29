@@ -53,9 +53,14 @@ struct BellState: Codable, Hashable {
 
   var lessons: [BellPeriod] { [period] + [next].compactMap { $0 } + (later ?? []) }
 
-  // A short archive can go stale hours before the real final bell.
-  var staleDate: Date? { lessons.last?.endDate }
-  var dismissalDate: Date? { finalBell ?? (truncated == true ? nil : staleDate) }
+  // A short archive can end hours before the real final bell.
+  var lastArchivedBell: Date { (later?.last ?? next ?? period).endDate }
+  var dismissalDate: Date? { finalBell ?? (truncated == true ? nil : lastArchivedBell) }
+
+  // Replacing the ActivityKit snapshot at the bell can freeze the outgoing
+  // countdown at 0:01. Let the archived card switch first, then retire its
+  // timers with a static snapshot. Dismissal still runs at the real bell.
+  var staleDate: Date { lastArchivedBell.addingTimeInterval(10) }
 
   func hasEnded(at date: Date) -> Bool {
     guard let dismissalDate else { return false }
@@ -67,7 +72,7 @@ struct BellState: Codable, Hashable {
       guard let nextDay else { return "Open Quasar for your next school day" }
       return [nextDay.detail, nextDay.title, nextDay.startsAt].joined(separator: ". ")
     }
-    if truncated == true, let staleDate, date >= staleDate { return "Open Quasar for more classes" }
+    if truncated == true, date >= lastArchivedBell { return "Open Quasar for more classes" }
     return lessons.map { $0.summary + " to " + $0.endsAt }.joined(separator: ". ")
   }
 
@@ -75,8 +80,7 @@ struct BellState: Codable, Hashable {
   // depend on a timer mask to hide an expired class. A partial archive
   // also expires here even though the school day hasn't ended yet.
   func showsClasses(at date: Date, isStale: Bool) -> Bool {
-    guard !isStale, let staleDate else { return false }
-    return date < staleDate
+    !isStale && date < lastArchivedBell
   }
 
   // The running snapshot includes the last change to the next-day card
@@ -93,10 +97,10 @@ struct BellPhase {
   let start: Date
   let state: BellState?
 
-  // A nonempty interval with no Date between its bounds. A throttled
-  // Lock Screen must never sample a partially filled transition mask.
+  // Finish at the bell, even if iOS samples the exact instant the old
+  // countdown hits zero. No representable Date can show a partial fill.
   var revealInterval: ClosedRange<Date> {
-    start...Date(timeIntervalSinceReferenceDate: start.timeIntervalSinceReferenceDate.nextUp)
+    Date(timeIntervalSinceReferenceDate: start.timeIntervalSinceReferenceDate.nextDown)...start
   }
 }
 
