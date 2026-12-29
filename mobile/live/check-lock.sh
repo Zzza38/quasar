@@ -109,10 +109,15 @@ PY
   )
   # The schedule is a launch environment variable. Start a fresh process
   # even if iOS already restored Quasar after the simulator rebooted.
+  # Clear the log before starting the background command. The first poll
+  # must never read a ready message left by an earlier invocation.
+  : >"$console"
   SIMCTL_CHILD_QUASAR_BELL_CHECK="$schedule" xcrun simctl launch --console --terminate-running-process \
-    "$device" "$bundle" >"$console" 2>&1 &
+    "$device" "$bundle" >>"$console" 2>&1 &
   local launcher=$!
-  wait_for_login bell-launch
+  # React requests the activity after restoring the signed-out session.
+  # A slow simulator can spend all five screenshots on the launch screen
+  # before that happens. Give the new process its full startup window first.
   for poll in {1..60}; do
     if grep -q '^QUASAR_BELL_CHECK ' "$console" || ! kill -0 "$launcher" 2>/dev/null; then break; fi
     sleep 2
@@ -126,7 +131,19 @@ PY
   else
     echo "Simulator launch exited before Quasar confirmed the Live Activity request."
   fi
-  if [[ $status == 'QUASAR_BELL_CHECK ready' ]]; then request_ready=1; fi
+  echo "Checked the Live Activity request after $(( $(date +%s) - start ))s."
+  if [[ $status == 'QUASAR_BELL_CHECK ready' ]]; then
+    # Require fresh sign-in pixels even when the native request succeeded.
+    if ! wait_for_login bell-launch; then
+      tail -30 "$console"
+      return 1
+    fi
+    request_ready=1
+  else
+    # Keep evidence from each failed start across the simulator reboot.
+    capture "bell-launch-failed-$1" || true
+    tail -30 "$console"
+  fi
 }
 
 show_lock_screen() {

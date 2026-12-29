@@ -42,6 +42,21 @@ xcrun simctl bootstatus "$device" -b
 open -g "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$device" || true
 xcrun simctl list devices booted
 launch_log="$RUNNER_TEMP/quasar-launch.log"
+save_crash_reports() {
+  # Include crashes on relaunch as well as the first launch. Only keep
+  # reports from this preview created after the simulator app was built.
+  local directory report
+  crashed=0
+  for directory in "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Logs/CrashReporter"; do
+    for report in "$directory"/{QuasarPreview,QuasarActivity}*.ips; do
+      if [[ -f "$report" && "$report" -nt "$RUNNER_TEMP/QuasarPreview-simulator.zip" ]]; then
+        cp "$report" "$RUNNER_TEMP/"
+        echo "::error::Simulator crash. See ${report##*/}."
+        crashed=1
+      fi
+    done
+  done
+}
 cleanup() {
   if [[ -f "$launch_log" ]]; then tail -100 "$launch_log"; fi
   if [[ -n "${console_pid:-}" ]]; then kill "$console_pid" 2>/dev/null || true; fi
@@ -62,19 +77,17 @@ for attempt in 1 2 3 4 5; do
   if "$RUNNER_TEMP/verify-launch" "$RUNNER_TEMP/login.png" Google Apple email '!Algebra' '!sample'; then
     # Preserve both IPAs if an interaction fails. The final workflow step
     # still fails this same job unless the whole screen check passed.
-    if bash live/check-lock.sh "$device" 2>&1 | tee "$RUNNER_TEMP/lock-check.log"; then
-      touch "$RUNNER_TEMP/lock-check-passed"
-    else
+    lock_status=0
+    bash live/check-lock.sh "$device" 2>&1 | tee "$RUNNER_TEMP/lock-check.log" || lock_status=$?
+    save_crash_reports
+    if (( lock_status )); then
       echo "::warning::Simulator interactions failed. See the screenshots and input logs."
+    elif (( ! crashed )); then
+      touch "$RUNNER_TEMP/lock-check-passed"
     fi
     exit 0
   fi
 done
-# Capture only this preview's crash reports, never the runner's full diagnostics.
-for directory in "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Logs/CrashReporter"; do
-  for report in "$directory"/QuasarPreview*.ips; do
-    if [[ -f "$report" ]]; then cp "$report" "$RUNNER_TEMP/"; fi
-  done
-done
+save_crash_reports
 xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "QuasarPreview"' | tail -150
 exit 1

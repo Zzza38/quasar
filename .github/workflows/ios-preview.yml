@@ -60,6 +60,7 @@ jobs:
             ${{ runner.temp }}/input-*.log
             ${{ runner.temp }}/lock-check.log
             ${{ runner.temp }}/QuasarPreview*.ips
+            ${{ runner.temp }}/QuasarActivity*.ips
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
