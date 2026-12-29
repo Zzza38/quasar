@@ -2,6 +2,7 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch';
 import { appRouter } from '@/server/router';
 import { Service, type RequestInfo } from '@/server/service';
 import { getDb } from '@/server/db';
+import { mobileUser } from '@/server/mobile';
 import { getAuth } from '@/server/auth';
 import { logTrpcError } from '@/server/trpc-log';
 import { bridgeOrigin } from '@/server/webgfa';
@@ -52,7 +53,8 @@ async function handler(req: Request) {
   const endpoint = new URL(req.url).pathname.startsWith(`${withBase('/api/trpc')}/`) ? withBase('/api/trpc') : '/api/trpc';
   return fetchRequestHandler({ endpoint, req, router: appRouter,
     createContext: async () => {
-      const { userId, authAt } = await getAuth();
+      const mobile = !IN_WEBGFA && req.headers.get('authorization')?.startsWith('Bearer quasar_');
+      const { userId, authAt } = mobile ? { userId: mobileUser(getDb(), req), authAt: null } : await getAuth();
       const service = new Service(getDb());
       // authAt lets member procedures that staff can also use (the class directory, the lunch menu) apply the
       // support tools' recent sign-in rule (Service.canEditSchool).

@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Quasar Preview",
+    "slug": "quasar-preview",
+    "scheme": "com.getquasarapp.preview",
+    "plugins": ["./live/plugin.js"],
+    "version": "0.1.0",
+    "icon": "./generated/icon.png",
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.getquasarapp.preview",
+      "supportsTablet": false,
+      "buildNumber": "18",
+      "infoPlist": {
+        "UIStatusBarHidden": true,
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "SceneDelegate"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

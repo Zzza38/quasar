@@ -488,7 +488,11 @@ test('manually placed videos use existing blank space without changing layout', 
   await context.addCookies([{ name: 'next-auth.session-token', value: token, domain: 'localhost', path: '/', httpOnly: true }]);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.clock.setFixedTime(new Date('2026-09-17T12:00:00Z'));
-  await page.goto('/today');
+  // Only the signed-in menu requests overrides. Its remount drops any keys entered earlier.
+  await Promise.all([
+    page.waitForResponse(response => response.ok() && /\/api\/trpc\/[^?]*\bmods\b/.test(decodeURIComponent(new URL(response.url()).pathname))),
+    page.goto('/today'),
+  ]);
   await expect(page.locator('[data-slot="sidebar-container"]')).toBeVisible();
   await enterCode(page);
   await page.getByRole('switch', { name: 'What Is an Attention Span', exact: true }).click();
@@ -609,8 +613,11 @@ test('manually placed videos use existing blank space without changing layout', 
   await page.locator('[data-attention-zone="account-look"]').scrollIntoViewIfNeeded();
   await snapshot('ipad-account');
   await page.keyboard.press('Escape');
+  // The closing sheet still has text rectangles until its exit animation ends.
+  await account.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1024, height: 1366 });
   await page.getByRole('link', { name: 'Classes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Classes', level: 1, exact: true })).toBeVisible();
   await expect(page.locator('[data-attention-slot="page-header"]').first()).toBeVisible();
   await snapshot('ipad-classes');
 });

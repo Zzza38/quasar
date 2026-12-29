@@ -1,0 +1,116 @@
+name: Unsigned iOS preview
+
+on:
+  pull_request:
+    paths:
+      - mobile/**
+      - src/domain/example.ts
+      - src/domain/schedule.ts
+      - src/domain/period-status.ts
+      - src/lib/format.ts
+      - src/lib/period-format.ts
+      - src/lib/color.ts
+      - src/lib/now-split.ts
+      - public/brand/icon-512.png
+      - .github/workflows/ios-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Try a separate runner pool on the first retry if the Arm queue is full.
+    # Both hosts build the same arm64 device IPA and run the simulator check.
+    runs-on: ${{ github.run_attempt == '2' && 'macos-26-intel' || 'macos-26' }}
+    # Intel has needed 92 minutes even without recording the bells.
+    timeout-minutes: ${{ github.run_attempt == '2' && 135 || 100 }}
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      COCOAPODS_DISABLE_STATS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.8.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm prebuild:ios
+      - run: pod install --project-directory=ios
+      - name: Launch the release build on an iPhone simulator
+        run: bash check-ios-launch.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Quasar-simulator
+          path: |
+            ${{ runner.temp }}/login.png
+            ${{ runner.temp }}/email.png
+            ${{ runner.temp }}/bell-*.png
+            ${{ runner.temp }}/bells.mp4
+            ${{ runner.temp }}/input-*.log
+            ${{ runner.temp }}/bell-activity.log
+            ${{ runner.temp }}/lock-check.log
+            ${{ runner.temp }}/QuasarPreview*.ips
+            ${{ runner.temp }}/QuasarActivity*.ips
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Quasar-simulator-app
+          path: ${{ runner.temp }}/QuasarPreview-simulator.zip
+          compression-level: 0
+          retention-days: 3
+      - name: Compile for a physical iPhone without signing
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/QuasarPreview.xcworkspace \
+            -scheme QuasarPreview -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build -quiet
+      - name: Check and package the device app
+        run: |
+          app="$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/QuasarPreview.app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          xcrun lipo "$app/$executable" -verify_arch arm64
+          test -s "$app/main.jsbundle"
+          delegate=$(/usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName' "$app/Info.plist")
+          test "$delegate" = SceneDelegate
+          test ! -f "$app/embedded.mobileprovision"
+          mkdir Payload
+          ditto "$app" "Payload/QuasarPreview.app"
+          ditto -c -k --norsrc --keepParent Payload Quasar-unsigned.ipa
+          unzip -tq Quasar-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quasar-unsigned
+          path: mobile/Quasar-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve widget sharing entitlements for SideStore
+        run: bash live/package-sidestore.sh "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos/QuasarPreview.app" Quasar-SideStore.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quasar-SideStore
+          path: mobile/Quasar-SideStore.ipa
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require email and unattended Live Activity checks
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/lock-check-passed" ]]; then
+            if [[ -f "$RUNNER_TEMP/lock-check.log" ]]; then tail -50 "$RUNNER_TEMP/lock-check.log"; fi
+            echo "::error::The simulator did not verify the email form and all five Lock Screen states."
+            exit 1
+          fi

@@ -14,3 +14,5 @@ betas.json
 
 # The WebGFA tool build (docs/WEBGFA.md).
 .next-webgfa/
+
+.pnpm-store/

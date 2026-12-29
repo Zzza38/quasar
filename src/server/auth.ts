@@ -5,6 +5,7 @@ import { attachGoogleLogin, authFromBridge, readBridge } from './webgfa';
 import { getServerSession, type NextAuthOptions, type Session } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { verifyEmailCode } from './email-signup';
+import { appleLogin, appleProvider } from './apple-login';
 import GoogleProvider from 'next-auth/providers/google';
 import { getDb, type Db } from './db';
 import { usableGooglePicture } from './avatars';
@@ -12,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 
 /** How long a session lasts from its Google sign-in (authOptions.session.maxAge); authFromSession enforces it too. */
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const apple = appleProvider();
 export const authOptions: NextAuthOptions = {
   secret: process.env.NEXTAUTH_SECRET,
   providers: [GoogleProvider({
@@ -29,7 +31,7 @@ export const authOptions: NextAuthOptions = {
       if (typeof result === 'string') throw new Error(result);
       return result;
     },
-  })],
+  }), ...(apple ? [apple] : [])],
   session: { strategy: 'jwt', maxAge: SESSION_MAX_AGE_MS / 1000 },
   // A failed or refused sign-in returns to the landing page, which explains the `?error=` code
   // (signInErrorMessage in src/components/landing.tsx), instead of NextAuth's unthemed pages.
@@ -38,7 +40,13 @@ export const authOptions: NextAuthOptions = {
   // same-origin one for its retry button (signInReturnPath), so the owner console gets the owner back.
   pages: { signIn: '/', error: '/' },
   callbacks: {
-    async signIn({ account, profile }) {
+    async signIn({ account, profile, user }) {
+      if (account?.provider === 'apple') {
+        const identity = apple && appleLogin(getDb(), profile);
+        if (!identity) return '/?error=AppleAccount';
+        Object.assign(user, identity);
+        return true;
+      }
       if (account?.provider === 'email-code') return true;
       if (!(account?.provider === 'google' && !!profile && 'email_verified' in profile && profile.email_verified === true)) return false;
       if (profile.email && getDb().prepare("SELECT 1 FROM users WHERE email=? AND google_sub LIKE 'email:%'").get(profile.email.toLowerCase())) {
@@ -49,7 +57,7 @@ export const authOptions: NextAuthOptions = {
       return suspended ? '/?error=Suspended' : true;
     },
     async jwt({ token, account, profile, user }) {
-      if (account?.provider === 'email-code') {
+      if (account?.provider === 'email-code' || account?.provider === 'apple') {
         token.userId = user.id;
         token.epoch = (user as typeof user & { epoch: number }).epoch;
         // Staff actions still require recent Google authentication.

@@ -55,6 +55,14 @@ function migrate(db: Db): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS users_school ON users(school_id);
+    CREATE TABLE IF NOT EXISTS mobile_codes (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      digest TEXT NOT NULL UNIQUE, epoch INTEGER NOT NULL, expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mobile_sessions (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      digest TEXT PRIMARY KEY, epoch INTEGER NOT NULL, expires INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS school_revisions (
       school_id TEXT NOT NULL REFERENCES schools(id), version INTEGER NOT NULL,
       schedule TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
@@ -670,6 +678,12 @@ function migrate(db: Db): void {
     `);
   }
   db.exec("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(25, datetime('now'))");
+
+  db.exec(`CREATE TRIGGER IF NOT EXISTS disconnect_mobile AFTER DELETE ON beta_members
+    WHEN OLD.beta_key='mobile-app' BEGIN
+      DELETE FROM mobile_codes WHERE user_id=OLD.user_id;
+      DELETE FROM mobile_sessions WHERE user_id=OLD.user_id;
+    END`);
 
   // Migration 26: AI task helpers (src/server/ai.ts). A member's own API key, encrypted like calendar feed URLs
   // (with its own derived key), and the PKCE state of a "Connect OpenRouter" that has started but not come back.
