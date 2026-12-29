@@ -76,7 +76,9 @@ The first test class leaves time for slow permission prompts on both Apple silic
 
 The test starts the recorder 95 seconds before the first bell on Apple silicon and 210 seconds before it on Intel, where the first frame has taken over 100 seconds to arrive. Once recording begins, the phone stays locked through passing time, a class change, an adjacent period and the last bell. A recording that misses a bell fails the check.
 
-The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job finds the first class color change in the video and uses its timestamp to locate the remaining bells. It checks both color changes for a split between the label and timer. It also checks the class colors and looks for text from hidden cards, including tomorrow's room. A quarter of the way into each later class, the countdown must have advanced, even when there was no break before it.
+The Quasar-simulator artifact contains screenshots, input logs and a continuous recording when available. The job finds both class color changes independently. It fails if the changes are more than 2.5 seconds off their scheduled spacing or the video skips 1.5 seconds or more in either window. The Lunch transition determines when to check the later classes and the last bell, so a late first change cannot hide another problem.
+
+The job checks both color changes for a split between the label and timer. It also checks the class colors and looks for text from hidden cards, including tomorrow's room. A quarter of the way into each later class, the countdown must have advanced, even when there was no break before it.
 
 The last check reads to the end of the recording. If a seek fails or misses a bell, the checker logs the frame times and retries from the start of the movie. An incomplete retry fails the job. The checker still saves any screenshots it can recover for diagnosis.
 

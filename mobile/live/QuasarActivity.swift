@@ -19,18 +19,21 @@ private struct BellReveal: View {
   }
 
   var body: some View {
-    // On the Lock Screen an empty track still showed about 6% of the
-    // next card. Multiply its alpha at the bar's native size. Three
-    // passes round a 6% track to zero in 8 bits and keep white opaque.
-    track
-      .mask { track }
-      .mask { track }
-      // Keep the rounded ends outside the card, even on the Watch.
-      .frame(maxWidth: 48)
-      .scaleEffect(x: 64, y: 120)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .clipped()
-      .accessibilityHidden(true)
+    GeometryReader { proxy in
+      let size = proxy.size
+      // Three passes round the empty track's 6% alpha to zero in 8 bits.
+      // Keep them at native size. Map the flat middle 36 × 2 points to
+      // the card, leaving the rounded caps and soft edges outside it.
+      track
+        .mask { track }
+        .mask { track }
+        .frame(width: 48)
+        .fixedSize(horizontal: false, vertical: true)
+        .scaleEffect(x: size.width / 36, y: size.height / 2)
+        .position(x: size.width / 2, y: size.height / 2)
+    }
+    .clipped()
+    .accessibilityHidden(true)
   }
 }
 

@@ -16,9 +16,9 @@ guard let track = try await asset.loadTracks(withMediaType: .video).first else {
 
 // The simulator's video timestamps and the host clock have differed by
 // over 13 seconds. Use the time of the interrupt only as an estimate.
-var first = duration.seconds - elapsed
-guard first > 0, first + 3 * phase < duration.seconds else {
-  print("Recording missed a bell. Duration \(duration.seconds)s, estimated first bell \(first)s.")
+let estimate = duration.seconds - elapsed
+guard estimate > 0, estimate + 3 * phase < duration.seconds else {
+  print("Recording missed a bell. Duration \(duration.seconds)s, estimated first bell \(estimate)s.")
   exit(1)
 }
 
@@ -81,18 +81,25 @@ func samples(from start: Double, to end: Double? = nil, across bell: Double) -> 
 }
 
 var verified = true
+var firstChange: Double?
+var lunchChange: Double?
 for offset in [0.0, 2 * phase] {
-  // Locate the first change within half a period. Keep the narrow check
-  // for Lunch two periods later, relative to the observed first bell.
-  let bell = first + offset
-  let radius = offset == 0 ? phase / 2 : min(5, phase / 3)
+  // Find each change independently. A late first paint must not shift
+  // the Lunch window or hide flicker at the end of the day.
+  let bell = estimate + offset
+  let radius = phase / 2
   let edges = samples(from: max(0, bell - radius), to: bell + radius, across: bell)
+  // The visible countdown changes every second. Multiple seconds of
+  // missing video cannot establish a clean transition, even on a retry.
+  if let (a, b) = zip(edges, edges.dropFirst()).first(where: { $0.1.time - $0.0.time >= 1.5 }) {
+    print("::error::Recording gap from \(a.time)s to \(b.time)s during the countdown.")
+    verified = false
+  }
   guard let change = BellEdges.transition(in: edges, around: bell) else {
     print("::error::Could not identify a change in class color around \(bell)s.")
     verified = false
     continue
   }
-  if offset == 0 { first = change.time }
   print("Checked \(edges.count) frames. Expected bell at \(bell)s, observed at \(change.time)s.")
   // A translucent stack can still switch on time, but its background
   // mixes several class colors even when Vision misses the faint text.
@@ -101,6 +108,10 @@ for offset in [0.0, 2 * phase] {
   if edges.first?.shows(outgoing, tolerance: 24) != true || edges.last?.shows(incoming, tolerance: 24) != true {
     print("::error::Unexpected class background around \(change.time)s. Check for overlapping cards.")
     verified = false
+  } else if offset == 0 {
+    firstChange = change.time
+  } else {
+    lunchChange = change.time
   }
   if let frame = change.mixed.first {
     print("::error::Two class colors across the same row in \(change.mixed.count) frames starting at \(frame.time)s.")
@@ -108,7 +119,21 @@ for offset in [0.0, 2 * phase] {
   }
 }
 
-let last = first + 3 * phase
+// A recorder startup delay shifts both timestamps equally. A frozen
+// card shortens or lengthens the interval between them.
+if let firstChange, let lunchChange {
+  let spacing = lunchChange - firstChange
+  if abs(spacing - 2 * phase) > 2.5 {
+    print(String(format: "::error::Class changes were %.3fs apart, expected %.3fs. Check for a stalled countdown.",
+                 spacing, 2 * phase))
+    verified = false
+  }
+}
+// Keep diagnostic stills aligned to any transition we did recover.
+let first = firstChange ?? lunchChange.map { $0 - 2 * phase } ?? estimate
+let lunch = lunchChange ?? first + 2 * phase
+let english = lunch - phase
+let last = lunch + phase
 guard last < duration.seconds else {
   print("Recording ended before the final bell at \(last)s.")
   exit(1)
@@ -135,13 +160,13 @@ let generator = AVAssetImageGenerator(asset: asset)
 generator.appliesPreferredTrackTransform = true
 let frames = [
   ("current", max(0, first - phase / 2)),
-  ("passing", first + phase / 2),
+  ("passing", (first + english) / 2),
   // A timer can be stuck at the full class length until the midpoint.
   // Check the first quarter as well as the usual midpoint images.
-  ("next-early", first + 1.25 * phase),
-  ("next", first + 1.5 * phase),
-  ("adjacent-early", first + 2.25 * phase),
-  ("adjacent", first + 2.5 * phase),
+  ("next-early", english + phase / 4),
+  ("next", english + phase / 2),
+  ("adjacent-early", lunch + phase / 4),
+  ("adjacent", lunch + phase / 2),
   ("finished", (last + duration.seconds) / 2),
 ]
 for (name, seconds) in frames {
