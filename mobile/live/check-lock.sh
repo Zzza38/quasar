@@ -84,7 +84,6 @@ wait_for_login() {
 }
 
 launch_day() {
-  local console="$output/quasar-fixture-$1.log" poll status
   start=$(date +%s)
   schedule=$(python3 - "$start" "$first_bell" "$phase" <<'PY'
 import datetime as dt, json, sys
@@ -107,6 +106,13 @@ print(json.dumps(dict(sample=False, nextDay=next_day, periods=[
 ])))
 PY
   )
+  request_day "$1"
+}
+
+request_day() {
+  local console="$output/quasar-fixture-$1.log" status requested
+  request_ready=0
+  requested=$(date +%s)
   # The schedule is a launch environment variable. Start a fresh process
   # even if iOS already restored Quasar after the simulator rebooted.
   # Clear the log before starting the background command. The first poll
@@ -118,12 +124,13 @@ PY
   # React requests the activity after restoring the signed-out session.
   # A slow simulator can spend all five screenshots on the launch screen
   # before that happens. Give the new process its full startup window first.
-  for poll in {1..60}; do
+  for _ in {1..60}; do
     if grep -q '^QUASAR_BELL_CHECK ' "$console" || ! kill -0 "$launcher" 2>/dev/null; then break; fi
     sleep 2
   done
   # The last write can arrive between the first read and the process exit.
   status=$(grep -m1 '^QUASAR_BELL_CHECK ' "$console" || true)
+  grep '^QUASAR_BELL_TRACE ' "$console" || true
   if [[ -n $status ]]; then
     echo "$status"
   elif kill -0 "$launcher" 2>/dev/null; then
@@ -131,7 +138,7 @@ PY
   else
     echo "Simulator launch exited before Quasar confirmed the Live Activity request."
   fi
-  echo "Checked the Live Activity request after $(( $(date +%s) - start ))s."
+  echo "Checked the Live Activity request after $(( $(date +%s) - requested ))s."
   if [[ $status == 'QUASAR_BELL_CHECK ready' ]]; then
     # Require fresh sign-in pixels even when the native request succeeded.
     if ! wait_for_login bell-launch; then
@@ -147,7 +154,7 @@ PY
 }
 
 show_lock_screen() {
-  local stage=$1 frame=$2 action=${3:-lock} cycle poll home clock=--lock-clock
+  local stage=$1 frame=$2 action=${3:-lock} cycle home clock=--lock-clock
   # A card can be absent on Always On even when ActivityKit accepted it.
   # Verify dismissal with the display awake after returning to Quasar.
   if [[ $stage == return ]]; then clock=--awake-lock; fi
@@ -162,7 +169,7 @@ show_lock_screen() {
     wake_sent=1
     send_input "$stage-$cycle-wake" button home
     home=0
-    for poll in 1 2 3 4; do
+    for _ in 1 2 3 4; do
       sleep 5
       if ! capture "$frame"; then home=0; continue; fi
       # The first frame after Home can still be the Always On display.
@@ -185,7 +192,9 @@ show_lock_screen() {
 }
 
 prepare_lock() {
-  local attempt=0 taps=0 confirm=0 frame="$output/bell-initial.png" prompt
+  local attempt=0 taps=0 confirm=0 frame="$output/bell-initial.png" prompt empty=$((run == 2))
+  local absent=('!Quasar' '!Algebra' '!English' '!Lunch' '!Physics' '!Next school day'
+                '!Room 101' '!Room 204' '!Cafeteria' '!ENDS IN' '!STARTS IN' '!Allow' '!Live Activities')
   sleep 2
   wake_sent=0
   show_lock_screen start bell-initial || return 0
@@ -194,18 +203,23 @@ prepare_lock() {
     confirm=0
     if (( attempt > 1 )); then
       sleep 5
-      if ! capture bell-initial; then continue; fi
+      if ! capture bell-initial; then empty=0; continue; fi
     fi
     if "$verify" "$frame" --lock-clock Algebra Quasar 'ENDS IN' --dimmed-countdown >/dev/null ||
        "$verify" "$frame" --dimmed-lock '!Swipe up to open' >/dev/null; then
-      if (( wake_sent )); then continue; fi
+      if (( wake_sent )); then empty=0; continue; fi
+      if (( empty )) && ! "$verify" "$frame" "${absent[@]}" >/dev/null; then empty=0; fi
       echo "The Lock Screen is dimmed. Waking the display."
       cp "$frame" "$output/bell-dimmed.png"
       show_lock_screen start bell-initial wake || return 0
       attempt=0
       continue
     fi
-    if ! "$verify" "$frame" --awake-lock Algebra Quasar 'ENDS IN' --one-countdown; then continue; fi
+    if ! "$verify" "$frame" --awake-lock Algebra Quasar 'ENDS IN' --one-countdown; then
+      if (( empty )) && ! "$verify" "$frame" --awake-lock "${absent[@]}" >/dev/null; then empty=0; fi
+      continue
+    fi
+    empty=0
     if "$verify" "$frame" 'Allow Live Activities' >/dev/null; then
       # AXe can report success without closing the prompt. Locate the
       # button again on each fresh frame and always observe the last tap.
@@ -221,6 +235,9 @@ prepare_lock() {
       return 0
     fi
   done
+  # Only a full set of four awake, card-free frames permits an unlock.
+  # A partial card, prompt, missing capture or uncertain display blocks it.
+  empty_lock=$empty
 }
 
 wait_until() {
@@ -232,7 +249,7 @@ wait_until() {
 # after the last bell. Reboot once before recording, without relying on a
 # missing card to reopen the app. Keep the installation and permissions.
 for run in 1 2; do
-  request_ready=0
+  empty_lock=0
   card_ready=0
   launch_day "$run"
   if (( request_ready )); then prepare_lock; fi
@@ -253,14 +270,30 @@ for run in 1 2; do
   first_bell=$((retry_setup + setup_margin + lead))
   echo "Retrying with the first bell at ${first_bell}s, including ${lead}s for recorder startup."
 done
+# ActivityKit can report an active request while SpringBoard never shows
+# a card. Reopen once on the warm simulator, keeping the same absolute
+# schedule and recording deadline. Never unlock over a visible prompt.
+if (( run == 2 && request_ready && empty_lock && setup + 120 <= first_bell - lead )); then
+  echo "Four awake Lock Screen checks missed Quasar. Requesting a fresh activity for the same bells."
+  mv "$output/bell-initial.png" "$output/bell-before-relaunch.png"
+  mv "$output/bell-launch.png" "$output/bell-launch-before-relaunch.png"
+  send_input relaunch button home
+  sleep 2
+  run=3
+  request_day "$run"
+  if (( request_ready )); then prepare_lock; fi
+  setup=$(( $(date +%s) - start ))
+fi
 echo "Lock Screen setup took ${setup}s. First bell at ${first_bell}s, then every ${phase}s."
 if (( ! card_ready )); then
   echo "::error::Could not verify Quasar's Live Activity before recording. ActivityKit ready: $request_ready."
   # A successful ActivityKit request doesn't guarantee the extension rendered.
-  # Limit diagnostics in the public test log to this preview and its widget.
-  xcrun simctl spawn "$device" log show --last 15m --style compact --info \
-    --predicate 'process == "QuasarActivity" OR ((process == "liveactivitiesd" OR process == "chronod" OR process == "SpringBoard") AND eventMessage CONTAINS "com.getquasarapp.preview")' \
-    | tail -80 || true
+  # Regular widget placeholder reloads can fill the entire log tail.
+  # Keep the scoped history as well as the most recent messages.
+  xcrun simctl spawn "$device" log show --last 30m --style compact --info \
+    --predicate '(process == "QuasarActivity" OR ((process == "liveactivitiesd" OR process == "chronod" OR process == "SpringBoard") AND eventMessage CONTAINS "com.getquasarapp.preview")) AND NOT (eventMessage CONTAINS "QuasarSchedule")' \
+    > "$output/bell-activity.log" || true
+  tail -80 "$output/bell-activity.log"
   exit 1
 fi
 if (( setup > first_bell - phase )); then

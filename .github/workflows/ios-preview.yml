@@ -27,7 +27,8 @@ jobs:
     # Try a separate runner pool on the first retry if the Arm queue is full.
     # Both hosts build the same arm64 device IPA and run the simulator check.
     runs-on: ${{ github.run_attempt == '2' && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 100
+    # Intel has needed 92 minutes even without recording the bells.
+    timeout-minutes: ${{ github.run_attempt == '2' && 135 || 100 }}
     defaults:
       run:
         working-directory: mobile
@@ -58,6 +59,7 @@ jobs:
             ${{ runner.temp }}/bell-*.png
             ${{ runner.temp }}/bells.mp4
             ${{ runner.temp }}/input-*.log
+            ${{ runner.temp }}/bell-activity.log
             ${{ runner.temp }}/lock-check.log
             ${{ runner.temp }}/QuasarPreview*.ips
             ${{ runner.temp }}/QuasarActivity*.ips

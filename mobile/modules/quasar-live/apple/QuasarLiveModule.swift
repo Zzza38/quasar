@@ -49,6 +49,18 @@ public class QuasarLiveModule: Module {
   }
 
   #if targetEnvironment(simulator)
+  @MainActor private static var preparedFixture = false
+
+  // ActivityKit can take a moment to publish additions and removals.
+  @MainActor
+  private static func waitForActivities(_ matches: ([Countdown]) -> Bool) async throws -> Bool {
+    for _ in 0..<20 {
+      if matches(Countdown.activities) { return true }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    return matches(Countdown.activities)
+  }
+
   // The sign-in screen can render before the native request finishes.
   // Tell the launch check when it can lock the simulator without racing
   // ActivityKit. The test still verifies the actual Lock Screen pixels.
@@ -67,9 +79,30 @@ public class QuasarLiveModule: Module {
         report("inactive")
         return false
       }
-      let accepted = try await update(day, start: true)
-      report(accepted ? "ready" : "unavailable")
-      return accepted
+      // A reboot or process restart can leave an old card registered.
+      // Clear it once per test launch, never on a foreground refresh.
+      if !preparedFixture {
+        let retained = Countdown.activities.count
+        FileHandle.standardError.write(Data("QUASAR_BELL_TRACE retained=\(retained)\n".utf8))
+        if retained > 0 {
+          await stop()
+          guard try await waitForActivities({ $0.isEmpty }) else {
+            report("retained")
+            return false
+          }
+        }
+        preparedFixture = true
+      }
+      guard try await update(day, start: true), let end = day.liveState(at: .now)?.dismissalDate else {
+        report("unavailable")
+        return false
+      }
+      let active = try await waitForActivities { activities in
+        activities.count == 1 && activities[0].activityState == .active &&
+          activities[0].content.state.dismissalDate == end
+      }
+      report(active ? "ready" : "unconfirmed")
+      return active
     } catch {
       let failure = error as NSError
       report("failed \(failure.domain) \(failure.code)")
