@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { signIn } from 'next-auth/react';
+import { BrandMark } from './brand-mark';
 import { GoogleLogo } from './google-logo';
 import { EmailSignup } from './email-signup';
 import { Wifi, WifiOff } from 'lucide-react';
@@ -167,18 +168,7 @@ export function Welcome({ message, signInReturn }: { message?: string; signInRet
     <div className="first-light">
       <header>
         <a href="/" aria-label="Quasar home" className="brand">
-          <svg width="34" height="34" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-            <rect width="64" height="64" rx="14" fill="currentColor" />
-            <g fill="none" stroke="#fff" strokeWidth="7.5">
-              <circle cx="30.5" cy="30.5" r="16.5" />
-              <path d="M40 40 L49.5 49.5" />
-            </g>
-            <circle cx="49.5" cy="49.5" r="3.75" fill="#fff" />
-            <path
-              d="M30.5 20 C31.6 27.2 33.8 29.4 41 30.5 C33.8 31.6 31.6 33.8 30.5 41 C29.4 33.8 27.2 31.6 20 30.5 C27.2 29.4 29.4 27.2 30.5 20 Z"
-              fill="#fff"
-            />
-          </svg>
+          <BrandMark size={34} />
           Quasar
         </a>
         <nav>
