@@ -488,7 +488,12 @@ test('manually placed videos use existing blank space without changing layout', 
   await context.addCookies([{ name: 'next-auth.session-token', value: token, domain: 'localhost', path: '/', httpOnly: true }]);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.clock.setFixedTime(new Date('2026-09-17T12:00:00Z'));
-  await page.goto('/today');
+  // The menu remounts when the session resolves and drops earlier keys.
+  // Only the signed-in menu requests the account's mod overrides.
+  await Promise.all([
+    page.waitForResponse(response => /\/api\/trpc\/[^?]*\bmods\b/.test(new URL(response.url()).pathname)),
+    page.goto('/today'),
+  ]);
   await expect(page.locator('[data-slot="sidebar-container"]')).toBeVisible();
   await enterCode(page);
   await page.getByRole('switch', { name: 'What Is an Attention Span', exact: true }).click();
